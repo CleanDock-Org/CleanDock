@@ -18,39 +18,63 @@ mod win_key_state;
 use bus::{Bus, Event};
 use eframe::egui;
 use settings::{Mode, Settings};
+use std::time::Duration;
+
+const INSTANCE_RETRY_DELAY: Duration = Duration::from_millis(100);
+
+/// Try to become the single running instance, retrying while a predecessor exits.
+fn acquire_instance(attempts: u32) -> bool {
+    for _ in 0..attempts {
+        if platform::single_instance() {
+            return true;
+        }
+        std::thread::sleep(INSTANCE_RETRY_DELAY);
+    }
+    false
+}
+
+/// Persist settings, logging instead of silently dropping failures.
+fn persist(settings: &Settings) {
+    if let Err(e) = settings.save() {
+        tracing::warn!("could not save settings: {e}");
+    }
+}
+
+/// Undo everything that could leave the desktop in a modified state.
+fn shutdown() {
+    platform::win_key::stop();
+    platform::appbar::unregister();
+    if let Err(e) = platform::taskbar::restore() {
+        tracing::warn!("taskbar restore failed: {e}");
+    }
+}
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
-    // Used by the uninstaller so a removed CleanDock never leaves the Windows taskbar hidden.
     let args: Vec<String> = std::env::args().collect();
+    let has_flag = |name: &str| args.iter().skip(1).any(|a| a == name);
+
+    // Used by the uninstaller so a removed CleanDock never leaves the Windows taskbar hidden.
     if args.get(1).map(String::as_str) == Some("--watch-taskbar") {
-        if let Some(pid) = args.get(2).and_then(|p| p.parse::<u32>().ok()) {
-            platform::taskbar::watch_parent(pid);
-        }
+        let pid = args
+            .get(2)
+            .and_then(|p| p.parse::<u32>().ok())
+            .ok_or_else(|| anyhow::anyhow!("--watch-taskbar requires a numeric process id"))?;
+        platform::taskbar::watch_parent(pid);
         return Ok(());
     }
-    if args.iter().any(|a| a == "--prepare-maintenance") {
+    if has_flag("--prepare-maintenance") {
         return platform::maintenance::prepare();
     }
-    if args.iter().any(|a| a == "--restore-taskbar") {
-        for _ in 0..30 {
-            if platform::single_instance() {
-                return platform::taskbar::restore();
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+    if has_flag("--restore-taskbar") {
+        if acquire_instance(30) {
+            return platform::taskbar::restore();
         }
         anyhow::bail!("Close CleanDock before restoring the Windows taskbar");
     }
-    if args.iter().any(|a| a == "--wait-for-instance") {
-        let mut acquired = false;
-        for _ in 0..100 {
-            if platform::single_instance() {
-                acquired = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        if !acquired {
+    if has_flag("--wait-for-instance") {
+        if !acquire_instance(100) {
+            tracing::info!("previous instance still running; exiting");
             return Ok(());
         }
         // Legacy 0.4.x ZIP updater may have renamed its executable.
@@ -77,6 +101,7 @@ fn main() -> anyhow::Result<()> {
                 platform::appbar::unregister();
                 let _ = platform::taskbar::restore();
             });
+        tracing::error!("CleanDock panic: {info}");
         eprintln!("CleanDock panic: {info}");
     }));
 
@@ -88,22 +113,27 @@ fn main() -> anyhow::Result<()> {
     let bus = Bus::new();
     // Receivers must exist before any worker can publish its initial state.
     let rx = bus.subscribe();
+
     let mut settings = Settings::load();
+    // Write back migrated/validated settings while the user's chosen mode is still intact.
+    persist(&settings);
+    // Runtime-only fallbacks below are deliberately not saved here, so a transient
+    // failure does not overwrite the user's saved mode.
     if recovery.is_err() {
         settings.mode = Mode::Floating;
     }
-    let _ = settings.save();
     if settings.mode == Mode::Replacement {
         if let Err(e) = platform::taskbar::hide() {
             tracing::warn!("replacement unavailable: {e}");
             settings.mode = Mode::Floating;
-            let _ = settings.save();
         }
     }
 
     let tx = bus.sender();
     if let Err(e) = &recovery {
-        let _ = tx.send(Event::Notice(format!("Taskbar recovery incomplete: {e}. Close CleanDock and run --restore-taskbar if needed.")));
+        let _ = tx.send(Event::Notice(format!(
+            "Taskbar recovery incomplete: {e}. Close CleanDock and run --restore-taskbar if needed."
+        )));
     }
     platform::taskbar_visibility::spawn(tx.clone());
     platform::winwatch::spawn(tx.clone());
@@ -154,8 +184,7 @@ fn main() -> anyhow::Result<()> {
         }),
     )
     .map_err(|e| anyhow::anyhow!("{e}"));
-    platform::win_key::stop();
-    platform::appbar::unregister();
-    let _ = platform::taskbar::restore();
+    shutdown();
+    drop(rt);
     result
 }

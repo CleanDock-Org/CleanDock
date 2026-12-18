@@ -364,6 +364,7 @@ impl DockApp {
         if this.settings.auto_check_updates && !REPO.is_empty() {
             this.check_updates();
         }
+        this.start_update_timer();
         Ok(this)
     }
 
@@ -1426,6 +1427,23 @@ impl DockApp {
             self.check_updates();
         }
     }
+    fn start_update_timer(&mut self) {
+        if !self.settings.auto_check_updates || REPO.is_empty() {
+            return;
+        }
+        self.update_at = Instant::now();
+    }
+    fn handle_update_timer(&mut self, ctx: &Context) {
+        if !self.settings.auto_check_updates || REPO.is_empty() {
+            return;
+        }
+        if self.update_at.elapsed() >= Duration::from_secs(2 * 60) {
+            if !self.update.busy() && !matches!(self.update, UpdateStatus::Available(_)) {
+                self.check_updates();
+            }
+            self.update_at = Instant::now();
+        }
+    }
 
     fn control(&mut self, cmd: Control, ctx: &Context) {
         match cmd {
@@ -2062,13 +2080,7 @@ impl eframe::App for DockApp {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
-        if self.settings.auto_check_updates
-            && !REPO.is_empty()
-            && self.update_at.elapsed() >= Duration::from_secs(6 * 60 * 60)
-            && !matches!(self.update, UpdateStatus::Available(_))
-        {
-            self.check_updates();
-        }
+        self.handle_update_timer(ctx);
         for f in ctx.input(|i| i.raw.dropped_files.clone()) {
             if let Some(p) = f.path {
                 self.pin_dropped(p);
