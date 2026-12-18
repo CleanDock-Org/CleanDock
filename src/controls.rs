@@ -2,6 +2,7 @@
 use crate::{
     settings::{Mode, Settings, Theme},
     types::*,
+    update_state::{Status as UpdateStatus, REPO},
 };
 use eframe::egui::*;
 use std::{collections::HashMap, path::PathBuf};
@@ -106,6 +107,9 @@ pub enum Command {
     Startup(bool),
     Apply(Settings),
     Refresh,
+    CheckUpdates,
+    InstallUpdate,
+    CancelUpdate,
     Restore,
     Shortcut(&'static [u16]),
 }
@@ -809,6 +813,110 @@ fn quick_content(ui: &mut Ui, rect: Rect, state: State<'_>, out: &mut Vec<Comman
     }
 }
 
+fn updates_ui(
+    ui: &mut Ui,
+    p: Palette,
+    settings: &mut Settings,
+    update: &UpdateStatus,
+    out: &mut Vec<Command>,
+) {
+    ui.label(
+        RichText::new("Software updates")
+            .size(17.)
+            .strong()
+            .color(p.text),
+    );
+    ui.label(
+        RichText::new(format!("Installed version {}", env!("CARGO_PKG_VERSION"))).color(p.muted),
+    );
+    ui.checkbox(
+        &mut settings.auto_check_updates,
+        "Automatically check for updates",
+    );
+    ui.separator();
+    match update {
+        UpdateStatus::Idle => {
+            ui.label("Check GitHub for the latest stable release.");
+        }
+        UpdateStatus::Unconfigured => {
+            ui.label("Updates are not configured for this local build. Set the GitHub repository when building.");
+        }
+        UpdateStatus::Checking => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Checking GitHub…");
+            });
+        }
+        UpdateStatus::Current => {
+            ui.label(RichText::new("You're up to date").strong());
+        }
+        UpdateStatus::Available(release) => {
+            ui.label(
+                RichText::new(format!("Version {} is available", release.version))
+                    .strong()
+                    .color(p.accent),
+            );
+            ui.label(format!(
+                "{:.1} MB · Windows installer",
+                release.setup_size as f64 / 1_048_576.
+            ));
+            if ui.button("Download & install").clicked() {
+                out.push(Command::InstallUpdate);
+            }
+            ui.label(RichText::new("The installer will open for your confirmation and close CleanDock safely. Your pins and settings are kept.").small().color(p.muted));
+        }
+        UpdateStatus::Downloading {
+            release,
+            received,
+            total,
+        } => {
+            ui.label(format!("Downloading version {}", release.version));
+            ui.add(ProgressBar::new(update.progress().unwrap_or(0.)).show_percentage());
+            ui.label(format!(
+                "{:.1} / {:.1} MB",
+                *received as f64 / 1_048_576.,
+                *total as f64 / 1_048_576.
+            ));
+            if ui.button("Cancel download").clicked() {
+                out.push(Command::CancelUpdate);
+            }
+        }
+        UpdateStatus::Cancelling => {
+            ui.label("Cancelling download…");
+        }
+        UpdateStatus::InstallerOpen => {
+            ui.label("Installer open. Follow the setup instructions to finish.");
+        }
+        UpdateStatus::Finished(message) | UpdateStatus::Failed(message) => {
+            ui.label(message);
+        }
+    }
+    ui.add_space(6.);
+    if ui
+        .add_enabled(
+            !update.busy() && !REPO.is_empty(),
+            Button::new("Check for updates"),
+        )
+        .clicked()
+    {
+        out.push(Command::CheckUpdates);
+    }
+    if !REPO.is_empty() {
+        ui.hyperlink_to(
+            "View GitHub releases",
+            format!("https://github.com/{REPO}/releases"),
+        );
+    }
+    if ui.button("Manage installed apps").clicked() {
+        out.push(Command::Uri("ms-settings:appsfeatures"));
+    }
+    ui.label(
+        RichText::new("Downloads are checked against the release SHA-256 before setup opens.")
+            .small()
+            .color(p.muted),
+    );
+}
+
 pub fn preferences(
     ui: &mut Ui,
     rect: Rect,
@@ -817,6 +925,7 @@ pub fn preferences(
     monitors: usize,
     startup: bool,
     notice: Option<&str>,
+    update: &UpdateStatus,
     out: &mut Vec<Command>,
 ) {
     let p = Palette::new(light);
@@ -844,9 +953,9 @@ pub fn preferences(
     let mut tab = child
         .ctx()
         .data_mut(|d| d.get_temp::<usize>(tab_id).unwrap_or(0));
-    let tab_w = (child.available_width() - 7.0) / 2.0;
+    let tab_w = (child.available_width() - 14.0) / 3.0;
     child.horizontal(|ui| {
-        for (i, label) in ["Taskbar & system", "Appearance"].into_iter().enumerate() {
+        for (i, label) in ["System", "Appearance", "Updates"].into_iter().enumerate() {
             let chosen = tab == i;
             let button =
                 Button::new(RichText::new(label).color(if chosen { p.on_accent } else { p.text }))
@@ -885,6 +994,8 @@ pub fn preferences(
                 if ui.button("Refresh system status").clicked(){out.push(Command::Refresh);}
                 if ui.button("Quit CleanDock").clicked(){out.push(Command::Quit);}
             });
+        }else if tab==2{
+            updates_ui(ui, p, &mut next, update, out);
         }else{
             ui.label(RichText::new("Appearance & layout").strong().size(15.0).color(p.accent));
             ui.horizontal(|ui|{
@@ -2063,12 +2174,86 @@ mod tests {
                             2,
                             false,
                             None,
+                            &UpdateStatus::Idle,
                             &mut commands,
                         )
                     });
             },
         );
         assert!(commands.is_empty(), "{commands:?}");
+    }
+
+    #[test]
+    fn update_button_requires_click_and_download_progress_is_bounded() {
+        let ctx = Context::default();
+        let release = crate::update_state::Release {
+            version: "9.0.0".into(),
+            tag: "v9.0.0".into(),
+            setup_name: "CleanDock-Setup-9.0.0.exe".into(),
+            setup_size: 100,
+            digest: None,
+        };
+        let status = UpdateStatus::Available(release.clone());
+        let mut commands = Vec::new();
+        let mut settings = Settings::default();
+        // Capture the exact button rectangle using egui's accessibility/interaction
+        // layout via a direct render, then simulate its click in settings.
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(450., 510.));
+        ctx.data_mut(|d| d.insert_temp(Id::new("cleandock_settings_tab"), 2_usize));
+        let draw = |ctx: &Context, commands: &mut Vec<Command>, settings: &mut Settings| {
+            CentralPanel::default()
+                .frame(Frame::none())
+                .show(ctx, |ui| {
+                    updates_ui(ui, Palette::new(false), settings, &status, commands);
+                });
+        };
+        let result = ctx.run(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| draw(ctx, &mut commands, &mut settings),
+        );
+        assert!(commands.is_empty());
+        // Find the rendered button label rather than assuming font-dependent coordinates.
+        let mut target = None;
+        for shape in result.shapes {
+            if let Shape::Text(t) = shape.shape {
+                if t.galley.text() == "Download & install" {
+                    target = Some(t.pos + t.galley.size() / 2.);
+                }
+            }
+        }
+        let pos = target.expect("visible update button");
+        for pressed in [true, false] {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| draw(ctx, &mut commands, &mut settings),
+            );
+        }
+        assert!(
+            commands.iter().any(|c| matches!(c, Command::InstallUpdate)),
+            "{commands:?}"
+        );
+        let downloading = UpdateStatus::Downloading {
+            release,
+            received: 200,
+            total: 100,
+        };
+        assert!(downloading.busy());
+        assert_eq!(downloading.progress(), Some(1.0));
     }
 
     #[test]

@@ -9,7 +9,7 @@ The MSVC cross-target type check and portable tests pass. These checks require a
 - [ ] Build and start release CleanDock as a normal user. Verify there is no console and no UAC prompt.
 - [ ] Ensure pinned icons appear at first launch; start/close/minimize apps; test app cycling, pin/unpin, drag/drop and right-click.
 - [ ] Check flyout click-away behavior, Escape in preferences, and no blocked desktop clicks outside the visible dock and flyouts.
-- [ ] Check light and dark themes, both preference tabs, persisted values, several DPI scales and monitor selection. Scroll through an overflow of app icons.
+- [ ] Check light and dark themes, all three preference tabs, persisted values, several DPI scales and monitor selection. Scroll through an overflow of app icons.
 - [ ] Keep Appearance open and drag icon size, hover zoom, and opacity continuously in both directions; check the preferences panel and mouse target remain stationary, the shelf stays anchored at its saved position, and work-area reservation updates after the drag settles. Repeat at 100%, 125%, 150%, and 200% DPI.
 - [ ] Click the four-dot dock button in Floating and Replacement modes; verify the custom launcher appears without revealing native Start/taskbar. Search for a Win32 app and a packaged app, launch each, and check pinned-app launches. Test keyboard entry, Enter, Escape, refresh and click-away.
 
@@ -57,3 +57,19 @@ Save your previous Windows taskbar auto-hide preference before testing.
 - [ ] Explicitly Run as administrator for one pinned app; cancel UAC and verify CleanDock remains non-elevated.
 - [ ] Build the Inno installer and check install/uninstall as a normal user.
 - [ ] If publishing, verify the GitHub release ZIP/SHA-256 pairing, update flow and signing/SmartScreen behavior.
+
+## Installer, downloader and updates (0.5.0)
+- [ ] Install Inno Setup 6 and run `.\build.ps1 -Package` on Windows. Verify all four assets and exact SHA256SUMS.txt entries.
+- [ ] Install as a standard user; verify branding, default installation directory, task choices, shortcut icons, Installed apps listing and launch-on-finish.
+- [ ] Upgrade a 0.4.x running dock: if it cannot respond to maintenance, quit it manually, then retry.
+- [ ] Upgrade a 0.5.x running Replacement-mode dock; verify cooperative close, saved preferences, Windows taskbar restoration and successful setup/relaunch. Cancel setup before installation and confirm files are unchanged.
+- [ ] Publish a stable release in a test public repository; build with `-Repo owner/repository` using that repo. Verify a newer version is offered, an equal/older version is not, prerelease is ignored, release asset names match and the manual button works. Disable automatic checks and verify the choice persists.
+- [ ] Launch the standalone downloader from a fresh Windows account. Confirm version and download size, download progress, verification and setup launch. Test offline, rate-limited, missing checksum, truncated and corrupted downloads; no invalid installer should run.
+- [ ] Check uninstall in Replacement mode: full taskbar recovery before removal, startup registration and shortcuts removed; default keeps preferences, explicit removal deletes settings only. If recovery cannot complete, uninstaller must abort.
+- [ ] Verify no forced process termination or elevation; verify code signing / SmartScreen behavior before distribution. Test public release CI publishing and upgrade from one actual tagged release to the next.
+
+## GitHub cloud build and publish
+- [ ] Push the source including the workflow and verification scripts; run the workflow manually with Publish unchecked and download its artifact. Confirm no release or tag was created.
+- [ ] Test manual Publish on the default branch and automatic tag publication using a new test version. Ensure published assets match the validated build and updater can see the release only after the installer and checksums are available.
+- [ ] Try an existing tag with different commit, existing published release or draft, incorrect version tag, missing installer/checksum, and non-Windows executable. Confirm publishing refuses to overwrite or publish invalid packages.
+- [ ] Run CleanDock-WebInstaller.exe on Windows (PowerShell 5.1 available); check visible dialog, public stable release lookup, progress/cancellation, missing release or checksum failure, and verified setup launch. This lightweight installer is independent of the full graphical downloader.

@@ -13,6 +13,7 @@ use crate::{
     },
     settings::{Mode, PinnedApp, Settings, Theme},
     types::*,
+    update_state::{Status as UpdateStatus, REPO},
     updater,
 };
 use eframe::egui::{epaint::PathShape, *};
@@ -21,7 +22,10 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::c_void,
     path::PathBuf,
-    sync::{mpsc, Arc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::broadcast::{self, error::TryRecvError};
@@ -168,7 +172,10 @@ pub struct DockApp {
     brightness: Option<u8>,
     light: bool,
     system_light: bool,
-    update: Option<updater::Update>,
+    update: UpdateStatus,
+    update_at: Instant,
+    cancel_update: Arc<AtomicBool>,
+    bus_tx: broadcast::Sender<Event>,
     hover: Spring,
     quick: Spring,
     quick_open: bool,
@@ -290,7 +297,14 @@ impl DockApp {
             brightness: None,
             light,
             system_light,
-            update: None,
+            update: if REPO.is_empty() {
+                UpdateStatus::Unconfigured
+            } else {
+                UpdateStatus::Idle
+            },
+            update_at: Instant::now(),
+            cancel_update: Arc::new(AtomicBool::new(false)),
+            bus_tx: bus.sender(),
             hover: Spring::at(0.0),
             quick: Spring::at(0.0),
             quick_open: false,
@@ -333,6 +347,9 @@ impl DockApp {
         };
         this.rebuild(); // pinned icons exist even before window enumeration publishes
         this.sync_replacement_controls();
+        if this.settings.auto_check_updates && !REPO.is_empty() {
+            this.check_updates();
+        }
         Ok(this)
     }
 
@@ -521,7 +538,13 @@ impl DockApp {
                         self.notify(message);
                     }
                 }
-                Ok(Event::UpdateAvailable(u)) => self.update = Some(u),
+                Ok(Event::UpdateStatus(status)) => {
+                    if !matches!(self.update, UpdateStatus::Cancelling)
+                        || !matches!(status, UpdateStatus::Downloading { .. })
+                    {
+                        self.update = status;
+                    }
+                }
                 Ok(Event::Icon { key, size, rgba }) => {
                     let img = ColorImage::from_rgba_premultiplied(size, &rgba);
                     self.icons.insert(
@@ -1066,6 +1089,7 @@ impl DockApp {
                 self.monitors.len(),
                 self.startup,
                 notice,
+                &self.update,
                 &mut commands,
             ),
             Page::Quick => controls::quick(&mut child, rect, state, &mut commands),
@@ -1282,6 +1306,43 @@ impl DockApp {
             appearance::set_interactive(self.hwnd, false);
         }
     }
+    fn check_updates(&mut self) {
+        if self.update.busy() {
+            return;
+        }
+        self.update = UpdateStatus::Checking;
+        self.update_at = Instant::now();
+        let tx = self.bus_tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Event::UpdateStatus(updater::check()));
+        });
+    }
+    fn install_update(&mut self) {
+        let UpdateStatus::Available(release) = self.update.clone() else {
+            return;
+        };
+        self.update = UpdateStatus::Downloading {
+            release: release.clone(),
+            received: 0,
+            total: release.setup_size,
+        };
+        let tx = self.bus_tx.clone();
+        self.cancel_update = Arc::new(AtomicBool::new(false));
+        let cancelled = self.cancel_update.clone();
+        std::thread::spawn(move || {
+            updater::install(release, &cancelled, |status| {
+                let _ = tx.send(Event::UpdateStatus(status));
+            })
+        });
+    }
+    fn open_updates(&mut self, ctx: &Context) {
+        ctx.data_mut(|d| d.insert_temp(Id::new("cleandock_settings_tab"), 2_usize));
+        self.open_panel(true);
+        if matches!(self.update, UpdateStatus::Idle) {
+            self.check_updates();
+        }
+    }
+
     fn control(&mut self, cmd: Control, ctx: &Context) {
         match cmd {
             Control::Volume(v) => {
@@ -1418,6 +1479,14 @@ impl DockApp {
             Control::Uri(uri) => {
                 self.close_panel();
                 shell::open_uri(uri);
+            }
+            Control::CheckUpdates => self.check_updates(),
+            Control::InstallUpdate => self.install_update(),
+            Control::CancelUpdate => {
+                if matches!(self.update, UpdateStatus::Downloading { .. }) {
+                    self.cancel_update.store(true, Ordering::Release);
+                    self.update = UpdateStatus::Cancelling;
+                }
             }
             Control::Settings => self.open_panel(true),
             Control::Quick => self.open_panel(false),
@@ -1737,13 +1806,12 @@ impl DockApp {
                 }
             }
         }
-        if let Some(u) = &self.update {
-            e.push(("-".into(), DockMenu::None));
-            e.push((
-                format!("Install update {} and restart", u.version),
-                DockMenu::Update,
-            ));
-        }
+        e.push(("-".into(), DockMenu::None));
+        let update_label = match &self.update {
+            UpdateStatus::Available(r) => format!("Update {} available…", r.version),
+            _ => "Check for updates…".into(),
+        };
+        e.push((update_label, DockMenu::Update));
         e.push(("-".into(), DockMenu::None));
         e.push(("Quit CleanDock".into(), DockMenu::Quit));
         match menu::popup(self.hwnd, &e) {
@@ -1777,19 +1845,7 @@ impl DockApp {
                 self.appbar_height = -1;
                 self.save_preferences();
             }
-            Some(DockMenu::Update) => {
-                if let Some(u) = self.update.clone() {
-                    std::thread::spawn(move || match updater::apply(&u) {
-                        Ok(()) => {
-                            platform::win_key::set_enabled(false);
-                            platform::appbar::unregister();
-                            let _ = platform::taskbar::restore();
-                            std::process::exit(0)
-                        }
-                        Err(e) => tracing::error!("update failed: {e}"),
-                    });
-                }
-            }
+            Some(DockMenu::Update) => self.open_updates(ctx),
             Some(DockMenu::Quit) => ctx.send_viewport_cmd(ViewportCommand::Close),
             _ => {}
         }
@@ -1813,6 +1869,17 @@ impl eframe::App for DockApp {
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = now;
         self.drain(ctx);
+        if platform::maintenance::requested() {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        if self.settings.auto_check_updates
+            && !REPO.is_empty()
+            && self.update_at.elapsed() >= Duration::from_secs(6 * 60 * 60)
+            && !matches!(self.update, UpdateStatus::Available(_))
+        {
+            self.check_updates();
+        }
         for f in ctx.input(|i| i.raw.dropped_files.clone()) {
             if let Some(p) = f.path {
                 self.pin_dropped(p);

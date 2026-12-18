@@ -1,110 +1,408 @@
-//! GitHub Releases updater: semver compare, SHA-256 verification, rename-swap of the running exe.
-use anyhow::{bail, Context, Result};
+//! Shared GitHub Releases downloader. Never executes an unverified package.
+use crate::update_state::{Release, Status, REPO};
+use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use std::{
-    io::{Cursor, Write},
-    time::Duration,
+    fs::{self, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const REPO: &str = match option_env!("CLEANDOCK_UPDATE_REPO") {
-    Some(repo) => repo,
-    None => "",
-};
-const TARGET_SUFFIX: &str = "x86_64-pc-windows-msvc.zip";
+const MAX_SETUP: u64 = 150 * 1024 * 1024;
+const MAX_METADATA: u64 = 1024 * 1024;
 
-#[derive(Clone, Debug)]
-pub struct Update {
-    pub version: String,
-    pub zip_url: String,
-    pub zip_name: String,
-    pub sums_url: String,
+fn valid_repo(repo: &str) -> bool {
+    let Some((owner, name)) = repo.split_once('/') else {
+        return false;
+    };
+    [owner, name].iter().all(|p| {
+        !p.is_empty()
+            && *p != "."
+            && *p != ".."
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    })
 }
 
+fn allowed_host(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.port_or_known_default() == Some(443)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(
+            url.host_str(),
+            Some(
+                "github.com"
+                    | "api.github.com"
+                    | "release-assets.githubusercontent.com"
+                    | "objects.githubusercontent.com"
+            )
+        )
+}
 fn client() -> Result<reqwest::blocking::Client> {
     Ok(reqwest::blocking::Client::builder()
-        .user_agent("cleandock-updater")
-        .timeout(Duration::from_secs(30))
+        .user_agent(concat!("CleanDock/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(240))
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if allowed_host(attempt.url()) && attempt.previous().len() < 5 {
+                attempt.follow()
+            } else {
+                attempt.error("Unexpected GitHub download redirect")
+            }
+        }))
         .build()?)
 }
-
-pub fn check() -> Result<Option<Update>> {
-    if REPO.is_empty() {
-        return Ok(None);
-    }
-    let rel: serde_json::Value = client()?
-        .get(format!(
-            "https://api.github.com/repos/{REPO}/releases/latest"
-        ))
+fn get_small(c: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    c.get(url)
         .send()?
         .error_for_status()?
-        .json()?;
-    let tag = rel["tag_name"]
-        .as_str()
-        .context("no tag_name")?
-        .trim_start_matches('v')
-        .to_string();
-    if semver::Version::parse(&tag)? <= semver::Version::parse(env!("CARGO_PKG_VERSION"))? {
-        return Ok(None);
-    }
-    let assets = rel["assets"].as_array().context("no assets")?;
-    let find = |pred: &dyn Fn(&str) -> bool| {
+        .take(MAX_METADATA + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_METADATA,
+        "Release metadata too large"
+    );
+    Ok(bytes)
+}
+fn parse_release(rel: &serde_json::Value) -> Result<Release> {
+    ensure!(
+        !rel["draft"].as_bool().unwrap_or(false) && !rel["prerelease"].as_bool().unwrap_or(false),
+        "No stable release available"
+    );
+    let tag = rel["tag_name"].as_str().context("Release missing tag")?;
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    let parsed = semver::Version::parse(version)?;
+    ensure!(
+        parsed.pre.is_empty() && parsed.build.is_empty(),
+        "Expected a stable version tag"
+    );
+    let setup_name = format!("CleanDock-Setup-{version}.exe");
+    let assets = rel["assets"].as_array().context("Release missing assets")?;
+    let asset = assets
+        .iter()
+        .find(|a| a["name"].as_str() == Some(&setup_name))
+        .context("Release has no matching Windows installer")?;
+    ensure!(
         assets
             .iter()
-            .find(|a| a["name"].as_str().map_or(false, |n| pred(n)))
-    };
-    let zip = find(&|n| n.ends_with(TARGET_SUFFIX)).context("no windows zip in release")?;
-    let sums = find(&|n| n == "SHA256SUMS.txt").context("no SHA256SUMS.txt in release")?;
-    Ok(Some(Update {
-        version: tag,
-        zip_name: zip["name"].as_str().unwrap().into(),
-        zip_url: zip["browser_download_url"].as_str().unwrap().into(),
-        sums_url: sums["browser_download_url"].as_str().unwrap().into(),
-    }))
+            .any(|a| a["name"].as_str() == Some("SHA256SUMS.txt")),
+        "Release has no SHA256SUMS.txt"
+    );
+    let setup_size = asset["size"].as_u64().context("Installer size missing")?;
+    ensure!(
+        setup_size > 0 && setup_size <= MAX_SETUP,
+        "Invalid installer size"
+    );
+    let digest = asset["digest"].as_str().map(str::to_owned);
+    Ok(Release {
+        version: version.to_owned(),
+        tag: tag.to_owned(),
+        setup_name,
+        setup_size,
+        digest,
+    })
 }
 
-/// Downloads, verifies, swaps the exe and relaunches. On success the caller should exit the process.
-pub fn apply(u: &Update) -> Result<()> {
-    let c = client()?;
-    let zip_bytes = c.get(&u.zip_url).send()?.error_for_status()?.bytes()?;
-    let sums = c.get(&u.sums_url).send()?.error_for_status()?.text()?;
-    let expected = sums
-        .lines()
-        .find(|l| l.contains(&u.zip_name))
-        .and_then(|l| l.split_whitespace().next())
-        .context("hash for asset not listed")?;
-    let actual: String = Sha256::digest(&zip_bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if !actual.eq_ignore_ascii_case(expected) {
-        bail!("checksum mismatch: refusing to install");
+/// The compiled repository is supplied by release CI or the local build script.
+pub fn latest() -> Result<Release> {
+    ensure!(valid_repo(REPO), "GitHub repository not configured");
+    let rel: serde_json::Value = serde_json::from_slice(&get_small(
+        &client()?,
+        &format!("https://api.github.com/repos/{REPO}/releases/latest"),
+    )?)?;
+    parse_release(&rel)
+}
+pub fn check() -> Status {
+    if REPO.is_empty() {
+        return Status::Unconfigured;
     }
+    match latest().and_then(|release| {
+        let version = semver::Version::parse(&release.version)?;
+        let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
+        Ok(if version > current {
+            Status::Available(release)
+        } else {
+            Status::Current
+        })
+    }) {
+        Ok(s) => s,
+        Err(e) => Status::Failed(format!("Update check failed: {e:#}")),
+    }
+}
 
-    let exe = std::env::current_exe()?;
-    let new = exe.with_file_name("cleandock.new.exe");
-    let old = exe.with_file_name("cleandock.old.exe");
-    let mut zip = zip::ZipArchive::new(Cursor::new(zip_bytes))?;
-    let mut entry = zip
-        .by_name("cleandock.exe")
-        .context("cleandock.exe missing in zip")?;
-    let mut out = std::fs::File::create(&new)?;
-    std::io::copy(&mut entry, &mut out)?;
-    out.flush()?;
-    drop(out);
-    let _ = std::fs::remove_file(&old);
-    std::fs::rename(&exe, &old)?; // Windows allows renaming a running exe
-    if let Err(e) = std::fs::rename(&new, &exe) {
-        let _ = std::fs::rename(&old, &exe);
-        return Err(e.into());
+fn expected_hash(sums: &str, name: &str) -> Result<String> {
+    let mut matches = sums.lines().filter_map(|line| {
+        let (hash, filename) = line.split_once(char::is_whitespace)?;
+        let filename = filename
+            .trim_start()
+            .strip_prefix('*')
+            .unwrap_or(filename.trim_start());
+        (filename == name).then_some(hash)
+    });
+    let hash = matches.next().context("Installer checksum missing")?;
+    ensure!(matches.next().is_none(), "Duplicate installer checksum");
+    ensure!(
+        hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Invalid SHA-256"
+    );
+    Ok(hash.to_ascii_lowercase())
+}
+fn asset_url(release: &Release, name: &str) -> String {
+    format!(
+        "https://github.com/{REPO}/releases/download/{}/{name}",
+        release.tag
+    )
+}
+fn temp_dir() -> Result<PathBuf> {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let path = std::env::temp_dir().join(format!("CleanDock-Setup-{}-{nonce}", std::process::id()));
+    fs::create_dir(&path)?;
+    Ok(path)
+}
+
+fn verify_stream(
+    mut source: impl Read,
+    mut out: impl Write,
+    size: u64,
+    expected: &str,
+    progress: &mut impl FnMut(u64, u64),
+    cancelled: &AtomicBool,
+) -> Result<()> {
+    ensure!(size > 0 && size <= MAX_SETUP, "Invalid installer size");
+    let mut hash = Sha256::new();
+    let mut total = 0u64;
+    let mut buf = [0u8; 64 * 1024];
+    let mut last = Instant::now() - Duration::from_secs(1);
+    progress(0, size);
+    loop {
+        ensure!(!cancelled.load(Ordering::Acquire), "Download cancelled");
+        let n = source.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        ensure!(
+            total <= size && total <= MAX_SETUP,
+            "Installer larger than expected"
+        );
+        hash.update(&buf[..n]);
+        out.write_all(&buf[..n])?;
+        if last.elapsed() >= Duration::from_millis(120) {
+            progress(total, size);
+            last = Instant::now();
+        }
     }
-    std::process::Command::new(&exe)
-        .arg("--wait-for-instance")
-        .spawn()?;
+    ensure!(total == size, "Incomplete installer download");
+    let actual = format!("{:x}", hash.finalize());
+    ensure!(
+        actual == expected,
+        "Checksum mismatch: installer was not started"
+    );
     Ok(())
 }
+fn download_to(
+    release: &Release,
+    dir: &Path,
+    progress: &mut impl FnMut(u64, u64),
+    cancelled: &AtomicBool,
+) -> Result<PathBuf> {
+    // Exact tag/name originate from validated semver and fixed asset names.
+    ensure!(!cancelled.load(Ordering::Acquire), "Download cancelled");
+    let c = client()?;
+    let sums = get_small(&c, &asset_url(release, "SHA256SUMS.txt"))?;
+    let expected = expected_hash(std::str::from_utf8(&sums)?, &release.setup_name)?;
+    if let Some(digest) = &release.digest {
+        ensure!(
+            digest.eq_ignore_ascii_case(&format!("sha256:{expected}")),
+            "GitHub asset digest disagrees with release checksum"
+        );
+    }
+    let mut source = c
+        .get(asset_url(release, &release.setup_name))
+        .send()?
+        .error_for_status()?;
+    let part = dir.join("setup.part");
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)?;
+    verify_stream(
+        &mut source,
+        &mut out,
+        release.setup_size,
+        &expected,
+        progress,
+        cancelled,
+    )?;
+    out.sync_all()?;
+    drop(out);
+    let path = dir.join(&release.setup_name);
+    fs::rename(part, &path)?;
+    progress(release.setup_size, release.setup_size);
+    Ok(path)
+}
 
-pub fn cleanup_old() {
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(exe.with_file_name("cleandock.old.exe"));
+/// Installer owns file replacement, taskbar recovery and relaunch. The user
+/// confirms installation in its wizard; no silent updates or admin escalation.
+pub fn install(release: Release, cancelled: &AtomicBool, mut publish: impl FnMut(Status)) {
+    let result = (|| -> Result<()> {
+        let dir = temp_dir()?;
+        let result = (|| -> Result<()> {
+            let path = download_to(
+                &release,
+                &dir,
+                &mut |received, total| {
+                    publish(Status::Downloading {
+                        release: release.clone(),
+                        received,
+                        total,
+                    })
+                },
+                cancelled,
+            )?;
+            ensure!(!cancelled.load(Ordering::Acquire), "Download cancelled");
+            let mut child = std::process::Command::new(&path)
+                .arg("/NORESTART")
+                .spawn()
+                .context("Unable to start verified installer")?;
+            publish(Status::InstallerOpen);
+            let status = child.wait()?;
+            if !status.success() {
+                bail!(
+                    "Setup cancelled or did not finish (exit code {:?})",
+                    status.code()
+                );
+            }
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(dir);
+        result
+    })();
+    publish(match result {
+        Ok(()) => Status::Finished(
+            "Setup completed. Launch CleanDock from Start if it did not restart.".into(),
+        ),
+        Err(e) => Status::Failed(format!("{e:#}")),
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repo_validation() {
+        assert!(valid_repo("owner/CleanDock"));
+        for bad in [
+            "",
+            "https://github.com/a/b",
+            "../repo",
+            "a/b/c",
+            "a/b?x",
+            "a/",
+        ] {
+            assert!(!valid_repo(bad));
+        }
+    }
+    #[test]
+    fn checksum_requires_exact_unique_filename() {
+        let h = "a".repeat(64);
+        assert_eq!(
+            expected_hash(&format!("{h}  Setup.exe"), "Setup.exe").unwrap(),
+            h
+        );
+        assert!(expected_hash(&format!("{h}  other-Setup.exe"), "Setup.exe").is_err());
+        assert!(expected_hash(&format!("{h}  Setup.exe\n{h} *Setup.exe"), "Setup.exe").is_err());
+        assert!(expected_hash("bad  Setup.exe", "Setup.exe").is_err());
+    }
+    #[test]
+    fn release_requires_matching_installer_and_sums() {
+        let mut r = serde_json::json!({"tag_name":"v1.2.3","assets":[
+            {"name":"CleanDock-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}
+        ]});
+        assert_eq!(parse_release(&r).unwrap().version, "1.2.3");
+        r["tag_name"] = "v1.2.4".into();
+        assert!(parse_release(&r).is_err());
+        r["tag_name"] = "v1.2.3".into();
+        r["prerelease"] = true.into();
+        assert!(parse_release(&r).is_err());
+    }
+    #[test]
+    fn verifies_stream_and_rejects_corruption_or_size_mismatch() {
+        let bytes = b"example installer bytes";
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        let mut output = Vec::new();
+        verify_stream(
+            &bytes[..],
+            &mut output,
+            bytes.len() as u64,
+            &hash,
+            &mut |_, _| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(output, bytes);
+        assert!(verify_stream(
+            &bytes[..],
+            Vec::new(),
+            bytes.len() as u64,
+            &"0".repeat(64),
+            &mut |_, _| {},
+            &AtomicBool::new(false),
+        )
+        .is_err());
+        assert!(verify_stream(
+            &bytes[..],
+            Vec::new(),
+            bytes.len() as u64 + 1,
+            &hash,
+            &mut |_, _| {},
+            &AtomicBool::new(false),
+        )
+        .is_err());
+        assert!(verify_stream(
+            &bytes[..],
+            Vec::new(),
+            bytes.len() as u64 - 1,
+            &hash,
+            &mut |_, _| {},
+            &AtomicBool::new(false),
+        )
+        .is_err());
+    }
+    #[test]
+    fn a_cancelled_download_never_verifies() {
+        let bytes = b"setup";
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        let mut output = Vec::new();
+        assert!(verify_stream(
+            &bytes[..],
+            &mut output,
+            bytes.len() as u64,
+            &hash,
+            &mut |_, _| {},
+            &AtomicBool::new(true)
+        )
+        .is_err());
+        assert!(output.is_empty());
+    }
+    #[test]
+    fn rejects_untrusted_redirects() {
+        for url in [
+            "http://github.com/a",
+            "https://github.com.evil.test",
+            "https://example.test",
+        ] {
+            assert!(!allowed_host(&url.parse().unwrap()));
+        }
+        assert!(allowed_host(
+            &"https://release-assets.githubusercontent.com/a"
+                .parse()
+                .unwrap()
+        ));
     }
 }

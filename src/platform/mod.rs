@@ -18,6 +18,7 @@ pub mod clickaway;
 pub mod file_search;
 pub mod icons;
 pub mod launcher;
+pub mod maintenance;
 pub mod menu;
 pub mod monitors;
 pub mod net;

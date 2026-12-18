@@ -29,7 +29,7 @@ pub enum Event {
     ClickAway,
     WindowsKeyTap,
     WindowsKeyError(String),
-    UpdateAvailable(crate::updater::Update),
+    UpdateStatus(crate::update_state::Status),
 }
 
 #[derive(Clone)]

@@ -11,6 +11,7 @@ mod platform;
 mod settings;
 mod taskbar_visibility_state;
 mod types;
+mod update_state;
 mod updater;
 mod win_key_state;
 
@@ -27,6 +28,9 @@ fn main() -> anyhow::Result<()> {
             platform::taskbar::watch_parent(pid);
         }
         return Ok(());
+    }
+    if args.iter().any(|a| a == "--prepare-maintenance") {
+        return platform::maintenance::prepare();
     }
     if args.iter().any(|a| a == "--restore-taskbar") {
         for _ in 0..30 {
@@ -49,10 +53,14 @@ fn main() -> anyhow::Result<()> {
         if !acquired {
             return Ok(());
         }
+        // Legacy 0.4.x ZIP updater may have renamed its executable.
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::fs::remove_file(exe.with_file_name("cleandock.old.exe"));
+        }
     } else if !platform::single_instance() {
         return Ok(());
     }
-    updater::cleanup_old();
+    platform::maintenance::register()?;
     let recovery = platform::taskbar::recover(); // undo a previous crash that left the taskbar hidden
     if let Err(e) = &recovery {
         tracing::warn!("Taskbar recovery incomplete: {e}");
@@ -112,16 +120,6 @@ fn main() -> anyhow::Result<()> {
     let bluetooth_tx = platform::bluetooth::spawn(tx.clone());
     let launcher_tx = platform::launcher::spawn(tx.clone());
     let file_search_tx = platform::file_search::spawn(tx.clone());
-    {
-        let tx = tx.clone();
-        std::thread::spawn(move || match updater::check() {
-            Ok(Some(u)) => {
-                let _ = tx.send(Event::UpdateAvailable(u));
-            }
-            Ok(None) => {}
-            Err(e) => tracing::debug!("update check failed: {e}"),
-        });
-    }
 
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

@@ -1,47 +1,178 @@
-name: release
+name: Build Windows installer and release
+
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish to GitHub Releases (unchecked = build/download only)'
+        type: boolean
+        required: true
+        default: false
+
 permissions:
-  contents: write
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 45
     env:
       CLEANDOCK_UPDATE_REPO: ${{ github.repository }}
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      commit: ${{ steps.metadata.outputs.commit }}
+      artifact: ${{ steps.metadata.outputs.artifact }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-        with: { targets: x86_64-pc-windows-msvc }
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked --target x86_64-pc-windows-msvc
-      - run: cargo build --locked --release --bin cleandock --target x86_64-pc-windows-msvc
-
-      - name: Package zip (used by the in-app updater) + checksums
+      - name: Validate package version
+        id: metadata
         shell: pwsh
+        env:
+          MANUAL_PUBLISH: ${{ inputs.publish }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          $v = "${{ github.ref_name }}".TrimStart('v')
-          $zip = "cleandock-v$v-x86_64-pc-windows-msvc.zip"
-          Compress-Archive -Path target/x86_64-pc-windows-msvc/release/cleandock.exe -DestinationPath $zip
-
-      - name: Build installer (Inno Setup)
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:MANUAL_PUBLISH -eq 'true' -and ($env:GITHUB_REF_TYPE -ne 'branch' -or $env:GITHUB_REF_NAME -ne $env:DEFAULT_BRANCH)) {
+            throw "Manual publication must run from the default branch. Select build-only for other refs."
+          }
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
+            throw "Cargo.toml must contain a stable x.y.z version."
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "The tag must match Cargo.toml (v$version)."
+          }
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') {
+            throw "Unable to resolve the exact source commit."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+          "artifact=CleanDock-Windows-$version" >> $env:GITHUB_OUTPUT
+      - name: Install Inno Setup
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
-          $v = "${{ github.ref_name }}".TrimStart('v')
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" "/DSourceExe=..\target\x86_64-pc-windows-msvc\release\cleandock.exe" installer\cleandock.iss
-          Move-Item "dist\CleanDock-Setup-$v.exe" .
-
-      - name: Checksums
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+      - name: Validate web-installer script syntax
         shell: pwsh
         run: |
-          Get-ChildItem cleandock-*.zip, CleanDock-Setup-*.exe | ForEach-Object {
-            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-          } | Out-File SHA256SUMS.txt -Encoding ascii
-
-      - uses: softprops/action-gh-release@v2
+          $tokens = $null; $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path installer/web-bootstrap.ps1).Path, [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count) { $parseErrors | Format-List | Out-String | Write-Host; throw "Invalid web-installer script." }
+      - name: Build app, downloader and installer
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw "Format check failed." }
+          .\build.ps1 -Package
+      - name: Validate executable packages and checksums
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ steps.metadata.outputs.version }}
+        run: .\installer\verify-package.ps1 -Directory dist -Version $env:PACKAGE_VERSION
+      - name: Save downloadable Windows executables
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            cleandock-*.zip
-            CleanDock-Setup-*.exe
-            SHA256SUMS.txt
+          name: ${{ steps.metadata.outputs.artifact }}
+          path: |
+            dist/CleanDock-Setup-${{ steps.metadata.outputs.version }}.exe
+            dist/CleanDock-Downloader.exe
+            dist/cleandock-v${{ steps.metadata.outputs.version }}-x86_64-pc-windows-msvc.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Download instructions
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ steps.metadata.outputs.version }}
+        run: |
+          @"
+          ## CleanDock $env:PACKAGE_VERSION — Windows packages
+
+          Download the artifact at the bottom of this workflow run. It contains:
+
+          - CleanDock-Setup-$env:PACKAGE_VERSION.exe (offline installer)
+          - CleanDock-Downloader.exe (online installer)
+          - cleandock-v$env:PACKAGE_VERSION-x86_64-pc-windows-msvc.zip (portable app)
+          - SHA256SUMS.txt
+
+          The app and downloader were built for Windows x64. Setup is unsigned unless a signing workflow is configured. Build-only runs do not publish a release or create a tag.
+          "@ >> $env:GITHUB_STEP_SUMMARY
+
+  publish:
+    needs: build
+    # Tags automatically publish. The manual checkbox allows publish without
+    # a locally created tag, but only from the repository's default branch.
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: cleandock-publish-${{ needs.build.outputs.version }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+      - name: Validate release assets again
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ needs.build.outputs.version }}
+        run: .\installer\verify-package.ps1 -Directory dist -Version $env:PACKAGE_VERSION
+      - name: Create release from the validated build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_VERSION: ${{ needs.build.outputs.version }}
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $v = $env:PACKAGE_VERSION
+          $tag = "v$v"
+          $repo = $env:GITHUB_REPOSITORY
+          $commit = $env:BUILT_COMMIT
+          if ($v -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' -or $commit -notmatch '^[0-9a-f]{40}$') {
+            throw "Invalid version or commit."
+          }
+
+          # Avoid silently overwriting existing release assets, including drafts.
+          gh release view $tag --repo $repo --json tagName,isDraft 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            throw "Release $tag already exists. Review it or bump Cargo.toml to a new version. No assets were overwritten."
+          }
+
+          # Reuse a tag only if it resolves to exactly the commit that was built.
+          $tagCommit = gh api "repos/$repo/commits/$tag" --jq .sha 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') {
+              throw "The pushed release tag no longer resolves."
+            }
+            gh api --method POST "repos/$repo/git/refs" -f "ref=refs/tags/$tag" -f "sha=$commit" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Unable to create $tag. No release was published." }
+            $tagCommit = gh api "repos/$repo/commits/$tag" --jq .sha
+            if ($LASTEXITCODE -ne 0) { throw "Unable to confirm the new tag." }
+          }
+          if ($tagCommit -ne $commit) {
+            throw "Tag $tag refers to a different commit. No release was published."
+          }
+
+          # gh creates a draft, uploads all assets, then publishes; clients do
+          # not discover an incomplete release. A failed upload may leave a draft.
+          gh release create $tag "dist/CleanDock-Setup-$v.exe" "dist/CleanDock-Downloader.exe" "dist/cleandock-v$v-x86_64-pc-windows-msvc.zip" "dist/SHA256SUMS.txt" --repo $repo --verify-tag --title "CleanDock $v" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw "Publishing failed. Check Releases for a draft; build artifacts remain downloadable." }
+          "Published [CleanDock $v](https://github.com/$repo/releases/tag/$tag)." >> $env:GITHUB_STEP_SUMMARY

@@ -48,6 +48,7 @@ pub struct Settings {
     pub show_running: bool,
     pub show_tooltips: bool,
     pub show_clock: bool,
+    pub auto_check_updates: bool,
     pub pinned: Vec<PinnedApp>,
 }
 
@@ -71,6 +72,7 @@ impl Default for Settings {
             show_running: true,
             show_tooltips: true,
             show_clock: true,
+            auto_check_updates: true,
             pinned: vec![
                 PinnedApp {
                     name: "File Explorer".into(),
