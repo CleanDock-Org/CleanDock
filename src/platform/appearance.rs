@@ -13,10 +13,13 @@ pub fn style_window(hwnd: HWND) {
     }
 }
 
-pub fn place(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
-    unsafe {
-        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
-    }
+pub fn place(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) -> bool {
+    unsafe { SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE).is_ok() }
+}
+
+pub fn cursor_position() -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    unsafe { GetCursorPos(&mut pt) }.ok().map(|_| (pt.x, pt.y))
 }
 
 pub fn keep_topmost(hwnd: HWND) {
@@ -49,19 +52,33 @@ pub fn set_interactive(hwnd: HWND, active: bool) {
     }
 }
 
-pub fn set_hit_regions(hwnd: HWND, rects: &[(i32, i32, i32, i32)]) {
+pub fn set_hit_regions(hwnd: HWND, rects: &[(i32, i32, i32, i32)]) -> bool {
     unsafe {
         let out = CreateRectRgn(0, 0, 0, 0);
+        if out.0.is_null() {
+            return false;
+        }
         for &(l, t, r, b) in rects {
             if r <= l || b <= t {
                 continue;
             }
             let part = CreateRectRgn(l, t, r, b);
-            CombineRgn(out, out, part, RGN_OR);
+            if part.0.is_null() {
+                let _ = DeleteObject(HGDIOBJ(out.0));
+                return false;
+            }
+            let ok = CombineRgn(out, out, part, RGN_OR).0 != 0;
             let _ = DeleteObject(HGDIOBJ(part.0));
+            if !ok {
+                let _ = DeleteObject(HGDIOBJ(out.0));
+                return false;
+            }
         }
         if SetWindowRgn(hwnd, out, true) == 0 {
             let _ = DeleteObject(HGDIOBJ(out.0));
+            false
+        } else {
+            true
         }
     }
 }

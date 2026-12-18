@@ -1,6 +1,15 @@
-# CleanDock 0.5.0
+# CleanDock 0.5.1
 
 A user-space Windows 11 dock in Rust, with a distinct, macOS-inspired floating application shelf and a custom control center. It can coexist with Explorer's taskbar or use a reversible replacement mode.
+
+## What's new in 0.5.1
+
+- Compact rendering uses a dock-sized native surface rather than a monitor-sized transparent window, expanding for the open panel or an active drag. Appearance → Compact rendering can restore the full-monitor compatibility mode.
+- Coalesced window events, deduplicated snapshots, cached process lookups during enumeration, and idle animation settling reduce unnecessary work.
+- CleanDock Settings is a permanent built-in pinned tile, also available through launcher search. The launcher button uses a four-pane Windows logo.
+- A missing public stable release now produces a clearer update-check message.
+
+Windows hardware testing is still required, especially for monitor DPI transitions, native resize/drag behavior and actual GPU/frame-rate measurements.
 
 ## Build and run on Windows
 
@@ -30,8 +39,8 @@ The build uses `Aidenthebest6789/CleanDock` (from the original project's Git ori
 `dist\` contains:
 
 - **CleanDock-Downloader.exe** — lightweight-in-purpose graphical online installer; discovers the latest stable GitHub release, displays its version and download size, verifies SHA-256, and opens the setup wizard. It is a Rust/egui desktop executable, not a web page.
-- **CleanDock-Setup-0.5.0.exe** — offline branded wizard with per-user install directory, optional startup and desktop shortcut, Start menu entry, and launch-on-finish. It preserves pins and layout.
-- **cleandock-v0.5.0-x86_64-pc-windows-msvc.zip** — portable binary for users who prefer to extract it, also compatible with the legacy 0.4.x updater.
+- **CleanDock-Setup-0.5.1.exe** — offline branded wizard with per-user install directory, optional startup and desktop shortcut, Start menu entry, and launch-on-finish. It preserves pins and layout.
+- **cleandock-v0.5.1-x86_64-pc-windows-msvc.zip** — portable binary for users who prefer to extract it, also compatible with the legacy 0.4.x updater.
 - **SHA256SUMS.txt** — exact asset names and SHA-256 hashes.
 
 Setup registers an uninstaller in Windows Settings → Apps → Installed apps and provides a Start menu Uninstall CleanDock shortcut. The uninstaller requests a cooperative shutdown and waits for confirmed taskbar recovery; it does not terminate Explorer or force-kill processes. It removes installed application files, shortcuts, startup registration and the installed-app entry. Users may choose whether to remove saved pins and preferences; recovery journals are not blindly deleted. A 0.4.x dock must be quit manually before upgrading if it does not respond to the new maintenance event. Setup aborts before replacing files if recovery fails.
@@ -40,14 +49,14 @@ Setup registers an uninstaller in Windows Settings → Apps → Installed apps a
 
 1. Push the project's updated source, including the hidden `.github/workflows/release.yml` folder and the `installer/verify-package.ps1` script, to your GitHub repository's default branch.
 2. Open [Actions](https://github.com/Aidenthebest6789/CleanDock/actions) → **Build Windows installer and release** → **Run workflow**.
-3. Leave **Publish to GitHub Releases** unchecked for a build-only run. The Windows runner builds and tests the app, compiles Inno Setup, checks the executable files and checksums, and uploads an artifact named `CleanDock-Windows-0.5.0`. Download that ZIP from the finished run's Artifacts section. It contains the actual setup and downloader EXEs, the portable app ZIP and checksums. No local Rust or Inno Setup installation is needed for this route. The artifact lasts 30 days.
+3. Leave **Publish to GitHub Releases** unchecked for a build-only run. The Windows runner builds and tests the app, compiles Inno Setup, checks the executable files and checksums, and uploads an artifact named `CleanDock-Windows-0.5.1`. Download that ZIP from the finished run's Artifacts section. It contains the actual setup and downloader EXEs, the portable app ZIP and checksums. No local Rust or Inno Setup installation is needed for this route. The artifact lasts 30 days.
 4. To publish, check **Publish to GitHub Releases** when running the workflow on the default branch. It uses the stable Cargo.toml version, creates a matching tag if absent, verifies that the tag resolves to the built commit, then publishes the release with all assets. Alternatively, a pushed version tag automatically triggers the same publication.
 
-For a subsequent release, update both Cargo.toml and Cargo.lock (e.g. 0.5.0 → 0.5.1), commit and push the project changes, then run the workflow with Publish enabled. Or push a matching tag:
+For a subsequent release, update both Cargo.toml and Cargo.lock (e.g. 0.5.1 → 0.5.2), commit and push the project changes, then run the workflow with Publish enabled. Or push a matching tag:
 
 ```powershell
-git tag v0.5.1
-git push origin v0.5.1
+git tag v0.5.2
+git push origin v0.5.2
 ```
 
 Use the tag corresponding to the version actually in your project. The packaging job has read-only repository access; the separate publishing job has only the required contents-write access. Releases are created after all artifacts have passed validation, and the CLI uploads the assets before making the draft public. Existing releases are never silently replaced; if a failed upload leaves a draft, inspect it before retrying. Publish only after reviewing changes. Manual publication is restricted to the default branch.

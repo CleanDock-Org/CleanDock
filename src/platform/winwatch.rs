@@ -13,12 +13,12 @@
 use crate::{bus::Event, types::*};
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::{c_void, OsString},
     os::windows::ffi::OsStringExt,
     path::PathBuf,
     sync::{mpsc, Arc, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use tokio::sync::broadcast::Sender;
@@ -37,7 +37,7 @@ use windows::{
 // GLOBAL EVENT SIGNAL
 // ============================================================
 
-static WAKE: OnceLock<mpsc::Sender<()>> = OnceLock::new();
+static WAKE: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
 
 const DEBOUNCE_MS: u64 = 45;
 const PROCESS_PATH_BUFFER: usize = 32_768;
@@ -54,7 +54,7 @@ const PROCESS_PATH_BUFFER: usize = 32_768;
 ///
 /// Window events are debounced before snapshots are published.
 pub fn spawn(bus: Sender<Event>) {
-    let (tx, rx) = mpsc::channel::<()>();
+    let (tx, rx) = mpsc::sync_channel::<()>(1);
 
     if WAKE.set(tx.clone()).is_err() {
         return;
@@ -69,20 +69,36 @@ pub fn spawn(bus: Sender<Event>) {
         .spawn(move || {
             let own_pid = std::process::id();
 
-            while rx.recv().is_ok() {
-                // Collapse bursts of accessibility events.
-                while rx.recv_timeout(Duration::from_millis(DEBOUNCE_MS)).is_ok() {}
-
+            let mut previous: Option<Snapshot> = None;
+            loop {
+                match rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(()) => {
+                        // At most one pending signal; don't let a noisy application
+                        // postpone a refresh forever.
+                        let deadline = Instant::now() + Duration::from_millis(100);
+                        loop {
+                            let wait = deadline
+                                .saturating_duration_since(Instant::now())
+                                .min(Duration::from_millis(DEBOUNCE_MS));
+                            if wait.is_zero() || rx.recv_timeout(wait).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
                 let snapshot = enumerate(own_pid);
-
-                // Ignore receiver shutdown.
-                let _ = bus.send(Event::Windows(Arc::new(snapshot)));
+                if previous.as_ref() != Some(&snapshot) {
+                    previous = Some(snapshot.clone());
+                    let _ = bus.send(Event::Windows(Arc::new(snapshot)));
+                }
             }
         })
         .expect("Failed to start CleanDock window worker");
 
     // Initial snapshot.
-    let _ = tx.send(());
+    let _ = tx.try_send(());
 
     // --------------------------------------------------------
     // WinEventHook thread
@@ -181,9 +197,17 @@ unsafe extern "system" fn win_event_callback(
         super::taskbar_visibility::window_shown(hwnd);
     }
 
+    // Ignore child-control events (such as changing text in a browser).
+    // Destroyed handles no longer have an ancestor; retain those signals.
+    if event != EVENT_OBJECT_DESTROY && GetAncestor(hwnd, GA_ROOT) != hwnd {
+        return;
+    }
+    if event == EVENT_OBJECT_NAMECHANGE && !IsWindowVisible(hwnd).as_bool() {
+        return;
+    }
     // Signal the worker instead of enumerating inside the callback.
     if let Some(sender) = WAKE.get() {
-        let _ = sender.send(());
+        let _ = sender.try_send(());
     }
 }
 
@@ -195,6 +219,7 @@ struct EnumContext {
     own_pid: u32,
     windows: Vec<AppWindow>,
     handles: HashSet<isize>,
+    process_paths: HashMap<u32, Option<PathBuf>>,
 }
 
 // ============================================================
@@ -206,6 +231,7 @@ fn enumerate(own_pid: u32) -> Snapshot {
         own_pid,
         windows: Vec::new(),
         handles: HashSet::new(),
+        process_paths: HashMap::new(),
     };
 
     unsafe {
@@ -435,17 +461,6 @@ unsafe fn should_include_window(hwnd: HWND) -> bool {
         return false;
     }
 
-    let class = window_class(hwnd);
-
-    if is_shell_class(&class) {
-        return false;
-    }
-
-    // A window without a usable title is not useful in the dock.
-    if window_title(hwnd).is_none() {
-        return false;
-    }
-
     true
 }
 
@@ -475,6 +490,13 @@ unsafe extern "system" fn enum_window_callback(hwnd: HWND, parameter: LPARAM) ->
 
     let class = window_class(hwnd);
 
+    if is_shell_class(&class) {
+        return BOOL(1);
+    }
+    let Some(title) = window_title(hwnd) else {
+        return BOOL(1);
+    };
+
     // Resolve UWP application process where possible.
     if class == "ApplicationFrameWindow" {
         pid = resolve_application_pid(hwnd, pid);
@@ -484,11 +506,12 @@ unsafe extern "system" fn enum_window_callback(hwnd: HWND, parameter: LPARAM) ->
         return BOOL(1);
     }
 
-    let Some(exe) = executable_path(pid) else {
-        return BOOL(1);
-    };
-
-    let Some(title) = window_title(hwnd) else {
+    let Some(exe) = context
+        .process_paths
+        .entry(pid)
+        .or_insert_with(|| executable_path(pid))
+        .clone()
+    else {
         return BOOL(1);
     };
 

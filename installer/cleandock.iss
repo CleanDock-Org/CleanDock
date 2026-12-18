@@ -1,13 +1,4 @@
-; Custom branded, per-user installer and registered uninstaller.
-#ifndef AppVersion
-  #define AppVersion "0.5.0"
-#endif
-#ifndef SourceExe
-  #define SourceExe "..\target\x86_64-pc-windows-msvc\release\cleandock.exe"
-#endif
-#ifndef Repo
-  #define Repo "Aidenthebest6789/CleanDock"
-#endif
+
 
 [Setup]
 AppId={{B6C2E0E2-6D3B-4F61-9C2A-0C1EA4D0C001}

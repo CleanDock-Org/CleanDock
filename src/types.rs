@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 // ============================================================
 
 /// Information about a detected application window.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppWindow {
     /// Native Windows window handle.
     pub hwnd: isize,
@@ -35,7 +35,7 @@ pub struct AppWindow {
 // ============================================================
 
 /// Current collection of detected application windows.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     /// Windows ordered from front to back.
     pub windows: Vec<AppWindow>,

@@ -131,7 +131,15 @@ pub fn check() -> Status {
         })
     }) {
         Ok(s) => s,
-        Err(e) => Status::Failed(format!("Update check failed: {e:#}")),
+        Err(e) => {
+            if e.downcast_ref::<reqwest::Error>()
+                .is_some_and(|e| e.status() == Some(reqwest::StatusCode::NOT_FOUND))
+            {
+                Status::Failed(format!("No public stable release found for {REPO}. Publish a non-draft, non-prerelease GitHub release with the installer assets, or verify repository access."))
+            } else {
+                Status::Failed(format!("Update check failed: {e:#}"))
+            }
+        }
     }
 }
 

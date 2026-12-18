@@ -1011,6 +1011,7 @@ pub fn preferences(
             ui.add(Slider::new(&mut next.magnification,1.0..=1.8).step_by(0.05).max_decimals(2).text("Hover zoom"));
             ui.add(Slider::new(&mut next.opacity,60..=100).suffix("%").text("Dock opacity"));
             ui.checkbox(&mut next.animations,"Smooth animations");
+            ui.checkbox(&mut next.compact_rendering,"Compact rendering (recommended)").on_hover_text("Reduces GPU work by rendering only the dock and open panel. Disable for full-monitor compatibility.");
             ui.checkbox(&mut next.show_running,"Show unpinned running apps");
             ui.checkbox(&mut next.show_tooltips,"App name tooltips");
             ui.checkbox(&mut next.show_clock,"Show clock");
@@ -1024,7 +1025,7 @@ pub fn preferences(
             if ui.button("Reset appearance").clicked(){
                 let default=Settings::default();
                 next.theme=default.theme;next.icon_size=default.icon_size;next.magnification=default.magnification;
-                next.opacity=default.opacity;next.animations=default.animations;next.show_running=default.show_running;
+                next.opacity=default.opacity;next.animations=default.animations;next.compact_rendering=default.compact_rendering;next.show_running=default.show_running;
                 next.show_tooltips=default.show_tooltips;next.show_clock=default.show_clock;
             }
         }
@@ -1644,6 +1645,71 @@ fn launcher_row(
     });
 }
 
+/// Draw the built-in Settings app; no shell icon request or external app launch.
+pub fn settings_app_icon(p: &Painter, rect: Rect, light: bool) {
+    let c = rect.center();
+    let size = rect.width().min(rect.height());
+    let tile = if light {
+        Color32::from_rgb(222, 225, 231)
+    } else {
+        Color32::from_rgb(65, 72, 84)
+    };
+    let fg = if light {
+        Color32::from_rgb(64, 74, 90)
+    } else {
+        Color32::from_rgb(235, 239, 245)
+    };
+    p.rect_filled(rect, size * 0.23, tile);
+    let stroke = Stroke::new((size * 0.055).max(1.), fg);
+    p.circle_stroke(c, size * 0.21, stroke);
+    p.circle_stroke(c, size * 0.085, stroke);
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.;
+        let d = vec2(a.cos(), a.sin());
+        p.line_segment(
+            [c + d * size * 0.2, c + d * size * 0.31],
+            Stroke::new((size * 0.075).max(1.), fg),
+        );
+    }
+}
+fn built_in_settings_row(ui: &mut Ui, p: Palette, light: bool, out: &mut Vec<Command>) {
+    let Some((r, label, btn)) = row_rects(ui, 42., 76.) else {
+        return;
+    };
+    let row = sub_ui(ui, r);
+    let response = row.interact(
+        r,
+        row.make_persistent_id("internal-settings-row"),
+        Sense::click(),
+    );
+    if response.hovered() {
+        row.painter().rect_filled(r, 6., p.tile);
+    }
+    settings_app_icon(
+        row.painter(),
+        Rect::from_center_size(pos2(r.left() + 17., r.center().y), vec2(25., 25.)),
+        light,
+    );
+    fitted(
+        row.painter(),
+        line_rect(label, -7.),
+        "CleanDock Settings",
+        13.5,
+        p.text,
+    );
+    fitted(
+        row.painter(),
+        line_rect(label, 9.),
+        "Built-in app",
+        10.5,
+        p.muted,
+    );
+    fitted(row.painter(), btn, "Pinned", 11., p.muted);
+    if response.clicked() {
+        out.push(Command::Settings);
+    }
+}
+
 pub fn launcher(
     ui: &mut Ui,
     rect: Rect,
@@ -1707,10 +1773,8 @@ pub fn launcher(
         .iter()
         .filter_map(|e| crate::file_search::app_rank(&e.name, &query).map(|rank| (rank, e)))
         .collect::<Vec<_>>();
-    matching.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then(a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()))
-    });
+    matching.sort_by_cached_key(|e| (e.0, e.1.name.to_lowercase()));
+    let settings_match = crate::file_search::app_rank("CleanDock Settings", &query).is_some();
     let show_apps = input.search_kind != SearchKind::Files;
     let show_files = input.search_kind != SearchKind::Apps;
     let mut footer = scroll_body(&mut ui, bounds, 36., "launcher-scroll-v4", |ui| {
@@ -1718,8 +1782,9 @@ pub fn launcher(
             msg(ui, p, n);
         }
         if show_apps {
-            if query.is_empty() && !settings.pinned.is_empty() {
+            if query.is_empty() {
                 section(ui, p, "Pinned to dock");
+                built_in_settings_row(ui, p, light, out);
                 for pin in &settings.pinned {
                     launcher_row(
                         ui, p, &pin.name, "Pinned", &pin.path, &pin.args, true, true, icons, out,
@@ -1738,7 +1803,10 @@ pub fn launcher(
             if loading && apps.is_empty() {
                 scan_status(ui, p, true, None, "Loading installed apps…");
             }
-            if matching.is_empty() && !loading {
+            if !query.is_empty() && settings_match {
+                built_in_settings_row(ui, p, light, out);
+            }
+            if matching.is_empty() && !loading && !settings_match {
                 msg(ui, p, "No matching applications.");
             }
             let max_apps = if query.is_empty() || input.search_kind == SearchKind::Apps {
@@ -1807,7 +1875,13 @@ pub fn launcher(
     });
     if response.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !query.is_empty() {
         if show_apps {
-            if let Some((_, e)) = matching.first() {
+            if settings_match
+                && (matching.is_empty()
+                    || query.eq_ignore_ascii_case("settings")
+                    || query.eq_ignore_ascii_case("cleandock settings"))
+            {
+                out.push(Command::Settings);
+            } else if let Some((_, e)) = matching.first() {
                 out.push(Command::Launch {
                     target: e.target.clone(),
                     args: e.args.clone(),
@@ -2254,6 +2328,41 @@ mod tests {
         };
         assert!(downloading.busy());
         assert_eq!(downloading.progress(), Some(1.0));
+    }
+
+    #[test]
+    fn built_in_settings_row_opens_internal_page() {
+        let ctx = Context::default();
+        let mut commands = Vec::new();
+        let pos = pos2(80., 21.);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for events in [
+            vec![],
+            vec![Event::PointerMoved(pos), button(true)],
+            vec![button(false)],
+        ] {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 80.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default()
+                        .frame(Frame::none())
+                        .show(ctx, |ui| {
+                            built_in_settings_row(ui, Palette::new(false), false, &mut commands);
+                        });
+                },
+            );
+        }
+        assert_eq!(commands.len(), 1, "{commands:?}");
+        assert!(matches!(commands[0], Command::Settings));
     }
 
     #[test]

@@ -45,6 +45,7 @@ pub struct Settings {
     pub remap_windows_key: bool,
     pub hide_native_taskbar: bool,
     pub animations: bool,
+    pub compact_rendering: bool,
     pub show_running: bool,
     pub show_tooltips: bool,
     pub show_clock: bool,
@@ -69,6 +70,7 @@ impl Default for Settings {
             remap_windows_key: true,
             hide_native_taskbar: true,
             animations: true,
+            compact_rendering: true,
             show_running: true,
             show_tooltips: true,
             show_clock: true,
@@ -205,6 +207,7 @@ path='C:\Example.exe'
         assert_eq!(migrated.version, SCHEMA_VERSION);
         assert_eq!(migrated.pinned.len(), 1);
         assert_eq!(migrated.theme, Theme::System);
+        assert!(migrated.compact_rendering);
         assert!(migrated.windows_key_enabled());
         assert!(migrated.edge_suppression_enabled());
     }

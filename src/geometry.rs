@@ -1,5 +1,6 @@
 //! Window/click target geometry is deliberately independent of appearance preferences.
-//! The transparent native canvas remains still while the dock is resized.
+//! Compact native canvas sized for the entire animation envelope; slider
+//! changes cannot shift the native window or the frozen popup.
 use eframe::egui::{pos2, vec2, Rect, Vec2};
 /// Position is normalized over the free travel of the actual dock rectangle.
 /// 0/1 are the safe left/right or top/bottom edges; 0.5 centers it.
@@ -63,9 +64,92 @@ pub fn dock_popup(screen: Rect, anchor: Rect, x: Option<f32>, width: f32, height
         )
     }
 }
+/// The envelope is based on the largest supported icon size, not the
+/// animation's current size. A larger normalized rect contains smaller ones
+/// at the same position. Only active drag or compatibility mode needs the full monitor.
+pub fn compact_canvas(
+    screen: Rect,
+    width: f32,
+    x: f32,
+    y: f32,
+    popup: Option<Rect>,
+    full: bool,
+) -> Rect {
+    if full {
+        return screen;
+    }
+    let envelope = dock_rect(screen, vec2(width, 99.), x, y);
+    // Hover zoom, launch feedback, tooltip, top grip and shadow.
+    let mut bounds = Rect::from_min_max(
+        envelope.min - vec2(12., 145.),
+        envelope.max + vec2(12., 28.),
+    );
+    if let Some(p) = popup.filter(|p| p.is_positive()) {
+        bounds = bounds.union(p.expand(4.));
+    }
+    bounds.intersect(screen)
+}
+
+/// Round outwards so the native window region never clips antialiasing.
+/// Quantize small changes rather than rebuilding a GDI region every subpixel.
+pub fn pixel_rect(
+    rect: Rect,
+    origin: eframe::egui::Pos2,
+    ppp: f32,
+    width: i32,
+    height: i32,
+) -> (i32, i32, i32, i32) {
+    let q = 2.;
+    let lo = |v: f32| ((v * ppp / q).floor() * q) as i32;
+    let hi = |v: f32| ((v * ppp / q).ceil() * q) as i32;
+    (
+        lo(rect.left() - origin.x).clamp(0, width),
+        lo(rect.top() - origin.y).clamp(0, height),
+        hi(rect.right() - origin.x).clamp(0, width),
+        hi(rect.bottom() - origin.y).clamp(0, height),
+    )
+}
+
 #[cfg(test)]
 mod position_tests {
     use super::*;
+    #[test]
+    fn compact_surface_contains_dock_through_appearance_changes() {
+        let screen = Rect::from_min_size(pos2(0., 0.), vec2(1920., 1080.));
+        for x in [0., 0.2, 0.5, 0.9, 1.] {
+            for y in [0., 0.5, 1.] {
+                let surface = compact_canvas(screen, 900., x, y, None, false);
+                assert!(surface.area() < screen.area() / 3.);
+                assert!(screen.contains_rect(surface));
+                for (w, h) in [(300., 57.), (600., 67.), (900., 99.)] {
+                    let dock = dock_rect(screen, vec2(w, h), x, y);
+                    let visual =
+                        Rect::from_min_max(dock.min - vec2(3., 110.), dock.max + vec2(3., 15.))
+                            .intersect(screen);
+                    assert!(
+                        surface.contains_rect(visual),
+                        "{x} {y} {surface:?} {visual:?}"
+                    );
+                }
+                let anchor = dock_rect(screen, vec2(600., 116.), x, y);
+                let popup = dock_popup(screen, anchor, None, 500., 550.);
+                assert!(compact_canvas(screen, 900., x, y, Some(popup), false).contains_rect(popup));
+                assert_eq!(
+                    compact_canvas(screen, 900., x, y, Some(popup), true),
+                    screen
+                );
+            }
+        }
+    }
+    #[test]
+    fn region_is_rounded_outward_at_fractional_dpi() {
+        let r = Rect::from_min_max(pos2(10.7, 5.1), pos2(31.3, 22.9));
+        for ppp in [1., 1.25, 1.5, 2.] {
+            let (l, t, rr, b) = pixel_rect(r, pos2(0., 0.), ppp, 100, 100);
+            assert!(l as f32 <= r.left() * ppp && t as f32 <= r.top() * ppp);
+            assert!(rr as f32 >= r.right() * ppp && b as f32 >= r.bottom() * ppp);
+        }
+    }
     #[test]
     fn appearance_changes_do_not_move_frozen_popup() {
         let screen = Rect::from_min_size(pos2(0., 0.), vec2(1920., 1080.));

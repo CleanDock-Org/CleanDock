@@ -73,3 +73,12 @@ Save your previous Windows taskbar auto-hide preference before testing.
 - [ ] Test manual Publish on the default branch and automatic tag publication using a new test version. Ensure published assets match the validated build and updater can see the release only after the installer and checksums are available.
 - [ ] Try an existing tag with different commit, existing published release or draft, incorrect version tag, missing installer/checksum, and non-Windows executable. Confirm publishing refuses to overwrite or publish invalid packages.
 - [ ] Run CleanDock-WebInstaller.exe on Windows (PowerShell 5.1 available); check visible dialog, public stable release lookup, progress/cancellation, missing release or checksum failure, and verified setup launch. This lightweight installer is independent of the full graphical downloader.
+
+## 0.5.1 compact rendering and built-in settings
+- [ ] At rest with no popup, compare CPU and GPU in Task Manager to 0.5.0 on the same machine; test hover, launch bounce and opening the Settings panel. Record hardware, resolution and DPI (no performance improvement is assumed until measured).
+- [ ] Test 100%, 125%, 150%, 200% display scaling, mixed-DPI monitors, both floating and replacement modes. Move the dock to all four corners and resize icons from minimum to maximum with Settings open. Check for clipping, flicker, input offsets and the panel jumping.
+- [ ] Hold the grip and move the dock across the monitor; drag pinned apps to reorder and remove. Release near each monitor edge. Verify no transparent surface traps subsequent input.
+- [ ] Compare Compact rendering enabled/disabled; verify the fallback stays functional and persists after restart.
+- [ ] Open and close the pinned gear, find CleanDock Settings in launcher search, and press Enter. Verify the tile remains pinned after resetting appearance, moving the dock and upgrading from earlier preferences.
+- [ ] Verify the Windows logo opens the custom launcher and Windows-key replacement follows the existing opt-in setting. 
+- [ ] Test missing stable public release and inaccessible repository; verify the update screen gives an actionable message and does not falsely claim the app is up to date.
