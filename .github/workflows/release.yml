@@ -1,0 +1,44 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: x86_64-pc-windows-msvc }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --bin cleandock --target x86_64-pc-windows-msvc
+
+      - name: Package zip (used by the in-app updater) + checksums
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          $zip = "cleandock-v$v-x86_64-pc-windows-msvc.zip"
+          Compress-Archive -Path target/x86_64-pc-windows-msvc/release/cleandock.exe -DestinationPath $zip
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" "/DSourceExe=..\target\x86_64-pc-windows-msvc\release\cleandock.exe" installer\cleandock.iss
+          Move-Item "dist\CleanDock-Setup-$v.exe" .
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem cleandock-*.zip, CleanDock-Setup-*.exe | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Out-File SHA256SUMS.txt -Encoding ascii
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            cleandock-*.zip
+            CleanDock-Setup-*.exe
+            SHA256SUMS.txt

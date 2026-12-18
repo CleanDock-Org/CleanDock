@@ -1,0 +1,76 @@
+//! Launching, activating and closing windows; Explorer integration through ShellExecute.
+use crate::platform::wide;
+use std::{ffi::c_void, path::{Path, PathBuf}};
+use windows::{
+    core::{w, Interface, PCWSTR},
+    Win32::{
+        Foundation::*,
+        System::Com::*,
+        UI::{Shell::*, WindowsAndMessaging::*},
+    },
+};
+
+fn hw(h: isize) -> HWND { HWND(h as *mut c_void) }
+
+pub fn launch(path: &Path, args: &str) {
+    let p = wide(path);
+    let a = wide(args);
+    unsafe {
+        ShellExecuteW(None, w!("open"), PCWSTR(p.as_ptr()), if args.is_empty() { PCWSTR::null() } else { PCWSTR(a.as_ptr()) }, PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
+pub fn open_uri(uri: &str) {
+    let u = wide(uri);
+    unsafe { ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL); }
+}
+
+pub fn activate(hwnd: isize) {
+    unsafe {
+        let h = hw(hwnd);
+        if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }
+        if !SetForegroundWindow(h).as_bool() { SwitchToThisWindow(h, true); }
+    }
+}
+
+pub fn minimize(hwnd: isize) { unsafe { let _ = ShowWindow(hw(hwnd), SW_MINIMIZE); } }
+
+pub fn close(hwnd: isize) { unsafe { let _ = PostMessageW(hw(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)); } }
+
+pub fn show_in_folder(path: &Path) {
+    let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+}
+
+pub fn properties(path: &Path) {
+    let p = wide(path);
+    unsafe {
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_INVOKEIDLIST,
+            lpVerb: w!("properties"),
+            lpFile: PCWSTR(p.as_ptr()),
+            nShow: SW_SHOW.0,
+            ..Default::default()
+        };
+        let _ = ShellExecuteExW(&mut info);
+    }
+}
+
+/// Resolve a .lnk to its target (so dropped shortcuts match running exe paths).
+pub fn resolve_lnk(lnk: &Path) -> Option<(PathBuf, String)> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        let w = wide(lnk);
+        file.Load(PCWSTR(w.as_ptr()), STGM_READ).ok()?;
+        let mut buf = [0u16; 1024];
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+        if n == 0 { return None; }
+        let target = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+        let mut ab = [0u16; 1024];
+        let _ = link.GetArguments(&mut ab);
+        let an = ab.iter().position(|&c| c == 0).unwrap_or(0);
+        Some((target, String::from_utf16_lossy(&ab[..an])))
+    }
+}
