@@ -1,4 +1,3 @@
-
 // ============================================================
 // CleanDock - Windows Platform Layer
 //
@@ -13,8 +12,12 @@ pub mod appearance;
 pub mod audio;
 pub mod autostart;
 pub mod battery;
+pub mod bluetooth;
+pub mod brightness;
 pub mod clickaway;
+pub mod file_search;
 pub mod icons;
+pub mod launcher;
 pub mod menu;
 pub mod monitors;
 pub mod net;
@@ -22,7 +25,10 @@ pub mod power;
 pub mod radios;
 pub mod shell;
 pub mod taskbar;
+pub mod taskbar_visibility;
 pub mod theme;
+pub mod wifi;
+pub mod win_key;
 pub mod winwatch;
 
 use std::{
@@ -34,11 +40,7 @@ use std::{
 use windows::{
     core::PCWSTR,
     Win32::{
-        Foundation::{
-            CloseHandle,
-            GetLastError,
-            ERROR_ALREADY_EXISTS,
-        },
+        Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
         System::Threading::CreateMutexW,
     },
 };
@@ -86,15 +88,11 @@ pub fn single_instance() -> bool {
     let mutex_name = wide("Local\\CleanDock.SingleInstance");
 
     unsafe {
-        let handle = match CreateMutexW(
-            None,
-            true,
-            PCWSTR(mutex_name.as_ptr()),
-        ) {
+        let handle = match CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr())) {
             Ok(handle) => handle,
             Err(_) => {
-                // Allow startup if mutex creation fails.
-                return true;
+                tracing::error!("Could not create single-instance lock");
+                return false;
             }
         };
 
@@ -107,12 +105,7 @@ pub fn single_instance() -> bool {
         // Store the native handle as an integer.
         let raw_handle = handle.0 as isize;
 
-        match INSTANCE_MUTEX.compare_exchange(
-            0,
-            raw_handle,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
+        match INSTANCE_MUTEX.compare_exchange(0, raw_handle, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => {
                 // Keep the handle open for the lifetime of CleanDock.
                 true

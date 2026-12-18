@@ -9,11 +9,26 @@ pub enum Event {
     Power(PowerState),
     Audio(AudioState),
     Net(NetState),
-    Bluetooth(Option<bool>),
-    Theme { light: bool },
-    Icon { key: String, size: [usize; 2], rgba: Arc<Vec<u8>> },
+    WifiList(WifiList),
+    BluetoothList(BluetoothList),
+    Launcher(Vec<LauncherEntry>),
+    FileSearch(FileSearchResult),
+    AudioOutputs(Vec<AudioOutput>),
+    Radios(crate::platform::radios::RadioSnapshot),
+    Brightness(Option<u8>),
+    Notice(String),
+    Theme {
+        light: bool,
+    },
+    Icon {
+        key: String,
+        size: [usize; 2],
+        rgba: Arc<Vec<u8>>,
+    },
     BatteryHealth(Option<u8>),
     ClickAway,
+    WindowsKeyTap,
+    WindowsKeyError(String),
     UpdateAvailable(crate::updater::Update),
 }
 
@@ -21,7 +36,13 @@ pub enum Event {
 pub struct Bus(broadcast::Sender<Event>);
 
 impl Bus {
-    pub fn new() -> Self { Self(broadcast::channel(512).0) }
-    pub fn sender(&self) -> broadcast::Sender<Event> { self.0.clone() }
-    pub fn subscribe(&self) -> broadcast::Receiver<Event> { self.0.subscribe() }
+    pub fn new() -> Self {
+        Self(broadcast::channel(512).0)
+    }
+    pub fn sender(&self) -> broadcast::Sender<Event> {
+        self.0.clone()
+    }
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.0.subscribe()
+    }
 }

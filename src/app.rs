@@ -1,30 +1,47 @@
 //! The dock UI: model reconciliation, macOS-style magnification, springs, bounce, drag-reorder, Quick Settings.
 use crate::{
     bus::{Bus, Event},
-    platform::{self, appearance, audio::AudioCmd, menu, radios::RadioCmd, shell},
-    settings::{Mode, PinnedApp, Settings},
+    controls::{self, Command as Control, Page, PanelInput},
+    platform::{
+        self, appearance,
+        audio::AudioCmd,
+        bluetooth,
+        brightness::BrightnessCmd,
+        launcher, menu,
+        radios::{RadioCmd, RadioSnapshot},
+        shell, wifi,
+    },
+    settings::{Mode, PinnedApp, Settings, Theme},
     types::*,
     updater,
 };
 use eframe::egui::{epaint::PathShape, *};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::{collections::{HashMap, HashSet}, ffi::c_void, path::PathBuf, sync::{mpsc, Arc}, time::{Duration, Instant}};
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::c_void,
+    path::PathBuf,
+    sync::{mpsc, Arc},
+    time::{Duration, Instant},
+};
 use tokio::sync::broadcast::{self, error::TryRecvError};
 use windows::Win32::Foundation::HWND;
 
-const GAP: f32 = 10.0;
-const PAD: f32 = 12.0;
-const MARGIN_X: f32 = 60.0;
-const STATUS_W: f32 = 124.0;
-const QUICK_W: f32 = 330.0;
-const QUICK_H: f32 = 336.0;
+const GAP: f32 = 8.0;
+const PAD: f32 = 10.0;
+const START_W: f32 = 38.0;
 const BOTTOM: f32 = 6.0;
 
 // ---------- springs ----------
 #[derive(Clone, Copy, Default)]
-struct Spring { v: f32, vel: f32 }
+struct Spring {
+    v: f32,
+    vel: f32,
+}
 impl Spring {
-    fn at(v: f32) -> Self { Self { v, vel: 0.0 } }
+    fn at(v: f32) -> Self {
+        Self { v, vel: 0.0 }
+    }
     /// Returns true while still moving. `zeta` < 1 gives the elastic overshoot.
     fn step(&mut self, target: f32, dt: f32, k: f32, zeta: f32) -> bool {
         let c = 2.0 * zeta * k.sqrt();
@@ -40,49 +57,174 @@ impl Spring {
 }
 
 // ---------- model ----------
-struct ItemData { key: String, name: String, path: PathBuf, args: String, pinned: bool, windows: Vec<AppWindow> }
+struct ItemData {
+    key: String,
+    name: String,
+    path: PathBuf,
+    args: String,
+    pinned: bool,
+    windows: Vec<AppWindow>,
+}
 
 struct AnimItem {
-    key: String, name: String, path: PathBuf, args: String, pinned: bool,
-    windows: Vec<AppWindow>, presence: Spring, alive: bool,
+    key: String,
+    name: String,
+    path: PathBuf,
+    args: String,
+    pinned: bool,
+    windows: Vec<AppWindow>,
+    presence: Spring,
+    alive: bool,
 }
 impl AnimItem {
     fn new(key: &str) -> Self {
-        Self { key: key.into(), name: String::new(), path: PathBuf::new(), args: String::new(), pinned: false, windows: vec![], presence: Spring::at(0.0), alive: true }
+        Self {
+            key: key.into(),
+            name: String::new(),
+            path: PathBuf::new(),
+            args: String::new(),
+            pinned: false,
+            windows: vec![],
+            presence: Spring::at(0.0),
+            alive: true,
+        }
     }
-    fn apply(&mut self, d: ItemData) { self.name = d.name; self.path = d.path; self.args = d.args; self.pinned = d.pinned; self.windows = d.windows; }
+    fn apply(&mut self, d: ItemData) {
+        self.name = d.name;
+        self.path = d.path;
+        self.args = d.args;
+        self.pinned = d.pinned;
+        self.windows = d.windows;
+    }
 }
 
-struct ItemLayout { rect: Rect }
-struct DockLayout { panel: Rect, items: Vec<ItemLayout>, status: Rect, divider_x: f32 }
+struct ItemLayout {
+    rect: Rect,
+}
+struct DockLayout {
+    screen: Rect,
+    panel: Rect,
+    items: Vec<ItemLayout>,
+    status: Rect,
+    divider_x: f32,
+    start: Rect,
+}
 
 enum Action {
-    Click(usize), MiddleClick(usize), ContextItem(usize), ContextDock, ToggleQuick,
-    Drag(usize, Pos2), DragEnd(usize, Pos2),
-    SetVolume(f32), ToggleMute, SetBluetooth(bool), OpenUri(&'static str),
+    Click(usize),
+    MiddleClick(usize),
+    ContextItem(usize),
+    ContextDock,
+    ToggleQuick,
+    Drag(usize, Pos2),
+    DragEnd(usize, Pos2),
+    MoveDock(Pos2, bool, bool),
+    Control(Control),
+    Start,
 }
 #[derive(Clone)]
-enum ItemMenu { None, Activate(isize), Launch, TogglePin, ShowInFolder, Properties, CloseAll }
+enum ItemMenu {
+    None,
+    Activate(isize),
+    Launch,
+    LaunchElevated,
+    TogglePin,
+    ShowInFolder,
+    Properties,
+    CloseAll,
+}
 #[derive(Clone)]
-enum DockMenu { ToggleMode, ToggleAutostart, MoveTo(usize), Update, Quit }
+enum DockMenu {
+    None,
+    Settings,
+    ToggleMode,
+    ToggleAutostart,
+    MoveTo(usize),
+    Update,
+    Quit,
+    WindowsTaskbar,
+    Shortcut(&'static [u16]),
+}
 
 pub struct DockApp {
-    hwnd: HWND, rx: broadcast::Receiver<Event>, settings: Settings,
-    icon_tx: mpsc::Sender<PathBuf>, audio_tx: mpsc::Sender<AudioCmd>, radio_tx: mpsc::Sender<RadioCmd>,
-    snapshot: Arc<Snapshot>, order: Vec<String>, items: Vec<AnimItem>,
-    icons: HashMap<String, TextureHandle>, requested: HashSet<String>,
-    battery_health: Option<u8>, appbar_height: i32,
-    power: PowerState, audio: AudioState, net: NetState, bt: Option<bool>, light: bool, update: Option<updater::Update>,
-    hover: Spring, quick: Spring, quick_open: bool, mag_x: f32,
-    launching: HashMap<String, Instant>, dragging: Option<String>, last_centers: Vec<(String, f32)>,
-    last_frame: Instant, last_place: (i32, i32, i32, i32), last_blur: (i32, i32, i32, i32), last_hit: (i32, i32, i32, i32),
-    monitors: Vec<platform::monitors::Mon>, monitors_at: Instant,
+    hwnd: HWND,
+    rx: broadcast::Receiver<Event>,
+    settings: Settings,
+    icon_tx: mpsc::Sender<PathBuf>,
+    audio_tx: mpsc::Sender<AudioCmd>,
+    radio_tx: mpsc::Sender<RadioCmd>,
+    brightness_tx: mpsc::Sender<BrightnessCmd>,
+    snapshot: Arc<Snapshot>,
+    order: Vec<String>,
+    items: Vec<AnimItem>,
+    icons: HashMap<String, TextureHandle>,
+    requested: HashSet<String>,
+    battery_health: Option<u8>,
+    appbar_height: i32,
+    power: PowerState,
+    audio: AudioState,
+    net: NetState,
+    radios: RadioSnapshot,
+    brightness: Option<u8>,
+    light: bool,
+    system_light: bool,
+    update: Option<updater::Update>,
+    hover: Spring,
+    quick: Spring,
+    quick_open: bool,
+    page: Page,
+    panel_input: PanelInput,
+    popup_x: Option<f32>,
+    popup_dock: Option<Rect>,
+    dock_drag: Option<Vec2>,
+    last_panel: Rect,
+    wifi_tx: mpsc::Sender<wifi::Cmd>,
+    bluetooth_tx: mpsc::Sender<bluetooth::Cmd>,
+    launcher_tx: mpsc::Sender<()>,
+    file_search_tx: mpsc::Sender<platform::file_search::Request>,
+    file_search: FileSearchResult,
+    file_search_id: u64,
+    wifi_list: WifiList,
+    bluetooth_list: BluetoothList,
+    launcher_apps: Vec<LauncherEntry>,
+    launcher_loading: bool,
+    launcher_previous_foreground: Option<isize>,
+    detail_refresh_at: Instant,
+    audio_outputs: Vec<AudioOutput>,
+    mag_x: f32,
+    notice: Option<(String, Instant)>,
+    brightness_at: Instant,
+    startup: bool,
+    save_at: Option<Instant>,
+    shell_handle: Option<isize>,
+    appbar_monitor: Option<(i32, i32, i32, i32)>,
+    max_width: f32,
+    item_offset: usize,
+    launching: HashMap<String, Instant>,
+    dragging: Option<String>,
+    last_centers: Vec<(String, f32)>,
+    last_frame: Instant,
+    last_place: (i32, i32, i32, i32),
+    last_hit: Vec<(i32, i32, i32, i32)>,
+    monitors: Vec<platform::monitors::Mon>,
+    monitors_at: Instant,
 }
 
 impl DockApp {
     pub fn new(
-        cc: &eframe::CreationContext<'_>, rt: tokio::runtime::Handle, bus: Bus, settings: Settings,
-        icon_tx: mpsc::Sender<PathBuf>, audio_tx: mpsc::Sender<AudioCmd>, radio_tx: mpsc::Sender<RadioCmd>,
+        cc: &eframe::CreationContext<'_>,
+        rt: tokio::runtime::Handle,
+        bus: Bus,
+        rx: broadcast::Receiver<Event>,
+        settings: Settings,
+        icon_tx: mpsc::Sender<PathBuf>,
+        audio_tx: mpsc::Sender<AudioCmd>,
+        radio_tx: mpsc::Sender<RadioCmd>,
+        brightness_tx: mpsc::Sender<BrightnessCmd>,
+        wifi_tx: mpsc::Sender<wifi::Cmd>,
+        bluetooth_tx: mpsc::Sender<bluetooth::Cmd>,
+        launcher_tx: mpsc::Sender<()>,
+        file_search_tx: mpsc::Sender<platform::file_search::Request>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let hwnd = match cc.window_handle()?.as_raw() {
             RawWindowHandle::Win32(h) => HWND(h.hwnd.get() as *mut c_void),
@@ -101,35 +243,144 @@ impl DockApp {
                 }
             }
         });
-        let rx = bus.subscribe();
-        Ok(Self {
-            hwnd, rx, settings, icon_tx, audio_tx, radio_tx,
-            snapshot: Arc::new(Snapshot::default()), order: vec![], items: vec![],
-            icons: HashMap::new(), requested: HashSet::new(),
-            battery_health: None, appbar_height: -1,
-            power: PowerState::default(), audio: AudioState::default(), net: NetState::default(), bt: None, light: false, update: None,
-            hover: Spring::at(0.0), quick: Spring::at(0.0), quick_open: false, mag_x: 0.0,
-            launching: HashMap::new(), dragging: None, last_centers: vec![],
-            last_frame: Instant::now(), last_place: (0, 0, 0, 0), last_blur: (0, 0, 0, 0), last_hit: (-1, 0, 0, 0),
-            monitors: platform::monitors::list(), monitors_at: Instant::now(),
-        })
+        let system_light = platform::theme::read().unwrap_or(false);
+        let light = match settings.theme {
+            Theme::System => system_light,
+            Theme::Light => true,
+            Theme::Dark => false,
+        };
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            if let Ok(bytes) = std::fs::read(PathBuf::from(root).join("Fonts/segoeui.ttf")) {
+                let mut fonts = FontDefinitions::default();
+                fonts
+                    .font_data
+                    .insert("Segoe UI".into(), FontData::from_owned(bytes));
+                fonts
+                    .families
+                    .entry(FontFamily::Proportional)
+                    .or_default()
+                    .insert(0, "Segoe UI".into());
+                cc.egui_ctx.set_fonts(fonts);
+            }
+        }
+        cc.egui_ctx.set_visuals(if light {
+            Visuals::light()
+        } else {
+            Visuals::dark()
+        });
+        let mut this = Self {
+            hwnd,
+            rx,
+            settings,
+            icon_tx,
+            audio_tx,
+            radio_tx,
+            brightness_tx,
+            snapshot: Arc::new(Snapshot::default()),
+            order: vec![],
+            items: vec![],
+            icons: HashMap::new(),
+            requested: HashSet::new(),
+            battery_health: None,
+            appbar_height: -1,
+            power: PowerState::default(),
+            audio: AudioState::default(),
+            net: NetState::default(),
+            radios: RadioSnapshot::default(),
+            brightness: None,
+            light,
+            system_light,
+            update: None,
+            hover: Spring::at(0.0),
+            quick: Spring::at(0.0),
+            quick_open: false,
+            page: Page::Quick,
+            panel_input: PanelInput::default(),
+            popup_x: None,
+            popup_dock: None,
+            dock_drag: None,
+            last_panel: Rect::NOTHING,
+            wifi_tx,
+            bluetooth_tx,
+            launcher_tx,
+            file_search_tx,
+            file_search: FileSearchResult::default(),
+            file_search_id: 0,
+            wifi_list: WifiList::default(),
+            bluetooth_list: BluetoothList::default(),
+            launcher_apps: vec![],
+            launcher_loading: false,
+            launcher_previous_foreground: None,
+            detail_refresh_at: Instant::now(),
+            audio_outputs: vec![],
+            mag_x: 0.0,
+            notice: None,
+            brightness_at: Instant::now(),
+            startup: platform::autostart::is_enabled(),
+            save_at: None,
+            shell_handle: platform::taskbar::shell_handle(),
+            appbar_monitor: None,
+            max_width: 1200.0,
+            item_offset: 0,
+            launching: HashMap::new(),
+            dragging: None,
+            last_centers: vec![],
+            last_frame: Instant::now(),
+            last_place: (0, 0, 0, 0),
+            last_hit: vec![],
+            monitors: platform::monitors::list(),
+            monitors_at: Instant::now(),
+        };
+        this.rebuild(); // pinned icons exist even before window enumeration publishes
+        this.sync_replacement_controls();
+        Ok(this)
     }
 
     // ----- model -----
     fn desired(&mut self) -> Vec<ItemData> {
         let mut groups: HashMap<String, Vec<AppWindow>> = HashMap::new();
-        for w in &self.snapshot.windows { groups.entry(key_of(&w.exe)).or_default().push(w.clone()); }
-        for w in &self.snapshot.windows { let k = key_of(&w.exe); if !self.order.contains(&k) { self.order.push(k); } }
-        let pinned_keys: HashSet<String> = self.settings.pinned.iter().map(|p| key_of(&p.path)).collect();
-        self.order.retain(|k| groups.contains_key(k) && !pinned_keys.contains(k));
+        for w in &self.snapshot.windows {
+            groups.entry(key_of(&w.exe)).or_default().push(w.clone());
+        }
+        for w in &self.snapshot.windows {
+            let k = key_of(&w.exe);
+            if !self.order.contains(&k) {
+                self.order.push(k);
+            }
+        }
+        let pinned_keys: HashSet<String> = self
+            .settings
+            .pinned
+            .iter()
+            .map(|p| key_of(&p.path))
+            .collect();
+        self.order
+            .retain(|k| groups.contains_key(k) && !pinned_keys.contains(k));
         let mut out = vec![];
         for p in &self.settings.pinned {
             let k = key_of(&p.path);
-            out.push(ItemData { key: k.clone(), name: p.name.clone(), path: p.path.clone(), args: p.args.clone(), pinned: true, windows: groups.get(&k).cloned().unwrap_or_default() });
+            out.push(ItemData {
+                key: k.clone(),
+                name: p.name.clone(),
+                path: p.path.clone(),
+                args: p.args.clone(),
+                pinned: true,
+                windows: groups.get(&k).cloned().unwrap_or_default(),
+            });
         }
         for k in &self.order {
+            if !self.settings.show_running {
+                break;
+            }
             let ws = &groups[k];
-            out.push(ItemData { key: k.clone(), name: display_name(&ws[0].exe), path: ws[0].exe.clone(), args: String::new(), pinned: false, windows: ws.clone() });
+            out.push(ItemData {
+                key: k.clone(),
+                name: display_name(&ws[0].exe),
+                path: ws[0].exe.clone(),
+                args: String::new(),
+                pinned: false,
+                windows: ws.clone(),
+            });
         }
         out
     }
@@ -137,7 +388,10 @@ impl DockApp {
     fn rebuild(&mut self) {
         let desired = self.desired();
         let old_keys: Vec<String> = self.items.iter().map(|i| i.key.clone()).collect();
-        let mut old: HashMap<String, AnimItem> = std::mem::take(&mut self.items).into_iter().map(|i| (i.key.clone(), i)).collect();
+        let mut old: HashMap<String, AnimItem> = std::mem::take(&mut self.items)
+            .into_iter()
+            .map(|i| (i.key.clone(), i))
+            .collect();
         let mut new = Vec::with_capacity(desired.len());
         for d in desired {
             let mut it = old.remove(&d.key).unwrap_or_else(|| AnimItem::new(&d.key));
@@ -146,28 +400,52 @@ impl DockApp {
             new.push(it);
         }
         for (idx, k) in old_keys.iter().enumerate() {
-            if let Some(mut it) = old.remove(k) { it.alive = false; it.windows.clear(); let at = idx.min(new.len()); new.insert(at, it); }
+            if let Some(mut it) = old.remove(k) {
+                it.alive = false;
+                it.windows.clear();
+                let at = idx.min(new.len());
+                new.insert(at, it);
+            }
         }
         self.items = new;
         for it in &self.items {
-            if it.alive && !self.icons.contains_key(&it.key) && self.requested.insert(it.key.clone()) { let _ = self.icon_tx.send(it.path.clone()); }
-            if !it.windows.is_empty() { self.launching.remove(&it.key); }
+            if it.alive
+                && !self.icons.contains_key(&it.key)
+                && self.requested.insert(it.key.clone())
+            {
+                let _ = self.icon_tx.send(it.path.clone());
+            }
+            if !it.windows.is_empty() {
+                self.launching.remove(&it.key);
+            }
         }
     }
 
-    fn save(&self) { if let Err(e) = self.settings.save() { tracing::warn!("save settings: {e}"); } }
+    fn save_preferences(&self) {
+        if let Err(e) = self.settings.save() {
+            tracing::warn!("save settings: {e}");
+        }
+    }
 
     fn pin(&mut self, name: String, path: PathBuf, args: String) {
         let k = key_of(&path);
-        if self.settings.pinned.iter().any(|p| key_of(&p.path) == k) { return; }
+        if self.settings.pinned.iter().any(|p| key_of(&p.path) == k) {
+            return;
+        }
         self.settings.pinned.push(PinnedApp { name, path, args });
-        self.save();
+        self.save_preferences();
         self.rebuild();
     }
 
     fn pin_dropped(&mut self, p: PathBuf) {
-        if p.extension().map_or(false, |e| e.eq_ignore_ascii_case("lnk")) {
-            if let Some((t, a)) = shell::resolve_lnk(&p) { let n = display_name(&t); self.pin(n, t, a); return; }
+        if p.extension()
+            .map_or(false, |e| e.eq_ignore_ascii_case("lnk"))
+        {
+            if let Some((t, a)) = shell::resolve_lnk(&p) {
+                let n = display_name(&t);
+                self.pin(n, t, a);
+                return;
+            }
         }
         let n = display_name(&p);
         self.pin(n, p, String::new());
@@ -176,162 +454,564 @@ impl DockApp {
     fn drain(&mut self, ctx: &Context) {
         loop {
             match self.rx.try_recv() {
-                Ok(Event::Windows(s)) => { self.snapshot = s; self.rebuild(); }
+                Ok(Event::Windows(s)) => {
+                    self.snapshot = s;
+                    self.rebuild();
+                }
                 Ok(Event::Power(p)) => self.power = p,
                 Ok(Event::Audio(a)) => self.audio = a,
                 Ok(Event::Net(n)) => self.net = n,
-                Ok(Event::Bluetooth(b)) => self.bt = b,
-                Ok(Event::Theme { light }) => { self.light = light; ctx.set_visuals(if light { Visuals::light() } else { Visuals::dark() }); }
+                Ok(Event::Radios(r)) => {
+                    let wifi_changed = self.radios.wifi != r.wifi;
+                    let bt_changed = self.radios.bluetooth != r.bluetooth;
+                    self.radios = r;
+                    if self.quick_open && self.page == Page::Wifi && wifi_changed {
+                        if self.radios.wifi == Some(true) {
+                            self.scan_wifi();
+                        } else if self.radios.wifi == Some(false) {
+                            self.wifi_list = WifiList::default();
+                            self.panel_input.clear_sensitive();
+                        }
+                    }
+                    if self.quick_open && self.page == Page::Bluetooth && bt_changed {
+                        if self.radios.bluetooth == Some(true) {
+                            self.scan_bluetooth();
+                        } else if self.radios.bluetooth == Some(false) {
+                            self.bluetooth_list = BluetoothList::default();
+                        }
+                    }
+                }
+                Ok(Event::WifiList(list)) => self.wifi_list = list,
+                Ok(Event::BluetoothList(list)) => self.bluetooth_list = list,
+                Ok(Event::FileSearch(result)) => {
+                    if result.request == self.file_search_id
+                        && self.quick_open
+                        && self.page == Page::Launcher
+                    {
+                        self.file_search = result;
+                    }
+                }
+                Ok(Event::Launcher(apps)) => {
+                    self.launcher_apps = apps;
+                    self.launcher_loading = false;
+                }
+                Ok(Event::AudioOutputs(list)) => self.audio_outputs = list,
+                Ok(Event::Brightness(b)) => self.brightness = b,
+                Ok(Event::Notice(s)) => self.notify(s),
+                Ok(Event::Theme { light }) => {
+                    self.system_light = light;
+                    self.apply_theme(ctx);
+                }
                 Ok(Event::BatteryHealth(h)) => self.battery_health = h,
-                Ok(Event::ClickAway) => self.quick_open = false,
+                Ok(Event::ClickAway) => self.close_panel(),
+                Ok(Event::WindowsKeyTap) => {
+                    if self.settings.windows_key_enabled() {
+                        let opening = !self.quick_open || self.page != Page::Launcher;
+                        if opening {
+                            self.launcher_previous_foreground = appearance::foreground_window();
+                        }
+                        self.toggle_launcher();
+                        if opening {
+                            ctx.send_viewport_cmd(ViewportCommand::Focus);
+                        }
+                    }
+                }
+                Ok(Event::WindowsKeyError(message)) => {
+                    if self.settings.windows_key_enabled() {
+                        self.notify(message);
+                    }
+                }
                 Ok(Event::UpdateAvailable(u)) => self.update = Some(u),
                 Ok(Event::Icon { key, size, rgba }) => {
                     let img = ColorImage::from_rgba_premultiplied(size, &rgba);
-                    self.icons.insert(key.clone(), ctx.load_texture(key, img, TextureOptions::LINEAR));
+                    self.icons.insert(
+                        key.clone(),
+                        ctx.load_texture(key, img, TextureOptions::LINEAR),
+                    );
                 }
-                Err(TryRecvError::Lagged(_)) => { self.rebuild(); }
+                Err(TryRecvError::Lagged(_)) => {
+                    self.rebuild();
+                }
                 Err(_) => break,
             }
         }
     }
 
     // ----- geometry -----
-    fn head(&self) -> f32 { self.settings.icon_size * (self.settings.magnification - 1.0) + 46.0 }
-    fn panel_h(&self) -> f32 { self.settings.icon_size + 22.0 }
-    fn panel_w(&self) -> f32 {
-        let slots: f32 = self.items.iter().map(|i| (self.settings.icon_size + GAP) * i.presence.v.max(0.0)).sum();
-        PAD * 2.0 + slots + 14.0 + STATUS_W
+    fn status_w(&self) -> f32 {
+        if self.settings.show_clock {
+            151.0
+        } else {
+            106.0
+        }
     }
-    fn win_size(&self) -> Vec2 {
-        let w = (self.panel_w() + MARGIN_X * 2.0).max(QUICK_W + 40.0);
-        let up = self.head().max(10.0 + QUICK_H * self.quick.v.clamp(0.0, 1.0));
-        vec2(w, BOTTOM + self.panel_h() + up)
+    fn capacity(&self) -> usize {
+        ((self.max_width - self.status_w() - START_W - PAD * 2.0 - 30.0) / 24.0)
+            .floor()
+            .max(1.0) as usize
+    }
+    fn visible_range(&self) -> std::ops::Range<usize> {
+        let cap = self.capacity();
+        let start = self.item_offset.min(self.items.len().saturating_sub(cap));
+        start..(start + cap).min(self.items.len())
+    }
+    fn base(&self) -> f32 {
+        let n = self.visible_range().len().max(1) as f32;
+        let available = (self.max_width - self.status_w() - START_W - PAD * 2.0 - 32.0).max(24.0);
+        self.settings
+            .icon_size
+            .min((available / (n + 1.5) - GAP).max(16.0))
+    }
+    fn magnification(&self) -> f32 {
+        if self.settings.animations {
+            self.settings.magnification
+        } else {
+            1.0
+        }
+    }
+    fn head(&self) -> f32 {
+        self.base() * (self.magnification() - 1.0) + 42.0
+    }
+    fn panel_h(&self) -> f32 {
+        self.base().max(38.0) + 19.0
+    }
+    fn panel_w(&self) -> f32 {
+        let base = self.base();
+        let slots: f32 = self
+            .visible_range()
+            .map(|n| (base + GAP) * self.items[n].presence.v.clamp(0.0, 1.0))
+            .sum();
+        let extra = base * (self.magnification() - 1.0) * 2.5;
+        (PAD * 2.0 + START_W + slots + extra + 14.0 + self.status_w()).min(self.max_width)
+    }
+    fn flyout_h(&self) -> f32 {
+        match self.page {
+            Page::Quick => controls::QUICK_HEIGHT,
+            Page::Preferences => controls::SETTINGS_HEIGHT,
+            Page::Launcher => controls::LAUNCHER_HEIGHT,
+            _ => controls::DETAIL_HEIGHT,
+        }
     }
 
     fn layout(&self, screen: Rect, hover: f32, mx: f32) -> DockLayout {
-        let base = self.settings.icon_size;
-        let m = self.settings.magnification;
-        let panel_w = self.panel_w();
+        let base = self.base();
+        let m = self.magnification();
+        let panel_w = self.panel_w().min((screen.width() - 4.0).max(1.0));
         let panel_h = self.panel_h();
-        let panel = Rect::from_min_size(pos2(screen.center().x - panel_w / 2.0, screen.bottom() - BOTTOM - panel_h), vec2(panel_w, panel_h));
-        let sigma = base * 1.6;
-        let n = self.items.len();
-        let mut x = panel.left() + PAD;
-        let (mut centers, mut scales, mut extra) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
-        for it in &self.items {
-            let p = it.presence.v.max(0.0);
-            let slot = (base + GAP) * p;
-            let c = x + slot / 2.0;
-            let sc = 1.0 + (m - 1.0) * hover * (-((mx - c).abs() / sigma).powi(2)).exp();
-            centers.push(c); scales.push(sc); extra.push(base * (sc - 1.0) * p);
+        let panel = crate::geometry::dock_rect(
+            screen,
+            vec2(panel_w, panel_h),
+            self.settings.dock_x,
+            self.settings.dock_y,
+        );
+        let status_w = self.status_w();
+        let status = Rect::from_min_max(
+            pos2(panel.right() - PAD - status_w, panel.top() + 6.0),
+            pos2(panel.right() - PAD, panel.bottom() - 6.0),
+        );
+        let start = Rect::from_center_size(
+            pos2(panel.left() + PAD + START_W / 2.0 - 2.0, panel.center().y),
+            vec2(START_W - 4.0, panel.height() - 12.0),
+        );
+        let range = self.visible_range();
+        let sigma = base * 1.35;
+        let slot_total: f32 = range
+            .clone()
+            .map(|i| (base + GAP) * self.items[i].presence.v.clamp(0.0, 1.0))
+            .sum();
+        let bounds_left = start.right() + 3.0;
+        let bounds_right = status.left() - 9.0;
+        let midpoint = (bounds_left + bounds_right) / 2.0;
+        let mut x = midpoint - slot_total / 2.0;
+        let mut slots = Vec::new();
+        for i in range.clone() {
+            let presence = self.items[i].presence.v.clamp(0.0, 1.0);
+            let slot = (base + GAP) * presence;
+            let center = x + slot / 2.0;
+            let sc = 1.0
+                + (m - 1.0)
+                    * hover.clamp(0.0, 1.0)
+                    * (-((mx - center).abs() / sigma).powi(2)).exp();
+            slots.push((i, slot, base * presence, base * (sc - 1.0) * presence));
             x += slot;
         }
-        let total: f32 = extra.iter().sum();
-        let mut before = 0.0;
-        let mut items = Vec::with_capacity(n);
-        for i in 0..n {
-            let shift = before + extra[i] / 2.0 - total / 2.0;
-            before += extra[i];
-            let p = self.items[i].presence.v;
-            let size = (base * scales[i] * p).max(0.0);
-            let bounce = self.bounce_offset(&self.items[i]);
-            let c = pos2(centers[i] + shift, panel.bottom() - 10.0 - size / 2.0 + bounce);
-            items.push(ItemLayout { rect: Rect::from_center_size(c, Vec2::splat(size)) });
+        let extra: f32 = slots.iter().map(|s| s.3).sum();
+        let fit = if extra > 0.0 {
+            ((bounds_right - bounds_left - slot_total) / extra).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let mut items: Vec<ItemLayout> = (0..self.items.len())
+            .map(|_| ItemLayout {
+                rect: Rect::NOTHING,
+            })
+            .collect();
+        let mut x = midpoint - (slot_total + extra * fit) / 2.0;
+        for (i, slot, base_size, added) in slots {
+            let width = slot + added * fit;
+            let size = base_size + added * fit;
+            let c = pos2(
+                x + width / 2.0,
+                panel.bottom() - 9.0 - size / 2.0 + self.bounce_offset(&self.items[i]),
+            );
+            items[i] = ItemLayout {
+                rect: Rect::from_center_size(c, Vec2::splat(size)),
+            };
+            x += width;
         }
-        let status = Rect::from_min_max(pos2(panel.right() - PAD - STATUS_W, panel.top() + 7.0), pos2(panel.right() - PAD, panel.bottom() - 7.0));
-        DockLayout { panel, items, status, divider_x: status.left() - 7.0 }
+        DockLayout {
+            screen,
+            panel,
+            items,
+            status,
+            divider_x: status.left() - 5.0,
+            start,
+        }
     }
 
     fn bounce_offset(&self, it: &AnimItem) -> f32 {
+        if !self.settings.animations {
+            return 0.0;
+        }
         match self.launching.get(&it.key) {
             Some(t0) => {
                 let t = t0.elapsed().as_secs_f32();
-                if t > 8.0 { 0.0 } else { -self.settings.icon_size * 0.42 * (std::f32::consts::PI * t / 0.62).sin().abs() * (1.0 - t / 8.0) }
+                if t > 8.0 {
+                    0.0
+                } else {
+                    -self.settings.icon_size
+                        * 0.42
+                        * (std::f32::consts::PI * t / 0.62).sin().abs()
+                        * (1.0 - t / 8.0)
+                }
             }
             None => 0.0,
         }
     }
 
     // ----- painting -----
-    fn draw(&self, ui: &mut Ui, lay: &DockLayout, actions: &mut Vec<Action>) {
+    fn draw(&mut self, ui: &mut Ui, lay: &DockLayout, actions: &mut Vec<Action>) {
         let ctx = ui.ctx().clone();
         let p = ui.painter().clone();
         let light = self.light;
+        let alpha = (self.settings.opacity as f32 * 2.55).round() as u8;
         let (fill, border, fg) = if light {
-            (Color32::from_rgba_unmultiplied(246, 246, 250, 150), Color32::from_black_alpha(40), Color32::from_gray(30))
+            (
+                Color32::from_rgba_unmultiplied(244, 244, 245, alpha),
+                Color32::from_black_alpha(40),
+                Color32::from_gray(30),
+            )
         } else {
-            (Color32::from_rgba_unmultiplied(32, 32, 38, 150), Color32::from_white_alpha(46), Color32::from_gray(235))
+            (
+                Color32::from_rgba_unmultiplied(27, 28, 31, alpha),
+                Color32::from_white_alpha(46),
+                Color32::from_gray(235),
+            )
         };
         // soft shadow
-        for i in 0..6 {
-            let e = i as f32 * 3.0;
-            p.rect_filled(lay.panel.expand(e).translate(vec2(0.0, 5.0)), Rounding::same(22.0 + e), Color32::from_black_alpha(10));
+        for i in 0..4 {
+            let e = i as f32 * 2.0;
+            p.rect_filled(
+                lay.panel.expand(e).translate(vec2(0.0, 5.0)),
+                Rounding::same(15.0 + e),
+                Color32::from_black_alpha(10),
+            );
         }
-        p.rect_filled(lay.panel, Rounding::same(22.0), fill);
-        p.rect_stroke(lay.panel, Rounding::same(22.0), Stroke::new(1.0_f32, border));
+        p.rect_filled(lay.panel, Rounding::same(15.0), fill);
+        p.rect_stroke(
+            lay.panel,
+            Rounding::same(15.0),
+            Stroke::new(1.0_f32, border),
+        );
 
-        // dock background: right-click menu
-        let bg = ui.interact(lay.panel, Id::new("dock_bg"), Sense::click());
-        if bg.secondary_clicked() { actions.push(Action::ContextDock); }
+        // Drag the dock by its top edge or empty glass. Application icons
+        // retain their own click/drag handling.
+        let bg = ui.interact(lay.panel, Id::new("dock_bg"), Sense::click_and_drag());
+        if bg.drag_started() || bg.dragged() || bg.drag_stopped() {
+            if let Some(pt) = ui.input(|i| i.pointer.interact_pos()) {
+                actions.push(Action::MoveDock(pt, bg.drag_started(), bg.drag_stopped()));
+            }
+        }
+        if bg.secondary_clicked() {
+            actions.push(Action::ContextDock);
+        }
 
         let pointer = ctx.input(|i| i.pointer.hover_pos());
         let mut tooltip: Option<(Rect, String)> = None;
         for (i, (it, l)) in self.items.iter().zip(&lay.items).enumerate() {
-            if l.rect.width() < 2.0 { continue; }
+            if l.rect.width() < 2.0 {
+                continue;
+            }
             let alpha = it.presence.v.clamp(0.0, 1.0);
             let dragging_me = self.dragging.as_deref() == Some(&it.key);
             let mut rect = l.rect;
-            if dragging_me { if let Some(pt) = pointer { rect = Rect::from_center_size(pt, rect.size()); } }
-            self.paint_icon(&p, it, rect, alpha * if dragging_me { 0.85 } else { 1.0 }, fg);
-            if !it.windows.is_empty() && !dragging_me {
-                let fg_win = it.windows.iter().any(|w| w.hwnd == self.snapshot.foreground);
-                let c = pos2(l.rect.center().x, lay.panel.bottom() - 4.5);
-                p.circle_filled(c, 2.2, fg.gamma_multiply(if fg_win { 0.95 } else { 0.5 } * alpha));
+            if dragging_me {
+                if let Some(pt) = pointer {
+                    rect = Rect::from_center_size(pt, rect.size());
+                }
             }
-            if !it.alive { continue; }
+            self.paint_icon(
+                &p,
+                it,
+                rect,
+                alpha * if dragging_me { 0.85 } else { 1.0 },
+                fg,
+            );
+            if !it.windows.is_empty() && !dragging_me {
+                let fg_win = it
+                    .windows
+                    .iter()
+                    .any(|w| w.hwnd == self.snapshot.foreground);
+                let c = pos2(l.rect.center().x, lay.panel.bottom() - 4.5);
+                if fg_win {
+                    p.rect_filled(
+                        Rect::from_center_size(c, vec2(13.0, 3.0)),
+                        2.0,
+                        Color32::from_rgb(122, 178, 241).gamma_multiply(alpha),
+                    );
+                } else {
+                    p.circle_filled(c, 2.0, fg.gamma_multiply(0.55 * alpha));
+                }
+            }
+            if !it.alive {
+                continue;
+            }
             let r = ui.interact(l.rect, Id::new(("item", &it.key)), Sense::click_and_drag());
-            if r.hovered() && self.dragging.is_none() {
-                let label = match it.windows.len() { 0 => it.name.clone(), 1 => it.windows[0].title.clone(), n => format!("{} — {} windows", it.name, n) };
+            if r.hovered()
+                && self.dragging.is_none()
+                && self.settings.show_tooltips
+                && !self.quick_open
+            {
+                let label = match it.windows.len() {
+                    0 => it.name.clone(),
+                    1 => it.windows[0].title.clone(),
+                    n => format!("{} — {} windows", it.name, n),
+                };
                 tooltip = Some((l.rect, label));
             }
-            if r.clicked() { actions.push(Action::Click(i)); }
-            if r.middle_clicked() { actions.push(Action::MiddleClick(i)); }
-            if r.secondary_clicked() { actions.push(Action::ContextItem(i)); }
+            if r.clicked() {
+                actions.push(Action::Click(i));
+            }
+            if r.middle_clicked() {
+                actions.push(Action::MiddleClick(i));
+            }
+            if r.secondary_clicked() {
+                actions.push(Action::ContextItem(i));
+            }
             if it.pinned {
-                if r.dragged() { if let Some(pt) = pointer { actions.push(Action::Drag(i, pt)); } }
-                if r.drag_stopped() { if let Some(pt) = pointer.or(r.interact_pointer_pos()) { actions.push(Action::DragEnd(i, pt)); } }
+                if r.dragged() {
+                    if let Some(pt) = pointer {
+                        actions.push(Action::Drag(i, pt));
+                    }
+                }
+                if r.drag_stopped() {
+                    if let Some(pt) = pointer.or(r.interact_pointer_pos()) {
+                        actions.push(Action::DragEnd(i, pt));
+                    }
+                }
             }
         }
-        if let Some((r, text)) = tooltip { self.paint_tooltip(&p, r, &text, fg, fill, border); }
+        let grip = Rect::from_center_size(
+            pos2(lay.panel.center().x, lay.panel.top() + 4.),
+            vec2(62., 8.),
+        );
+        let grab = ui.interact(grip, Id::new("move-dock-grip"), Sense::drag());
+        p.rect_filled(
+            Rect::from_center_size(grip.center(), vec2(28., 2.)),
+            1.,
+            fg.gamma_multiply(0.45),
+        );
+        if grab.drag_started() || grab.dragged() || grab.drag_stopped() {
+            if let Some(pt) = ui.input(|i| i.pointer.interact_pos()) {
+                actions.push(Action::MoveDock(
+                    pt,
+                    grab.drag_started(),
+                    grab.drag_stopped(),
+                ));
+            }
+        }
+        grab.on_hover_cursor(CursorIcon::Grab)
+            .on_hover_text("Drag dock to move");
+        if let Some((r, text)) = tooltip {
+            self.paint_tooltip(&p, r, &text, fg, fill, border);
+        }
 
+        // Distinct launch button and running-app overflow controls.
+        let start = ui.interact(lay.start, Id::new("start_launch"), Sense::click());
+        if start.hovered() || (self.quick_open && self.page == Page::Launcher) {
+            p.rect_filled(lay.start, 8.0, fg.gamma_multiply(0.12));
+        }
+        let c = lay.start.center();
+        for row in 0..2 {
+            for col in 0..2 {
+                p.rect_filled(
+                    Rect::from_center_size(
+                        c + vec2(col as f32 * 8.0 - 4.0, row as f32 * 8.0 - 4.0),
+                        vec2(6.0, 6.0),
+                    ),
+                    2.0,
+                    fg,
+                );
+            }
+        }
+        if start.clicked() {
+            actions.push(Action::Start);
+        }
+        start.on_hover_text("Open CleanDock launcher");
+        if self.items.len() > self.capacity() {
+            let text = format!(
+                "Showing apps {}–{} of {}. Scroll over dock for more.",
+                self.visible_range().start + 1,
+                self.visible_range().end,
+                self.items.len()
+            );
+            bg.on_hover_text(text);
+        }
         // divider + status cluster
-        p.line_segment([pos2(lay.divider_x, lay.panel.top() + 14.0), pos2(lay.divider_x, lay.panel.bottom() - 14.0)], Stroke::new(1.0_f32, border));
+        p.line_segment(
+            [
+                pos2(lay.divider_x, lay.panel.top() + 14.0),
+                pos2(lay.divider_x, lay.panel.bottom() - 14.0),
+            ],
+            Stroke::new(1.0_f32, border),
+        );
         let sr = ui.interact(lay.status, Id::new("status"), Sense::click());
-        if sr.hovered() || self.quick_open { p.rect_filled(lay.status, Rounding::same(12.0), fg.gamma_multiply(0.14)); }
-        if sr.clicked() { actions.push(Action::ToggleQuick); }
+        if sr.hovered() || self.quick_open {
+            p.rect_filled(lay.status, Rounding::same(12.0), fg.gamma_multiply(0.14));
+        }
+        if sr.clicked() {
+            actions.push(Action::ToggleQuick);
+        }
         let cy = lay.status.center().y;
-        draw_wifi(&p, pos2(lay.status.left() + 20.0, cy + 6.0), self.net.signal, self.net.ssid.is_some(), self.net.internet, fg);
-        draw_volume(&p, pos2(lay.status.left() + 50.0, cy), self.audio.level, self.audio.muted, fg);
-        draw_battery(&p, pos2(lay.status.left() + 88.0, cy), self.power.percent, self.power.charging || self.power.ac_online, fg);
+        draw_wifi(
+            &p,
+            pos2(lay.status.left() + 15.0, cy + 6.0),
+            self.net.signal,
+            self.net.ssid.is_some(),
+            self.net.internet,
+            fg,
+        );
+        draw_volume(
+            &p,
+            pos2(lay.status.left() + 45.0, cy),
+            self.audio.level,
+            self.audio.muted,
+            fg,
+        );
+        draw_battery(
+            &p,
+            pos2(lay.status.left() + 77.0, cy - 5.0),
+            self.power.percent,
+            self.power.charging,
+            self.power.ac_online,
+            fg,
+        );
 
-        if self.quick.v > 0.01 { self.draw_quick(ui, lay, fg, fill, border, actions); }
+        let battery_text = self
+            .power
+            .percent
+            .map(|n| format!("{n}%"))
+            .unwrap_or_else(|| {
+                if self.power.battery_present == Some(false) {
+                    "AC".into()
+                } else {
+                    "—".into()
+                }
+            });
+        p.text(
+            pos2(lay.status.left() + 77.0, cy + 10.0),
+            Align2::CENTER_CENTER,
+            battery_text,
+            FontId::proportional(10.0),
+            fg,
+        );
+        if !self.quick_open {
+            let (b, detail) = controls::battery_label(&self.power);
+            sr.on_hover_text(format!(
+                "{} · {}\n{}\nClick to open Control center",
+                b,
+                detail,
+                if self.audio.available {
+                    self.audio.device.as_str()
+                } else {
+                    "Audio unavailable"
+                }
+            ));
+        }
+        if self.settings.show_clock {
+            let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+            let h = if now.wHour % 12 == 0 {
+                12
+            } else {
+                now.wHour % 12
+            };
+            p.text(
+                pos2(lay.status.right() - 1.0, cy - 6.0),
+                Align2::RIGHT_CENTER,
+                format!("{h}:{:02}", now.wMinute),
+                FontId::proportional(13.0),
+                fg,
+            );
+            p.text(
+                pos2(lay.status.right() - 1.0, cy + 9.0),
+                Align2::RIGHT_CENTER,
+                format!("{}/{}", now.wMonth, now.wDay),
+                FontId::proportional(10.0),
+                fg.gamma_multiply(0.7),
+            );
+        }
+        if self.quick.v > 0.01 || self.quick_open {
+            self.draw_quick(ui, lay, actions);
+        }
     }
 
     fn paint_icon(&self, p: &Painter, it: &AnimItem, rect: Rect, alpha: f32, fg: Color32) {
         match self.icons.get(&it.key) {
-            Some(t) => { p.image(t.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(alpha)); }
+            Some(t) => {
+                p.image(
+                    t.id(),
+                    rect,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    Color32::WHITE.gamma_multiply(alpha),
+                );
+            }
             None => {
-                p.rect_filled(rect, Rounding::same(rect.width() * 0.22), fg.gamma_multiply(0.18 * alpha));
-                let _ = p.text(rect.center(), Align2::CENTER_CENTER, it.name.chars().next().unwrap_or('?'), FontId::proportional(rect.width() * 0.5), fg.gamma_multiply(alpha));
+                p.rect_filled(
+                    rect,
+                    Rounding::same(rect.width() * 0.22),
+                    fg.gamma_multiply(0.18 * alpha),
+                );
+                let _ = p.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    it.name.chars().next().unwrap_or('?'),
+                    FontId::proportional(rect.width() * 0.5),
+                    fg.gamma_multiply(alpha),
+                );
             }
         };
     }
 
-    fn paint_tooltip(&self, p: &Painter, anchor: Rect, text: &str, fg: Color32, fill: Color32, border: Color32) {
+    fn paint_tooltip(
+        &self,
+        p: &Painter,
+        anchor: Rect,
+        text: &str,
+        fg: Color32,
+        fill: Color32,
+        border: Color32,
+    ) {
         let text: String = text.chars().take(60).collect();
         let g = p.layout_no_wrap(text, FontId::proportional(13.0), fg);
-        let r = Rect::from_center_size(pos2(anchor.center().x, anchor.top() - 18.0), g.size() + vec2(20.0, 10.0));
-        let bg = if self.light { Color32::from_rgba_unmultiplied(250, 250, 252, 235) } else { Color32::from_rgba_unmultiplied(40, 40, 46, 235) };
+        let r = Rect::from_center_size(
+            pos2(anchor.center().x, anchor.top() - 18.0),
+            g.size() + vec2(20.0, 10.0),
+        );
+        let bg = if self.light {
+            Color32::from_rgba_unmultiplied(250, 250, 252, 235)
+        } else {
+            Color32::from_rgba_unmultiplied(40, 40, 46, 235)
+        };
         let _ = fill;
         p.rect_filled(r, Rounding::same(8.0), bg);
         p.rect_stroke(r, Rounding::same(8.0), Stroke::new(1.0_f32, border));
@@ -339,270 +1019,1233 @@ impl DockApp {
     }
 
     fn quick_rect(&self, lay: &DockLayout) -> Rect {
-        let bottom = lay.panel.top() - 10.0 + (1.0 - self.quick.v.clamp(0.0, 1.0)) * 36.0;
-        Rect::from_min_max(pos2(lay.panel.right() - QUICK_W, bottom - QUICK_H), pos2(lay.panel.right(), bottom))
+        let width = if self.page == Page::Launcher {
+            controls::LAUNCHER_WIDTH
+        } else {
+            controls::WIDTH
+        };
+        crate::geometry::dock_popup(
+            lay.screen,
+            self.popup_dock.unwrap_or(lay.panel),
+            self.popup_x,
+            width,
+            self.flyout_h(),
+        )
+    }
+    fn draw_quick(&mut self, ui: &mut Ui, lay: &DockLayout, actions: &mut Vec<Action>) {
+        let rect = self.quick_rect(lay);
+        if rect.height() < 100.0 || rect.width() < 200.0 {
+            return;
+        }
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        child.set_clip_rect(ui.clip_rect().intersect(rect));
+        // No positional slide animation; it shifts clickable targets.
+        child.set_opacity(self.quick.v.clamp(0.0, 1.0).max(0.15));
+        let mut commands = Vec::new();
+        let notice = self.notice.as_ref().map(|(s, _)| s.as_str());
+        let state = controls::State {
+            power: &self.power,
+            audio: &self.audio,
+            net: &self.net,
+            radios: &self.radios,
+            brightness: self.brightness,
+            health: self.battery_health,
+            notice,
+            light: self.light,
+        };
+        match self.page {
+            Page::Preferences => controls::preferences(
+                &mut child,
+                rect,
+                &self.settings,
+                self.light,
+                self.monitors.len(),
+                self.startup,
+                notice,
+                &mut commands,
+            ),
+            Page::Quick => controls::quick(&mut child, rect, state, &mut commands),
+            Page::Launcher => controls::launcher(
+                &mut child,
+                rect,
+                self.light,
+                &self.launcher_apps,
+                &self.file_search,
+                &self.settings,
+                &self.icons,
+                &mut self.panel_input,
+                self.launcher_loading,
+                notice,
+                &mut commands,
+            ),
+            Page::Wifi => controls::wifi_panel(
+                &mut child,
+                rect,
+                self.light,
+                &self.radios,
+                &self.wifi_list,
+                &mut self.panel_input,
+                &mut commands,
+            ),
+            Page::Bluetooth => controls::bluetooth_panel(
+                &mut child,
+                rect,
+                self.light,
+                &self.radios,
+                &self.bluetooth_list,
+                &mut self.panel_input,
+                &mut commands,
+            ),
+            page => controls::extra_panel(
+                &mut child,
+                rect,
+                self.light,
+                page,
+                state,
+                &self.audio_outputs,
+                &mut commands,
+            ),
+        }
+        actions.extend(commands.into_iter().map(Action::Control));
     }
 
-    fn draw_quick(&self, ui: &mut Ui, lay: &DockLayout, fg: Color32, fill: Color32, border: Color32, actions: &mut Vec<Action>) {
-        let q = self.quick.v.clamp(0.0, 1.0);
-        let rect = self.quick_rect(lay);
-        let p = ui.painter();
-        let a = q.min(1.0);
-        let solid = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), 205);
-        p.rect_filled(rect, Rounding::same(18.0), solid.gamma_multiply(a));
-        p.rect_stroke(rect, Rounding::same(18.0), Stroke::new(1.0_f32, border.gamma_multiply(a)));
-        let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink(16.0)).layout(Layout::top_down(Align::Min)));
-        child.set_opacity(a);
-        let ui = &mut child;
-        ui.visuals_mut().override_text_color = Some(fg);
-
-        ui.label(RichText::new("Battery").strong());
-        let b = &self.power;
-        let mut line = match b.percent { Some(p) => format!("{p}%"), None => "No battery".into() };
-        line += if b.charging { " · charging" } else if b.ac_online { " · plugged in" } else { " · on battery" };
-        if let Some(s) = b.secs_remaining { line += &format!(" · {}h {:02}m left", s / 3600, (s % 3600) / 60); }
-        ui.label(line);
-        if let Some(h) = self.battery_health { ui.label(RichText::new(format!("Health: {h}% of original capacity")).small()); }
-        ui.add_space(8.0);
-
-        ui.label(RichText::new("Sound").strong());
-        let mut vol = self.audio.level * 100.0;
-        ui.horizontal(|ui| {
-            if ui.button(if self.audio.muted { "Unmute" } else { "Mute" }).clicked() { actions.push(Action::ToggleMute); }
-            ui.spacing_mut().slider_width = 190.0;
-            if ui.add(Slider::new(&mut vol, 0.0..=100.0).show_value(true).integer()).changed() { actions.push(Action::SetVolume(vol / 100.0)); }
+    fn notify(&mut self, message: String) {
+        self.notice = Some((message, Instant::now()));
+    }
+    fn apply_theme(&mut self, ctx: &Context) {
+        self.light = match self.settings.theme {
+            Theme::System => self.system_light,
+            Theme::Light => true,
+            Theme::Dark => false,
+        };
+        ctx.set_visuals(if self.light {
+            Visuals::light()
+        } else {
+            Visuals::dark()
         });
-        ui.label(RichText::new(if self.audio.device.is_empty() { "No output device".to_string() } else { self.audio.device.clone() }).small());
-        if ui.small_button("Choose output device…").clicked() { actions.push(Action::OpenUri("ms-settings:sound")); }
-        ui.add_space(8.0);
-
-        ui.label(RichText::new("Network").strong());
-        ui.label(match (&self.net.ssid, self.net.internet) {
-            (Some(s), true) => format!("{s} · signal {}%", self.net.signal),
-            (Some(s), false) => format!("{s} · no internet"),
-            (None, true) => "Connected (wired)".to_string(),
-            (None, false) => "Not connected".to_string(),
+    }
+    fn refresh_controls(&mut self) {
+        let _ = self.audio_tx.send(AudioCmd::Refresh);
+        let _ = self.radio_tx.send(RadioCmd::Refresh);
+        let _ = self.brightness_tx.send(BrightnessCmd::Refresh);
+        self.brightness_at = Instant::now();
+    }
+    fn scan_wifi(&mut self) {
+        if !self.wifi_list.busy && self.radios.wifi != Some(false) {
+            self.wifi_list.busy = true;
+            if self.wifi_tx.send(wifi::Cmd::Scan).is_err() {
+                self.wifi_list.busy = false;
+                self.wifi_list.message = Some("Wi-Fi worker is unavailable.".into());
+            }
+        }
+    }
+    fn scan_bluetooth(&mut self) {
+        if !self.bluetooth_list.busy && self.radios.bluetooth != Some(false) {
+            self.bluetooth_list.busy = true;
+            if self.bluetooth_tx.send(bluetooth::Cmd::Scan).is_err() {
+                self.bluetooth_list.busy = false;
+                self.bluetooth_list.message = Some("Bluetooth worker is unavailable.".into());
+            }
+        }
+    }
+    fn refresh_launcher(&mut self) {
+        if !self.launcher_loading {
+            self.launcher_loading = true;
+            if self.launcher_tx.send(()).is_err() {
+                self.launcher_loading = false;
+            }
+        }
+    }
+    fn open_page(&mut self, page: Page) {
+        if self.settings.edge_suppression_enabled() {
+            platform::taskbar_visibility::nudge();
+            appearance::keep_topmost(self.hwnd);
+        }
+        let starting = !self.quick_open || self.page == Page::Launcher || page == Page::Launcher;
+        if starting && self.last_panel.is_positive() {
+            self.popup_x = Some(if page == Page::Launcher {
+                self.last_panel.left()
+            } else {
+                self.last_panel.right() - controls::WIDTH
+            });
+            // Freeze the maximum-size dock anchor while settings are open.
+            // Bottom-mounted docks can grow upward without moving the flyout.
+            let mut anchor = self.last_panel;
+            anchor.min.y = (anchor.bottom() - 116.).min(anchor.top());
+            self.popup_dock = Some(anchor);
+        }
+        if self.page != page {
+            self.panel_input.clear_sensitive();
+        }
+        self.quick_open = true;
+        self.page = page;
+        self.detail_refresh_at = Instant::now();
+        appearance::set_interactive(
+            self.hwnd,
+            matches!(
+                page,
+                Page::Preferences | Page::Launcher | Page::Wifi | Page::Bluetooth
+            ),
+        );
+        match page {
+            Page::Launcher => {
+                self.panel_input.search.clear();
+                self.panel_input.search_kind = controls::SearchKind::All;
+                self.file_search_id = self.file_search_id.wrapping_add(1);
+                self.file_search = FileSearchResult::default();
+                self.panel_input.autofocus = true;
+                self.refresh_launcher();
+            }
+            Page::Wifi => self.scan_wifi(),
+            Page::Bluetooth => self.scan_bluetooth(),
+            Page::Quick | Page::Sound | Page::Display => self.refresh_controls(),
+            _ => {}
+        }
+    }
+    fn open_panel(&mut self, settings: bool) {
+        self.open_page(if settings {
+            Page::Preferences
+        } else {
+            Page::Quick
         });
-        if ui.small_button("Wi-Fi networks…").clicked() { actions.push(Action::OpenUri("ms-settings:network-wifi")); }
-        ui.add_space(10.0);
-
-        ui.horizontal(|ui| {
-            let mut on = self.bt.unwrap_or(false);
-            ui.add_enabled_ui(self.bt.is_some(), |ui| { if ui.toggle_value(&mut on, "Bluetooth").changed() { actions.push(Action::SetBluetooth(on)); } });
-            if ui.button("Airplane mode").clicked() { actions.push(Action::OpenUri("ms-settings:network-airplanemode")); }
-            if ui.button("Hotspot").clicked() { actions.push(Action::OpenUri("ms-settings:network-mobilehotspot")); }
-        });
+    }
+    fn close_panel(&mut self) {
+        self.quick_open = false;
+        // Preserve the anchor throughout the closing animation.
+        self.panel_input.clear_sensitive();
+        appearance::set_interactive(self.hwnd, false);
+        if let Some(previous) = self.launcher_previous_foreground.take() {
+            appearance::restore_foreground(self.hwnd, previous);
+        }
+    }
+    fn toggle_launcher(&mut self) {
+        if self.quick_open && self.page == Page::Launcher {
+            self.close_panel();
+        } else {
+            self.open_page(Page::Launcher);
+        }
+    }
+    fn sync_replacement_controls(&mut self) {
+        platform::win_key::set_enabled(self.settings.windows_key_enabled());
+        if let Err(e) =
+            platform::taskbar::set_edge_suppression(self.settings.edge_suppression_enabled())
+        {
+            self.notify(format!("Taskbar visibility: {e}"));
+        }
+    }
+    fn set_mode(&mut self, mode: Mode) -> bool {
+        if self.settings.mode == mode {
+            return true;
+        }
+        let result = if mode == Mode::Replacement {
+            platform::taskbar::hide()
+        } else {
+            platform::appbar::unregister();
+            self.appbar_height = -1;
+            platform::taskbar::restore()
+        };
+        match result {
+            Ok(()) => {
+                self.settings.mode = mode;
+                self.sync_replacement_controls();
+                self.appbar_height = -1;
+                self.appbar_monitor = None;
+                true
+            }
+            Err(e) => {
+                self.notify(format!("Taskbar change failed: {e}"));
+                false
+            }
+        }
+    }
+    fn request_radio(&mut self, bluetooth: bool, on: bool) {
+        // RequestAccessAsync must start in a user-consent-capable UI context.
+        appearance::set_interactive(self.hwnd, true);
+        match platform::radios::request(bluetooth, on) {
+            Ok(cmd) => {
+                if self.radio_tx.send(cmd).is_err() {
+                    self.notify("Radio worker unavailable. Open Windows settings.".into());
+                }
+            }
+            Err(e) => self.notify(format!(
+                "Radio access unavailable: {e}. Open Windows settings."
+            )),
+        }
+        if !matches!(
+            self.page,
+            Page::Preferences | Page::Launcher | Page::Wifi | Page::Bluetooth
+        ) {
+            appearance::set_interactive(self.hwnd, false);
+        }
+    }
+    fn control(&mut self, cmd: Control, ctx: &Context) {
+        match cmd {
+            Control::Volume(v) => {
+                if self.audio.available {
+                    let _ = self.audio_tx.send(AudioCmd::SetLevel(v));
+                    self.audio.level = v;
+                }
+            }
+            Control::Mute => {
+                let _ = self.audio_tx.send(AudioCmd::ToggleMute);
+            }
+            Control::Brightness(v) => {
+                if self.brightness.is_some() {
+                    let _ = self.brightness_tx.send(BrightnessCmd::Set(v));
+                    self.brightness = Some(v);
+                }
+            }
+            Control::Wifi(v) => self.request_radio(false, v),
+            Control::Bluetooth(v) => self.request_radio(true, v),
+            Control::View(page) => self.open_page(page),
+            Control::WifiScan => self.scan_wifi(),
+            Control::WifiConnect {
+                network,
+                password,
+                auto,
+            } => {
+                if !self.wifi_list.busy {
+                    self.wifi_list.busy = true;
+                    if self
+                        .wifi_tx
+                        .send(wifi::Cmd::Connect {
+                            network,
+                            password,
+                            auto,
+                        })
+                        .is_err()
+                    {
+                        self.wifi_list.busy = false;
+                        self.wifi_list.message = Some("Wi-Fi worker unavailable.".into());
+                    }
+                }
+            }
+            Control::WifiForget { interface, profile } => {
+                if !self.wifi_list.busy {
+                    self.wifi_list.busy = true;
+                    if self
+                        .wifi_tx
+                        .send(wifi::Cmd::Forget { interface, profile })
+                        .is_err()
+                    {
+                        self.wifi_list.busy = false
+                    }
+                }
+            }
+            Control::WifiDisconnect(id) => {
+                if !self.wifi_list.busy {
+                    self.wifi_list.busy = true;
+                    if self.wifi_tx.send(wifi::Cmd::Disconnect(id)).is_err() {
+                        self.wifi_list.busy = false;
+                    }
+                }
+            }
+            Control::BluetoothScan => self.scan_bluetooth(),
+            Control::BluetoothPair(id) => {
+                if !self.bluetooth_list.busy {
+                    self.bluetooth_list.busy = true;
+                    if self.bluetooth_tx.send(bluetooth::Cmd::Pair(id)).is_err() {
+                        self.bluetooth_list.busy = false;
+                    }
+                }
+            }
+            Control::BluetoothUnpair(id) => {
+                if !self.bluetooth_list.busy {
+                    self.bluetooth_list.busy = true;
+                    if self.bluetooth_tx.send(bluetooth::Cmd::Unpair(id)).is_err() {
+                        self.bluetooth_list.busy = false;
+                    }
+                }
+            }
+            Control::LauncherRefresh => self.refresh_launcher(),
+            Control::SearchFiles { query, refresh } => {
+                let query = query.trim().to_owned();
+                if !refresh
+                    && self.file_search.query == query
+                    && (!self.file_search.busy || !query.is_empty())
+                {
+                    return;
+                }
+                self.file_search_id = self.file_search_id.wrapping_add(1);
+                self.file_search = FileSearchResult {
+                    request: self.file_search_id,
+                    query: query.clone(),
+                    busy: !query.is_empty(),
+                    ..Default::default()
+                };
+                if !query.is_empty()
+                    && self
+                        .file_search_tx
+                        .send(platform::file_search::Request {
+                            id: self.file_search_id,
+                            query,
+                            refresh,
+                        })
+                        .is_err()
+                {
+                    self.file_search.busy = false;
+                    self.notify("File search worker unavailable.".into());
+                }
+            }
+            Control::PinApp { name, target, args } => {
+                self.pin(name, target, args);
+            }
+            Control::UnpinApp(target) => {
+                self.settings
+                    .pinned
+                    .retain(|p| key_of(&p.path) != key_of(&target));
+                self.save_preferences();
+                self.rebuild();
+            }
+            Control::ShowInFolder(target) => {
+                self.close_panel();
+                shell::show_in_folder(&target);
+            }
+            Control::Launch { target, args } => match launcher::launch(&target, &args) {
+                Ok(()) => self.close_panel(),
+                Err(e) => self.notify(e.to_string()),
+            },
+            Control::RequestIcon(path) => {
+                let key = key_of(&path);
+                if !self.icons.contains_key(&key) && self.requested.insert(key) {
+                    let _ = self.icon_tx.send(path);
+                }
+            }
+            Control::Uri(uri) => {
+                self.close_panel();
+                shell::open_uri(uri);
+            }
+            Control::Settings => self.open_panel(true),
+            Control::Quick => self.open_panel(false),
+            Control::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Control::Startup(v) => {
+                platform::autostart::set(v);
+                self.startup = platform::autostart::is_enabled();
+                if v != self.startup {
+                    self.notify("Windows did not change startup registration.".into());
+                }
+            }
+            Control::Apply(mut updated) => {
+                if updated.mode != self.settings.mode && !self.set_mode(updated.mode) {
+                    updated.mode = self.settings.mode;
+                }
+                if updated.monitor != self.settings.monitor
+                    || updated.reserve_space != self.settings.reserve_space
+                {
+                    platform::appbar::unregister();
+                    self.appbar_height = -1;
+                    self.appbar_monitor = None;
+                }
+                let rebuild = updated.show_running != self.settings.show_running;
+                let theme_changed = updated.theme != self.settings.theme;
+                if updated.monitor != self.settings.monitor {
+                    self.popup_x = None;
+                    self.popup_dock = None;
+                }
+                let integration_changed = updated.remap_windows_key
+                    != self.settings.remap_windows_key
+                    || updated.hide_native_taskbar != self.settings.hide_native_taskbar;
+                self.settings = updated;
+                // Appearance sliders must not reconfigure taskbar or recovery
+                // state. Mode changes are already handled by set_mode().
+                if integration_changed {
+                    self.sync_replacement_controls();
+                }
+                if theme_changed {
+                    self.apply_theme(ctx);
+                }
+                if rebuild {
+                    self.rebuild();
+                }
+                self.save_at = Some(Instant::now());
+                ctx.request_repaint();
+            }
+            Control::Restore => {
+                platform::appbar::unregister();
+                self.appbar_height = -1;
+                self.appbar_monitor = None;
+                match platform::taskbar::restore() {
+                    Ok(()) => {
+                        self.settings.mode = Mode::Floating;
+                        self.sync_replacement_controls();
+                        self.save_preferences();
+                        self.notify("Original Windows taskbar state restored.".into());
+                    }
+                    Err(e) => self.notify(format!("Could not restore Windows taskbar: {e}")),
+                }
+            }
+            Control::Refresh => {
+                self.refresh_controls();
+                self.notify("Refreshing Windows system status".into());
+            }
+            Control::Shortcut(keys) => {
+                self.close_panel();
+                if !shell::shortcut(keys) {
+                    self.notify("Windows shortcut could not be sent.".into());
+                }
+            }
+        }
     }
 
     // ----- actions -----
     fn handle(&mut self, a: Action, ctx: &Context, lay: &DockLayout) {
         match a {
             Action::Click(i) => {
-                self.quick_open = false;
+                self.close_panel();
                 let Some(it) = self.items.get(i) else { return };
                 match it.windows.len() {
-                    0 => { shell::launch(&it.path, &it.args); self.launching.insert(it.key.clone(), Instant::now()); }
-                    1 => { let w = &it.windows[0]; if w.hwnd == self.snapshot.foreground && !w.minimized { shell::minimize(w.hwnd) } else { shell::activate(w.hwnd) } }
+                    0 => match launcher::launch(&it.path, &it.args) {
+                        Ok(()) => {
+                            self.launching.insert(it.key.clone(), Instant::now());
+                        }
+                        Err(e) => self.notify(e.to_string()),
+                    },
+                    1 => {
+                        let w = &it.windows[0];
+                        if w.hwnd == self.snapshot.foreground && !w.minimized {
+                            shell::minimize(w.hwnd)
+                        } else {
+                            shell::activate(w.hwnd)
+                        }
+                    }
                     _ => {
                         // cycle: activate the window after the foreground one
-                        let pos = it.windows.iter().position(|w| w.hwnd == self.snapshot.foreground);
+                        let pos = it
+                            .windows
+                            .iter()
+                            .position(|w| w.hwnd == self.snapshot.foreground);
                         let next = pos.map_or(0, |p| (p + 1) % it.windows.len());
                         shell::activate(it.windows[next].hwnd);
                     }
                 }
             }
-            Action::MiddleClick(i) => if let Some(it) = self.items.get(i) { shell::launch(&it.path, &it.args); self.launching.insert(it.key.clone(), Instant::now()); },
+            Action::MiddleClick(i) => {
+                if let Some(it) = self.items.get(i) {
+                    match launcher::launch(&it.path, &it.args) {
+                        Ok(()) => {
+                            self.launching.insert(it.key.clone(), Instant::now());
+                        }
+                        Err(e) => self.notify(e.to_string()),
+                    }
+                }
+            }
             Action::ContextItem(i) => self.item_menu(i),
             Action::ContextDock => self.dock_menu(ctx),
-            Action::ToggleQuick => self.quick_open = !self.quick_open,
-            Action::SetVolume(v) => { let _ = self.audio_tx.send(AudioCmd::SetLevel(v)); self.audio.level = v; }
-            Action::ToggleMute => { let _ = self.audio_tx.send(AudioCmd::ToggleMute); }
-            Action::SetBluetooth(on) => { let _ = self.radio_tx.send(RadioCmd::SetBluetooth(on)); }
-            Action::OpenUri(u) => shell::open_uri(u),
+            Action::ToggleQuick => {
+                if self.quick_open && self.page == Page::Quick {
+                    self.close_panel();
+                } else {
+                    self.open_panel(false);
+                }
+            }
+            Action::Control(cmd) => self.control(cmd, ctx),
+            Action::Start => self.toggle_launcher(),
+            Action::MoveDock(pt, start, end) => {
+                if start || self.dock_drag.is_none() {
+                    self.close_panel();
+                    self.dock_drag = Some(pt - lay.panel.center());
+                    self.hover = Spring::at(0.);
+                }
+                if let Some(offset) = self.dock_drag {
+                    let (x, y) = crate::geometry::position_for_center(
+                        lay.screen,
+                        lay.panel.size(),
+                        pt - offset,
+                    );
+                    self.settings.dock_x = x;
+                    self.settings.dock_y = if y > 0.985 { 1. } else { y };
+                    if end {
+                        self.dock_drag = None;
+                        self.save_preferences();
+                    }
+                    ctx.request_repaint();
+                }
+            }
             Action::Drag(i, pt) => {
-                let Some(key) = self.items.get(i).map(|i| i.key.clone()) else { return };
+                let Some(key) = self
+                    .dragging
+                    .clone()
+                    .or_else(|| self.items.get(i).map(|i| i.key.clone()))
+                else {
+                    return;
+                };
                 self.dragging = Some(key.clone());
                 self.mag_x = pt.x;
-                let Some(cur) = self.settings.pinned.iter().position(|p| key_of(&p.path) == key) else { return };
-                let target = self.last_centers.iter().filter(|(k, c)| *k != key && *c < pt.x && self.settings.pinned.iter().any(|p| key_of(&p.path) == *k)).count();
-                if target != cur { let p = self.settings.pinned.remove(cur); self.settings.pinned.insert(target.min(self.settings.pinned.len()), p); self.rebuild(); }
+                let Some(cur) = self
+                    .settings
+                    .pinned
+                    .iter()
+                    .position(|p| key_of(&p.path) == key)
+                else {
+                    return;
+                };
+                let target = self
+                    .last_centers
+                    .iter()
+                    .filter(|(k, c)| {
+                        *k != key
+                            && *c < pt.x
+                            && self.settings.pinned.iter().any(|p| key_of(&p.path) == *k)
+                    })
+                    .count();
+                if target != cur {
+                    let p = self.settings.pinned.remove(cur);
+                    self.settings
+                        .pinned
+                        .insert(target.min(self.settings.pinned.len()), p);
+                    self.rebuild();
+                }
             }
             Action::DragEnd(i, pt) => {
-                self.dragging = None;
-                let key = self.items.get(i).map(|i| i.key.clone());
+                let key = self
+                    .dragging
+                    .take()
+                    .or_else(|| self.items.get(i).map(|i| i.key.clone()));
                 if let Some(key) = key {
-                    if pt.y < lay.panel.top() - self.settings.icon_size * 1.4 { self.settings.pinned.retain(|p| key_of(&p.path) != key); self.rebuild(); }
+                    if pt.y < lay.panel.top() - self.settings.icon_size * 1.4 {
+                        self.settings.pinned.retain(|p| key_of(&p.path) != key);
+                        self.rebuild();
+                    }
                 }
-                self.save();
+                self.save_preferences();
             }
         }
     }
 
     fn item_menu(&mut self, i: usize) {
         let Some(it) = self.items.get(i) else { return };
-        let (path, args, pinned, key, name) = (it.path.clone(), it.args.clone(), it.pinned, it.key.clone(), it.name.clone());
+        let (path, args, pinned, key, name) = (
+            it.path.clone(),
+            it.args.clone(),
+            it.pinned,
+            it.key.clone(),
+            it.name.clone(),
+        );
         let wins = it.windows.clone();
         let mut e: Vec<(String, ItemMenu)> = vec![];
-        for w in wins.iter().take(8) { e.push((w.title.chars().take(52).collect(), ItemMenu::Activate(w.hwnd))); }
-        if !wins.is_empty() { e.push(("-".into(), ItemMenu::None)); }
-        e.push((if wins.is_empty() { "Open".into() } else { "New window".into() }, ItemMenu::Launch));
-        e.push((if pinned { "Unpin from dock".into() } else { "Pin to dock".into() }, ItemMenu::TogglePin));
+        for w in wins.iter().take(8) {
+            e.push((
+                w.title.chars().take(52).collect(),
+                ItemMenu::Activate(w.hwnd),
+            ));
+        }
+        if !wins.is_empty() {
+            e.push(("-".into(), ItemMenu::None));
+        }
+        e.push((
+            if wins.is_empty() {
+                "Open".into()
+            } else {
+                "New window".into()
+            },
+            ItemMenu::Launch,
+        ));
+        e.push(("Run as administrator…".into(), ItemMenu::LaunchElevated));
+        e.push((
+            if pinned {
+                "Unpin from dock".into()
+            } else {
+                "Pin to dock".into()
+            },
+            ItemMenu::TogglePin,
+        ));
         e.push(("-".into(), ItemMenu::None));
         e.push(("Show in folder".into(), ItemMenu::ShowInFolder));
         e.push(("Properties".into(), ItemMenu::Properties));
-        if !wins.is_empty() { e.push(("-".into(), ItemMenu::None)); e.push((if wins.len() > 1 { "Close all windows".into() } else { "Close window".into() }, ItemMenu::CloseAll)); }
+        if !wins.is_empty() {
+            e.push(("-".into(), ItemMenu::None));
+            e.push((
+                if wins.len() > 1 {
+                    "Close all windows".into()
+                } else {
+                    "Close window".into()
+                },
+                ItemMenu::CloseAll,
+            ));
+        }
         match menu::popup(self.hwnd, &e) {
             Some(ItemMenu::Activate(h)) => shell::activate(h),
-            Some(ItemMenu::Launch) => { shell::launch(&path, &args); self.launching.insert(key, Instant::now()); }
+            Some(ItemMenu::Launch) => {
+                let _ = launcher::launch(&path, &args);
+                self.launching.insert(key, Instant::now());
+            }
+            Some(ItemMenu::LaunchElevated) => {
+                if let Err(e) = shell::launch_elevated(&path, &args) {
+                    self.notify(e.to_string());
+                    self.open_panel(true);
+                }
+            }
             Some(ItemMenu::TogglePin) => {
-                if pinned { self.settings.pinned.retain(|p| key_of(&p.path) != key); self.save(); self.rebuild(); } else { self.pin(name, path, args); }
+                if pinned {
+                    self.settings.pinned.retain(|p| key_of(&p.path) != key);
+                    self.save_preferences();
+                    self.rebuild();
+                } else {
+                    self.pin(name, path, args);
+                }
             }
             Some(ItemMenu::ShowInFolder) => shell::show_in_folder(&path),
             Some(ItemMenu::Properties) => shell::properties(&path),
-            Some(ItemMenu::CloseAll) => for w in &wins { shell::close(w.hwnd) },
+            Some(ItemMenu::CloseAll) => {
+                for w in &wins {
+                    shell::close(w.hwnd)
+                }
+            }
             _ => {}
         }
     }
 
     fn dock_menu(&mut self, ctx: &Context) {
         let mut e: Vec<(String, DockMenu)> = vec![];
-        e.push((if self.settings.mode == Mode::Floating { "Replace Windows taskbar (auto-hide it)".into() } else { "Back to floating dock (restore taskbar)".into() }, DockMenu::ToggleMode));
-        e.push((if platform::autostart::is_enabled() { "✓ Start with Windows".into() } else { "Start with Windows".into() }, DockMenu::ToggleAutostart));
+        e.push(("CleanDock settings…".into(), DockMenu::Settings));
+        e.push(("Windows taskbar settings…".into(), DockMenu::WindowsTaskbar));
+        e.push(("Search Windows".into(), DockMenu::Shortcut(&[0x5b, 0x53])));
+        e.push(("Task view".into(), DockMenu::Shortcut(&[0x5b, 0x09])));
+        e.push(("Notifications".into(), DockMenu::Shortcut(&[0x5b, 0x4e])));
+        e.push((
+            "Native Quick Settings".into(),
+            DockMenu::Shortcut(&[0x5b, 0x41]),
+        ));
+        e.push(("-".into(), DockMenu::None));
+        e.push((
+            if self.settings.mode == Mode::Floating {
+                "Replace Windows taskbar (auto-hide it)".into()
+            } else {
+                "Back to floating dock (restore taskbar)".into()
+            },
+            DockMenu::ToggleMode,
+        ));
+        e.push((
+            if platform::autostart::is_enabled() {
+                "✓ Start with Windows".into()
+            } else {
+                "Start with Windows".into()
+            },
+            DockMenu::ToggleAutostart,
+        ));
         if self.monitors.len() > 1 {
-            for n in 0..self.monitors.len() { if n != self.settings.monitor { e.push((format!("Move dock to display {}", n + 1), DockMenu::MoveTo(n))); } }
+            for n in 0..self.monitors.len() {
+                if n != self.settings.monitor {
+                    e.push((
+                        format!("Move dock to display {}", n + 1),
+                        DockMenu::MoveTo(n),
+                    ));
+                }
+            }
         }
-        if let Some(u) = &self.update { e.push(("-".into(), DockMenu::Quit)); e.push((format!("Install update {} and restart", u.version), DockMenu::Update)); }
-        e.push(("-".into(), DockMenu::Quit));
+        if let Some(u) = &self.update {
+            e.push(("-".into(), DockMenu::None));
+            e.push((
+                format!("Install update {} and restart", u.version),
+                DockMenu::Update,
+            ));
+        }
+        e.push(("-".into(), DockMenu::None));
         e.push(("Quit CleanDock".into(), DockMenu::Quit));
         match menu::popup(self.hwnd, &e) {
-            Some(DockMenu::ToggleMode) => {
-                if self.settings.mode == Mode::Floating { self.settings.mode = Mode::Replacement; platform::taskbar::hide(); }
-                else { self.settings.mode = Mode::Floating; platform::taskbar::restore(); platform::appbar::unregister(); self.appbar_height = -1; }
-                self.save();
+            Some(DockMenu::Settings) => self.open_panel(true),
+            Some(DockMenu::Shortcut(keys)) => {
+                self.close_panel();
+                let _ = shell::shortcut(keys);
             }
-            Some(DockMenu::ToggleAutostart) => platform::autostart::set(!platform::autostart::is_enabled()),
-            Some(DockMenu::MoveTo(n)) => { self.settings.monitor = n; self.save(); }
-            Some(DockMenu::Update) => if let Some(u) = self.update.clone() {
-                std::thread::spawn(move || match updater::apply(&u) { Ok(()) => std::process::exit(0), Err(e) => tracing::error!("update failed: {e}") });
-            },
+            Some(DockMenu::WindowsTaskbar) => {
+                self.close_panel();
+                shell::open_uri("ms-settings:taskbar");
+            }
+            Some(DockMenu::ToggleMode) => {
+                let mode = if self.settings.mode == Mode::Floating {
+                    Mode::Replacement
+                } else {
+                    Mode::Floating
+                };
+                if self.set_mode(mode) {
+                    self.save_preferences();
+                } else {
+                    self.open_panel(true);
+                }
+            }
+            Some(DockMenu::ToggleAutostart) => {
+                self.control(Control::Startup(!platform::autostart::is_enabled()), ctx)
+            }
+            Some(DockMenu::MoveTo(n)) => {
+                self.settings.monitor = n;
+                platform::appbar::unregister();
+                self.appbar_height = -1;
+                self.save_preferences();
+            }
+            Some(DockMenu::Update) => {
+                if let Some(u) = self.update.clone() {
+                    std::thread::spawn(move || match updater::apply(&u) {
+                        Ok(()) => {
+                            platform::win_key::set_enabled(false);
+                            platform::appbar::unregister();
+                            let _ = platform::taskbar::restore();
+                            std::process::exit(0)
+                        }
+                        Err(e) => tracing::error!("update failed: {e}"),
+                    });
+                }
+            }
             Some(DockMenu::Quit) => ctx.send_viewport_cmd(ViewportCommand::Close),
-            None => {}
+            _ => {}
         }
     }
 }
 
 impl eframe::App for DockApp {
-    fn clear_color(&self, _: &Visuals) -> [f32; 4] { [0.0; 4] }
+    fn clear_color(&self, _: &Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) { platform::appbar::unregister(); platform::taskbar::restore(); }
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        platform::win_key::set_enabled(false);
+        self.save_preferences();
+        platform::appbar::unregister();
+        let _ = platform::taskbar::restore();
+    }
 
     fn update(&mut self, ctx: &Context, _f: &mut eframe::Frame) {
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = now;
         self.drain(ctx);
-        for f in ctx.input(|i| i.raw.dropped_files.clone()) { if let Some(p) = f.path { self.pin_dropped(p); } }
-        if self.monitors_at.elapsed() > Duration::from_secs(3) { self.monitors = platform::monitors::list(); self.monitors_at = now; }
-
+        for f in ctx.input(|i| i.raw.dropped_files.clone()) {
+            if let Some(p) = f.path {
+                self.pin_dropped(p);
+            }
+        }
+        if self.monitors_at.elapsed() > Duration::from_secs(2) {
+            self.monitors = platform::monitors::list();
+            self.monitors_at = now;
+            let shell = platform::taskbar::shell_handle();
+            if shell != self.shell_handle {
+                platform::appbar::unregister();
+                self.appbar_height = -1;
+                self.shell_handle = shell;
+            }
+            if self.settings.mode == Mode::Replacement
+                && platform::taskbar::is_auto_hidden() == Some(false)
+            {
+                platform::appbar::unregister();
+                self.appbar_height = -1;
+                match platform::taskbar::relinquish() {
+                    Ok(()) => {
+                        self.settings.mode = Mode::Floating;
+                        self.sync_replacement_controls();
+                        self.save_preferences();
+                        self.notify("Windows taskbar restored · floating mode".into());
+                    }
+                    Err(e) => self.notify(e.to_string()),
+                }
+            }
+            if self.settings.edge_suppression_enabled()
+                && platform::taskbar::is_auto_hidden() == Some(true)
+            {
+                // Re-arm the watchdog if it exited unexpectedly. Don't tie
+                // this check to the icon size or other appearance controls.
+                if let Err(e) = platform::taskbar::set_edge_suppression(true) {
+                    self.notify(format!("Taskbar visibility: {e}"));
+                }
+            }
+            self.startup = platform::autostart::is_enabled();
+        }
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(10))
+        {
+            self.notice = None;
+        }
+        if self
+            .save_at
+            .is_some_and(|t| t.elapsed() > Duration::from_millis(400))
+        {
+            self.save_at = None;
+            if let Err(e) = self.settings.save() {
+                self.notify(format!("Preferences not saved: {e}"));
+            }
+        }
+        if self.quick_open
+            && matches!(self.page, Page::Quick | Page::Display)
+            && self.brightness_at.elapsed() > Duration::from_secs(12)
+        {
+            let _ = self.brightness_tx.send(BrightnessCmd::Refresh);
+            self.brightness_at = now;
+        }
+        if self.quick_open && self.detail_refresh_at.elapsed() > Duration::from_secs(12) {
+            self.detail_refresh_at = now;
+            if self.page == Page::Wifi
+                && self.radios.wifi != Some(false)
+                && !self.wifi_list.busy
+                && self.wifi_list.message.is_none()
+            {
+                self.wifi_list.busy = true;
+                if self.wifi_tx.send(wifi::Cmd::Refresh).is_err() {
+                    self.wifi_list.busy = false;
+                }
+            }
+            if self.page == Page::Bluetooth
+                && self.radios.bluetooth != Some(false)
+                && !self.bluetooth_list.busy
+                && self.bluetooth_list.message.is_none()
+            {
+                self.bluetooth_list.busy = true;
+                if self.bluetooth_tx.send(bluetooth::Cmd::Refresh).is_err() {
+                    self.bluetooth_list.busy = false;
+                }
+            }
+        }
+        if self.quick_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.close_panel();
+        }
         let ppp = ctx.pixels_per_point();
         let screen = ctx.screen_rect();
         let ptr = ctx.input(|i| i.pointer.hover_pos());
-
+        let mon = self
+            .monitors
+            .get(self.settings.monitor)
+            .or(self.monitors.first())
+            .copied();
+        if let Some(m) = mon {
+            self.max_width = ((m.full.right - m.full.left) as f32 / ppp - 24.0).max(220.0);
+        }
         // hover zone from the previous layout
         let lay0 = self.layout(screen, self.hover.v, self.mag_x);
-        let zone = Rect::from_min_max(pos2(lay0.panel.left() - 30.0, lay0.panel.top() - self.head()), pos2(lay0.panel.right() + 30.0, lay0.panel.bottom() + 20.0));
-        let in_zone = self.dragging.is_some() || ptr.map_or(false, |p| zone.contains(p));
-        if let Some(p) = ptr { if in_zone && self.dragging.is_none() { self.mag_x = if self.hover.v < 0.05 { p.x } else { self.mag_x + (p.x - self.mag_x) * (1.0 - (-dt * 30.0).exp()) }; } }
-
-        let mut moving = false;
-        moving |= self.hover.step(if in_zone { 1.0 } else { 0.0 }, dt, 420.0, 1.0);
-        moving |= self.quick.step(if self.quick_open { 1.0 } else { 0.0 }, dt, 360.0, 0.9);
-        for it in &mut self.items { moving |= it.presence.step(if it.alive { 1.0 } else { 0.0 }, dt, 230.0, 0.62); }
-        self.items.retain(|i| i.alive || i.presence.v > 0.01);
-        if !self.launching.is_empty() { moving = true; self.launching.retain(|_, t| t.elapsed() < Duration::from_secs(8)); }
-        // (icons are requested in rebuild())
-
-        // placement (physical px) — SetWindowPos directly, so DPI mixes across monitors can't skew it
-        let ws = self.win_size();
-        let (wp, hp) = ((ws.x * ppp).round() as i32, (ws.y * ppp).round() as i32);
-        let mon = self.monitors.get(self.settings.monitor).or(self.monitors.first()).copied();
-        if let Some(m) = mon {
-            let area = if self.settings.mode == Mode::Replacement { m.full } else { m.work };
-            let x = area.left + ((area.right - area.left) - wp) / 2;
-            let y = area.bottom - hp;
-            if self.last_place != (x, y, wp, hp) { self.last_place = (x, y, wp, hp); appearance::place(self.hwnd, x, y, wp, hp); }
+        let zone = Rect::from_min_max(
+            pos2(lay0.panel.left() - 30.0, lay0.panel.top() - self.head()),
+            pos2(lay0.panel.right() + 30.0, lay0.panel.bottom() + 20.0),
+        );
+        let in_zone = !self.quick_open
+            && self.dock_drag.is_none()
+            && (self.dragging.is_some() || ptr.map_or(false, |p| zone.contains(p)));
+        if in_zone && ctx.input(|i| i.raw_scroll_delta.y.abs() > 0.0) {
+            let step = ctx.input(|i| i.raw_scroll_delta.y);
+            if step < 0.0 {
+                self.item_offset = self
+                    .item_offset
+                    .saturating_add(1)
+                    .min(self.items.len().saturating_sub(self.capacity()));
+            } else {
+                self.item_offset = self.item_offset.saturating_sub(1);
+            }
         }
-
-        // Replacement mode: reserve space (documented AppBar) so maximized windows stop above the dock.
-        if self.settings.mode == Mode::Replacement {
-            platform::appbar::register(self.hwnd);
-            if let Some(m) = mon {
-                let h = ((self.panel_h() + BOTTOM + 8.0) * ppp).round() as i32;
-                if h != self.appbar_height { self.appbar_height = h; platform::appbar::reserve_bottom(self.hwnd, m.full, h); }
+        if let Some(p) = ptr {
+            if in_zone && self.dragging.is_none() {
+                self.mag_x = if self.hover.v < 0.05 {
+                    p.x
+                } else {
+                    self.mag_x + (p.x - self.mag_x) * (1.0 - (-dt * 30.0).exp())
+                };
             }
         }
 
+        let mut moving = false;
+        moving |= self
+            .hover
+            .step(if in_zone { 1.0 } else { 0.0 }, dt, 420.0, 1.0);
+        moving |= self
+            .quick
+            .step(if self.quick_open { 1.0 } else { 0.0 }, dt, 360.0, 0.9);
+        for it in &mut self.items {
+            moving |= it
+                .presence
+                .step(if it.alive { 1.0 } else { 0.0 }, dt, 230.0, 0.62);
+        }
+        if !self.settings.animations {
+            self.hover = Spring::at(0.0);
+            self.quick = Spring::at(if self.quick_open { 1.0 } else { 0.0 });
+            for it in &mut self.items {
+                it.presence = Spring::at(if it.alive { 1.0 } else { 0.0 });
+            }
+            moving = false;
+        }
+        self.items.retain(|i| i.alive || i.presence.v > 0.01);
+        if !self.launching.is_empty() {
+            moving = true;
+            self.launching
+                .retain(|_, t| t.elapsed() < Duration::from_secs(8));
+        }
+        // (icons are requested in rebuild())
+
+        // placement (physical px) — SetWindowPos directly, so DPI mixes across monitors can't skew it
+        // A stable monitor-sized transparent canvas; only the painted dock
+        // and its native input region move. No native window moves on drag.
+        let (mut wp, mut hp) = (
+            (screen.width() * ppp).round() as i32,
+            (screen.height() * ppp).round() as i32,
+        );
+        if let Some(m) = mon {
+            let area = if self.settings.mode == Mode::Replacement {
+                m.full
+            } else {
+                m.work
+            };
+            wp = area.right - area.left;
+            hp = area.bottom - area.top;
+            let (x, y) = (area.left, area.top);
+            if self.last_place != (x, y, wp, hp) {
+                self.last_place = (x, y, wp, hp);
+                appearance::place(self.hwnd, x, y, wp, hp);
+                ctx.request_repaint();
+            }
+        }
+
+        // Replacement optionally reserves just the dock strip, never the flyout height.
+        if self.settings.mode == Mode::Replacement
+            && self.settings.reserve_space
+            && self.settings.dock_y >= 0.985
+            && self.dock_drag.is_none()
+        {
+            if let Some(m) = mon {
+                let h = ((self.panel_h() + BOTTOM + 8.0) * ppp).round() as i32;
+                let monitor = (m.full.left, m.full.top, m.full.right, m.full.bottom);
+                if platform::appbar::register(self.hwnd)
+                    && self.save_at.is_none()
+                    && (h != self.appbar_height || self.appbar_monitor != Some(monitor))
+                {
+                    if platform::appbar::reserve_bottom(self.hwnd, m.full, h) {
+                        self.appbar_height = h;
+                        self.appbar_monitor = Some(monitor);
+                    }
+                }
+            }
+        } else if self.appbar_height != -1 {
+            platform::appbar::unregister();
+            self.appbar_height = -1;
+            self.appbar_monitor = None;
+        }
+
         let lay = self.layout(screen, self.hover.v, self.mag_x);
+        self.last_panel = lay.panel;
         // Quick Settings: dismiss on outside click (inside our window here; other windows via the mouse hook)
         platform::clickaway::set_active(self.quick_open);
         if self.quick_open && ctx.input(|i| i.pointer.any_pressed()) {
-            if let Some(p) = ptr { if !self.quick_rect(&lay).contains(p) && !lay.status.contains(p) { self.quick_open = false; } }
+            if let Some(p) = ptr {
+                if !self.quick_rect(&lay).contains(p)
+                    && !lay.status.contains(p)
+                    && !lay.start.contains(p)
+                {
+                    self.close_panel();
+                }
+            }
         }
-        self.last_centers = self.items.iter().zip(&lay.items).map(|(it, l)| (it.key.clone(), l.rect.center().x)).collect();
+        self.last_centers = self
+            .items
+            .iter()
+            .zip(&lay.items)
+            .filter(|(_, l)| l.rect.is_positive())
+            .map(|(it, l)| (it.key.clone(), l.rect.center().x))
+            .collect();
 
         // blur only the panel; accept mouse only where something is visible
         let px = |v: f32, o: f32| ((v - o) * ppp).round() as i32;
-        let pr = (px(lay.panel.left(), screen.left()), px(lay.panel.top(), screen.top()), px(lay.panel.right(), screen.left()), px(lay.panel.bottom(), screen.top()));
-        if pr != self.last_blur { self.last_blur = pr; appearance::set_blur(self.hwnd, pr.0, pr.1, pr.2, pr.3, (22.0 * ppp) as i32); }
-        let full = self.hover.v > 0.01 || self.quick_open || self.quick.v > 0.01 || self.dragging.is_some();
-        let hit = if full { (0, 0, wp, hp) } else { pr };
-        if hit != self.last_hit { self.last_hit = hit; appearance::set_hit_region(self.hwnd, hit.0, hit.1, hit.2, hit.3); }
+        let pr = (
+            px(lay.panel.left(), screen.left()),
+            px(lay.panel.top(), screen.top()),
+            px(lay.panel.right(), screen.left()),
+            px(lay.panel.bottom(), screen.top()),
+        );
+        // Avoid DWM blur-behind on a large transparent surface; use rendered
+        // opacity only. The region excludes all invisible desktop pixels.
+        let to_px = |r: Rect| {
+            (
+                px(r.left(), screen.left()),
+                px(r.top(), screen.top()),
+                px(r.right(), screen.left()),
+                px(r.bottom(), screen.top()),
+            )
+        };
+        let mut hit = if self.quick_open && self.page == Page::Preferences {
+            // The max dock envelope is fixed while editing; changing icon size
+            // doesn't repeatedly modify the native window region under the mouse.
+            let width = (START_W
+                + PAD * 2.0
+                + 151.0
+                + 14.0
+                + (self.items.len() as f32) * (80.0 + GAP)
+                + 160.0)
+                .min(screen.width());
+            let envelope = crate::geometry::dock_rect(
+                screen,
+                vec2(width, 112.),
+                self.settings.dock_x,
+                self.settings.dock_y,
+            );
+            vec![to_px(envelope)]
+        } else {
+            let mut r = vec![pr];
+            for item in &lay.items {
+                if item.rect.is_positive() {
+                    r.push(to_px(item.rect.expand(2.0)));
+                }
+            }
+            r
+        };
+        if self.dragging.is_some() || self.dock_drag.is_some() {
+            hit.push((0, 0, wp, hp));
+        }
+        if self.quick_open || self.quick.v > 0.01 {
+            let q = self.quick_rect(&lay);
+            if q.is_positive() {
+                hit.push(to_px(q));
+            }
+        }
+        if hit != self.last_hit {
+            appearance::set_hit_regions(self.hwnd, &hit);
+            self.last_hit = hit;
+        }
 
         let mut actions: Vec<Action> = vec![];
-        CentralPanel::default().frame(Frame::none()).show(ctx, |ui| self.draw(ui, &lay, &mut actions));
-        for a in actions { self.handle(a, ctx, &lay); }
+        CentralPanel::default()
+            .frame(Frame::none())
+            .show(ctx, |ui| self.draw(ui, &lay, &mut actions));
+        for a in actions {
+            self.handle(a, ctx, &lay);
+        }
 
-        if moving { ctx.request_repaint(); }
+        // Release the temporary full-screen hit region even when a drag loses capture.
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            if self.dock_drag.take().is_some() {
+                self.save_preferences();
+                ctx.request_repaint();
+            }
+            if self.dragging.take().is_some() {
+                ctx.request_repaint();
+            }
+        }
+
+        if moving {
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(if self.save_at.is_some() {
+                450
+            } else {
+                1000
+            }));
+        }
     }
 }
 
 // ---------- hand-drawn status glyphs (no icon fonts needed) ----------
 fn arc(c: Pos2, r: f32, a0: f32, a1: f32) -> Vec<Pos2> {
-    (0..=10).map(|i| { let a = a0 + (a1 - a0) * i as f32 / 10.0; c + vec2(a.cos(), a.sin()) * r }).collect()
+    (0..=10)
+        .map(|i| {
+            let a = a0 + (a1 - a0) * i as f32 / 10.0;
+            c + vec2(a.cos(), a.sin()) * r
+        })
+        .collect()
 }
 
 fn draw_wifi(p: &Painter, c: Pos2, signal: u32, wifi: bool, internet: bool, fg: Color32) {
-    let lit = if !wifi { 0 } else { ((signal as f32 / 100.0) * 3.0).ceil() as i32 };
+    let lit = if !wifi {
+        0
+    } else {
+        ((signal as f32 / 100.0) * 3.0).ceil() as i32
+    };
     let (a0, a1) = (-std::f32::consts::PI * 0.80, -std::f32::consts::PI * 0.20);
     for (i, r) in [5.0f32, 9.5, 14.0].iter().enumerate() {
         let on = (i as i32) < lit.max(if wifi { 1 } else { 0 });
-        p.add(PathShape::line(arc(c, *r, a0, a1), Stroke::new(2.0_f32, fg.gamma_multiply(if on { 1.0 } else { 0.28 }))));
+        p.add(PathShape::line(
+            arc(c, *r, a0, a1),
+            Stroke::new(2.0_f32, fg.gamma_multiply(if on { 1.0 } else { 0.28 })),
+        ));
     }
-    p.circle_filled(c, 1.8, fg.gamma_multiply(if wifi || internet { 1.0 } else { 0.4 }));
+    p.circle_filled(
+        c,
+        1.8,
+        fg.gamma_multiply(if wifi || internet { 1.0 } else { 0.4 }),
+    );
 }
 
 fn draw_volume(p: &Painter, c: Pos2, level: f32, muted: bool, fg: Color32) {
     let s = Stroke::new(1.6_f32, fg);
-    p.add(Shape::convex_polygon(vec![c + vec2(-9.0, -3.0), c + vec2(-5.0, -3.0), c + vec2(0.0, -8.0), c + vec2(0.0, 8.0), c + vec2(-5.0, 3.0), c + vec2(-9.0, 3.0)], fg, Stroke::NONE));
+    p.add(Shape::convex_polygon(
+        vec![
+            c + vec2(-9.0, -3.0),
+            c + vec2(-5.0, -3.0),
+            c + vec2(0.0, -8.0),
+            c + vec2(0.0, 8.0),
+            c + vec2(-5.0, 3.0),
+            c + vec2(-9.0, 3.0),
+        ],
+        fg,
+        Stroke::NONE,
+    ));
     if muted {
         p.line_segment([c + vec2(3.0, -4.0), c + vec2(10.0, 4.0)], s);
         p.line_segment([c + vec2(10.0, -4.0), c + vec2(3.0, 4.0)], s);
     } else {
-        let waves = if level > 0.66 { 3 } else if level > 0.33 { 2 } else if level > 0.0 { 1 } else { 0 };
-        for i in 0..waves { p.add(PathShape::line(arc(c + vec2(1.0, 0.0), 4.0 + i as f32 * 3.4, -0.9, 0.9), s)); }
+        let waves = if level > 0.66 {
+            3
+        } else if level > 0.33 {
+            2
+        } else if level > 0.0 {
+            1
+        } else {
+            0
+        };
+        for i in 0..waves {
+            p.add(PathShape::line(
+                arc(c + vec2(1.0, 0.0), 4.0 + i as f32 * 3.4, -0.9, 0.9),
+                s,
+            ));
+        }
     }
 }
 
-fn draw_battery(p: &Painter, c: Pos2, pct: Option<u8>, power: bool, fg: Color32) {
+fn draw_battery(
+    p: &Painter,
+    c: Pos2,
+    pct: Option<u8>,
+    charging: bool,
+    ac_online: bool,
+    fg: Color32,
+) {
     let body = Rect::from_center_size(c, vec2(22.0, 11.0));
     p.rect_stroke(body, Rounding::same(2.5), Stroke::new(1.3_f32, fg));
-    p.rect_filled(Rect::from_center_size(pos2(body.right() + 2.0, c.y), vec2(2.2, 4.5)), Rounding::same(1.0), fg);
+    p.rect_filled(
+        Rect::from_center_size(pos2(body.right() + 2.0, c.y), vec2(2.2, 4.5)),
+        Rounding::same(1.0),
+        fg,
+    );
     if let Some(v) = pct {
         let f = (v as f32 / 100.0).clamp(0.0, 1.0);
-        let col = if v <= 20 && !power { Color32::from_rgb(235, 80, 70) } else if power { Color32::from_rgb(70, 200, 110) } else { fg };
-        p.rect_filled(Rect::from_min_size(body.min + vec2(2.0, 2.0), vec2((body.width() - 4.0) * f, body.height() - 4.0)), Rounding::same(1.2), col);
+        let col = if v <= 20 && !ac_online {
+            Color32::from_rgb(235, 80, 70)
+        } else if charging || (v == 100 && ac_online) {
+            Color32::from_rgb(70, 200, 110)
+        } else {
+            fg
+        };
+        p.rect_filled(
+            Rect::from_min_size(
+                body.min + vec2(2.0, 2.0),
+                vec2((body.width() - 4.0) * f, body.height() - 4.0),
+            ),
+            Rounding::same(1.2),
+            col,
+        );
     }
-    if power {
-        p.add(PathShape::line(vec![c + vec2(1.5, -4.5), c + vec2(-2.5, 0.5), c + vec2(0.5, 0.5), c + vec2(-1.5, 4.5)], Stroke::new(1.5_f32, if fg.r() > 128 { Color32::BLACK } else { Color32::WHITE })));
+    if charging {
+        p.add(PathShape::line(
+            vec![
+                c + vec2(1.5, -4.5),
+                c + vec2(-2.5, 0.5),
+                c + vec2(0.5, 0.5),
+                c + vec2(-1.5, 4.5),
+            ],
+            Stroke::new(
+                1.5_f32,
+                if fg.r() > 128 {
+                    Color32::BLACK
+                } else {
+                    Color32::WHITE
+                },
+            ),
+        ));
     }
 }

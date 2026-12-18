@@ -7,12 +7,15 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      CLEANDOCK_UPDATE_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: x86_64-pc-windows-msvc }
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --bin cleandock --target x86_64-pc-windows-msvc
+      - run: cargo test --locked --target x86_64-pc-windows-msvc
+      - run: cargo build --locked --release --bin cleandock --target x86_64-pc-windows-msvc
 
       - name: Package zip (used by the in-app updater) + checksums
         shell: pwsh

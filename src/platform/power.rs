@@ -1,53 +1,133 @@
-//! Battery/AC via GetSystemPowerStatus, refreshed by power-setting notifications (no polling).
+//! Read-only power status. Initial and periodic snapshots survive missed notifications,
+//! Explorer restarts, resume, and subscription timing.
 use crate::{bus::Event, types::PowerState};
-use std::sync::OnceLock;
+use std::time::Duration;
 use tokio::sync::broadcast::Sender;
 use windows::{
-    core::{w, Result},
-    Win32::{
-        Foundation::*,
-        System::{LibraryLoader::GetModuleHandleW, Power::*, SystemServices::*},
-        UI::WindowsAndMessaging::*,
+    System::Power::{BatteryStatus, PowerManager, PowerSupplyStatus},
+    Win32::System::{
+        Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
+        Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
     },
 };
 
-static TX: OnceLock<Sender<Event>> = OnceLock::new();
+fn decode(s: SYSTEM_POWER_STATUS) -> PowerState {
+    PowerState::from_win32(
+        s.BatteryFlag,
+        s.BatteryLifePercent,
+        s.ACLineStatus,
+        s.SystemStatusFlag,
+        s.BatteryLifeTime,
+    )
+}
 
 pub fn read() -> Option<PowerState> {
     let mut s = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut s).ok()?; }
-    Some(PowerState {
-        percent: (s.BatteryLifePercent != 255).then_some(s.BatteryLifePercent),
-        ac_online: s.ACLineStatus == 1,
-        charging: s.BatteryFlag & 8 != 0,
-        secs_remaining: (s.BatteryLifeTime != u32::MAX).then_some(s.BatteryLifeTime),
-    })
+    unsafe {
+        GetSystemPowerStatus(&mut s).ok()?;
+    }
+    Some(decode(s))
 }
 
-unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if m == WM_POWERBROADCAST && (w.0 as u32 == PBT_POWERSETTINGCHANGE || w.0 as u32 == PBT_APMPOWERSTATUSCHANGE) {
-        if let (Some(tx), Some(p)) = (TX.get(), read()) { let _ = tx.send(Event::Power(p)); }
-        return LRESULT(1);
+fn fallback(mut power: PowerState) -> PowerState {
+    // Prefer GetSystemPowerStatus, which is available even when WinRT is not.
+    // PowerManager is a second documented source only for missing data.
+    if power.battery_present.is_none() || !power.charging_known {
+        if let Ok(status) = PowerManager::BatteryStatus() {
+            power.battery_present = Some(status != BatteryStatus::NotPresent);
+            if status == BatteryStatus::NotPresent {
+                power.percent = None;
+            }
+            power.charging = status == BatteryStatus::Charging;
+            power.charging_known = true;
+        }
     }
-    DefWindowProcW(h, m, w, l)
+    if power.battery_present == Some(true) && power.percent.is_none() {
+        power.percent = PowerManager::RemainingChargePercent()
+            .ok()
+            .filter(|p| (0..=100).contains(p))
+            .map(|p| p as u8);
+    }
+    if !power.ac_known {
+        if let Ok(status) = PowerManager::PowerSupplyStatus() {
+            power.ac_online = status != PowerSupplyStatus::NotPresent;
+            power.ac_known = true;
+        }
+    }
+    power
 }
 
 pub fn spawn(tx: Sender<Event>) {
-    let _ = TX.set(tx.clone());
-    if let Some(p) = read() { let _ = tx.send(Event::Power(p)); }
-    std::thread::spawn(|| unsafe { if let Err(e) = run() { tracing::error!("power sink: {e}"); } });
+    std::thread::spawn(move || {
+        let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
+        let mut tick = 0u32;
+        let mut previous = None;
+        loop {
+            let mut power = read().unwrap_or_default();
+            if initialized {
+                power = fallback(power);
+            }
+            if previous.as_ref() != Some(&power) {
+                if tx.send(Event::Power(power.clone())).is_err() {
+                    break;
+                }
+                previous = Some(power);
+            }
+            if tick % 20 == 0 {
+                let health = if initialized {
+                    crate::platform::battery::health_percent()
+                } else {
+                    None
+                };
+                let _ = tx.send(Event::BatteryHealth(health));
+            }
+            tick = tick.wrapping_add(1);
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        if initialized {
+            unsafe {
+                CoUninitialize();
+            }
+        }
+    });
 }
 
-unsafe fn run() -> Result<()> {
-    let hinst = GetModuleHandleW(None)?;
-    let class = w!("CleanDockPowerSink");
-    let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinst.into(), lpszClassName: class, ..Default::default() };
-    RegisterClassW(&wc);
-    let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, HWND_MESSAGE, None, hinst, None)?;
-    let h = HANDLE(hwnd.0);
-    RegisterPowerSettingNotification(h, &GUID_ACDC_POWER_SOURCE, DEVICE_NOTIFY_WINDOW_HANDLE)?;
-    RegisterPowerSettingNotification(h, &GUID_BATTERY_PERCENTAGE_REMAINING, DEVICE_NOTIFY_WINDOW_HANDLE)?;
-    let mut msg = MSG::default();
-    while GetMessageW(&mut msg, None, 0, 0).as_bool() { DispatchMessageW(&msg); }
-    Ok(())
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unknown_is_not_charging_or_no_battery() {
+        let s = decode(SYSTEM_POWER_STATUS {
+            BatteryFlag: 255,
+            BatteryLifePercent: 255,
+            ACLineStatus: 255,
+            BatteryLifeTime: u32::MAX,
+            ..Default::default()
+        });
+        assert_eq!(s.battery_present, None);
+        assert_eq!(s.percent, None);
+        assert!(!s.charging && !s.ac_known);
+    }
+    #[test]
+    fn desktop_has_no_battery() {
+        let s = decode(SYSTEM_POWER_STATUS {
+            BatteryFlag: 128,
+            ACLineStatus: 1,
+            BatteryLifePercent: 255,
+            ..Default::default()
+        });
+        assert_eq!(s.battery_present, Some(false));
+        assert!(s.ac_online && !s.charging);
+    }
+    #[test]
+    fn laptop_charges_and_reports_percentage() {
+        let s = decode(SYSTEM_POWER_STATUS {
+            BatteryFlag: 8,
+            ACLineStatus: 1,
+            BatteryLifePercent: 72,
+            ..Default::default()
+        });
+        assert_eq!(s.percent, Some(72));
+        assert!(s.charging);
+    }
 }

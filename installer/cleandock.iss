@@ -43,5 +43,5 @@ Filename: "{app}\cleandock.exe"; Description: "Launch CleanDock"; Flags: nowait 
 
 [UninstallRun]
 ; Make sure the Windows taskbar isn't left auto-hidden if CleanDock was in replacement mode.
-Filename: "{app}\cleandock.exe"; Parameters: "--restore-taskbar"; Flags: runhidden; RunOnceId: "RestoreTaskbar"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM cleandock.exe"; Flags: runhidden; RunOnceId: "KillDock"
+Filename: "{app}\cleandock.exe"; Parameters: "--restore-taskbar"; Flags: runhidden; RunOnceId: "RestoreTaskbar"

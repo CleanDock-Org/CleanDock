@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "cleandock"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -642,6 +642,7 @@ dependencies = [
  "tracing-subscriber",
  "windows 0.58.0",
  "windows-core 0.58.0",
+ "zeroize",
  "zip",
 ]
 

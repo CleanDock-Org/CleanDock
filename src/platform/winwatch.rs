@@ -1,4 +1,3 @@
-
 // ============================================================
 // CleanDock - Advanced Windows Window Watcher
 //
@@ -18,11 +17,7 @@ use std::{
     ffi::{c_void, OsString},
     os::windows::ffi::OsStringExt,
     path::PathBuf,
-    sync::{
-        mpsc,
-        Arc,
-        OnceLock,
-    },
+    sync::{mpsc, Arc, OnceLock},
     time::Duration,
 };
 
@@ -32,15 +27,9 @@ use windows::{
     core::PWSTR,
     Win32::{
         Foundation::*,
-        Graphics::Dwm::{
-            DwmGetWindowAttribute,
-            DWMWA_CLOAKED,
-        },
+        Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
         System::Threading::*,
-        UI::{
-            Accessibility::*,
-            WindowsAndMessaging::*,
-        },
+        UI::{Accessibility::*, WindowsAndMessaging::*},
     },
 };
 
@@ -82,10 +71,7 @@ pub fn spawn(bus: Sender<Event>) {
 
             while rx.recv().is_ok() {
                 // Collapse bursts of accessibility events.
-                while rx
-                    .recv_timeout(Duration::from_millis(DEBOUNCE_MS))
-                    .is_ok()
-                {}
+                while rx.recv_timeout(Duration::from_millis(DEBOUNCE_MS)).is_ok() {}
 
                 let snapshot = enumerate(own_pid);
 
@@ -119,7 +105,6 @@ unsafe fn run_event_monitor() {
         EVENT_SYSTEM_FOREGROUND,
         EVENT_SYSTEM_MINIMIZESTART,
         EVENT_SYSTEM_MINIMIZEEND,
-
         EVENT_OBJECT_CREATE,
         EVENT_OBJECT_DESTROY,
         EVENT_OBJECT_SHOW,
@@ -173,7 +158,7 @@ unsafe fn run_event_monitor() {
 
 unsafe extern "system" fn win_event_callback(
     _hook: HWINEVENTHOOK,
-    _event: u32,
+    event: u32,
     hwnd: HWND,
     object_id: i32,
     child_id: i32,
@@ -187,6 +172,13 @@ unsafe extern "system" fn win_event_callback(
 
     if hwnd.0.is_null() {
         return;
+    }
+
+    if matches!(
+        event,
+        EVENT_OBJECT_CREATE | EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED
+    ) {
+        super::taskbar_visibility::window_shown(hwnd);
     }
 
     // Signal the worker instead of enumerating inside the callback.
@@ -268,12 +260,7 @@ unsafe fn executable_path(pid: u32) -> Option<PathBuf> {
         return None;
     }
 
-    let process = OpenProcess(
-        PROCESS_QUERY_LIMITED_INFORMATION,
-        false,
-        pid,
-    )
-    .ok()?;
+    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
 
     let mut buffer = vec![0u16; PROCESS_PATH_BUFFER];
     let mut length = buffer.len() as u32;
@@ -294,9 +281,9 @@ unsafe fn executable_path(pid: u32) -> Option<PathBuf> {
         return None;
     }
 
-    Some(PathBuf::from(
-        OsString::from_wide(&buffer[..length as usize]),
-    ))
+    Some(PathBuf::from(OsString::from_wide(
+        &buffer[..length as usize],
+    )))
 }
 
 // ============================================================
@@ -308,10 +295,7 @@ struct ChildProcessContext {
     discovered_pid: Option<u32>,
 }
 
-unsafe extern "system" fn child_window_callback(
-    hwnd: HWND,
-    parameter: LPARAM,
-) -> BOOL {
+unsafe extern "system" fn child_window_callback(hwnd: HWND, parameter: LPARAM) -> BOOL {
     let context = &mut *(parameter.0 as *mut ChildProcessContext);
 
     if hwnd.0.is_null() {
@@ -469,10 +453,7 @@ unsafe fn should_include_window(hwnd: HWND) -> bool {
 // ENUMWINDOWS CALLBACK
 // ============================================================
 
-unsafe extern "system" fn enum_window_callback(
-    hwnd: HWND,
-    parameter: LPARAM,
-) -> BOOL {
+unsafe extern "system" fn enum_window_callback(hwnd: HWND, parameter: LPARAM) -> BOOL {
     let context = &mut *(parameter.0 as *mut EnumContext);
 
     if !should_include_window(hwnd) {

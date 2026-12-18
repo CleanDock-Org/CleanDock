@@ -1,6 +1,9 @@
 //! Launching, activating and closing windows; Explorer integration through ShellExecute.
 use crate::platform::wide;
-use std::{ffi::c_void, path::{Path, PathBuf}};
+use std::{
+    ffi::c_void,
+    path::{Path, PathBuf},
+};
 use windows::{
     core::{w, Interface, PCWSTR},
     Win32::{
@@ -10,35 +13,76 @@ use windows::{
     },
 };
 
-fn hw(h: isize) -> HWND { HWND(h as *mut c_void) }
+fn hw(h: isize) -> HWND {
+    HWND(h as *mut c_void)
+}
 
-pub fn launch(path: &Path, args: &str) {
+pub fn launch_elevated(path: &Path, args: &str) -> anyhow::Result<()> {
     let p = wide(path);
     let a = wide(args);
-    unsafe {
-        ShellExecuteW(None, w!("open"), PCWSTR(p.as_ptr()), if args.is_empty() { PCWSTR::null() } else { PCWSTR(a.as_ptr()) }, PCWSTR::null(), SW_SHOWNORMAL);
-    }
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("runas"),
+            PCWSTR(p.as_ptr()),
+            if args.is_empty() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(a.as_ptr())
+            },
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    anyhow::ensure!(
+        result.0 as isize > 32,
+        "Administrator launch cancelled or denied."
+    );
+    Ok(())
 }
 
 pub fn open_uri(uri: &str) {
     let u = wide(uri);
-    unsafe { ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL); }
+    unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(u.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
+    }
 }
 
 pub fn activate(hwnd: isize) {
     unsafe {
         let h = hw(hwnd);
-        if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }
-        if !SetForegroundWindow(h).as_bool() { SwitchToThisWindow(h, true); }
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        if !SetForegroundWindow(h).as_bool() {
+            SwitchToThisWindow(h, true);
+        }
     }
 }
 
-pub fn minimize(hwnd: isize) { unsafe { let _ = ShowWindow(hw(hwnd), SW_MINIMIZE); } }
+pub fn minimize(hwnd: isize) {
+    unsafe {
+        let _ = ShowWindow(hw(hwnd), SW_MINIMIZE);
+    }
+}
 
-pub fn close(hwnd: isize) { unsafe { let _ = PostMessageW(hw(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)); } }
+pub fn close(hwnd: isize) {
+    unsafe {
+        let _ = PostMessageW(hw(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
 
 pub fn show_in_folder(path: &Path) {
-    let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+    let _ = std::process::Command::new("explorer")
+        .arg(format!("/select,{}", path.display()))
+        .spawn();
 }
 
 pub fn properties(path: &Path) {
@@ -66,11 +110,34 @@ pub fn resolve_lnk(lnk: &Path) -> Option<(PathBuf, String)> {
         let mut buf = [0u16; 1024];
         link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
         let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
-        if n == 0 { return None; }
+        if n == 0 {
+            return None;
+        }
         let target = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
         let mut ab = [0u16; 1024];
         let _ = link.GetArguments(&mut ab);
         let an = ab.iter().position(|&c| c == 0).unwrap_or(0);
         Some((target, String::from_utf16_lossy(&ab[..an])))
     }
+}
+
+// Explicit user shortcuts to native shell surfaces. No shell hooks or keyboard monitoring.
+pub fn shortcut(keys: &[u16]) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let event = |key, flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(key),
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let mut inputs: Vec<INPUT> = keys
+        .iter()
+        .map(|&k| event(k, KEYBD_EVENT_FLAGS(0)))
+        .collect();
+    inputs.extend(keys.iter().rev().map(|&k| event(k, KEYEVENTF_KEYUP)));
+    unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) as usize == inputs.len() }
 }

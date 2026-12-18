@@ -1,0 +1,59 @@
+# Windows runtime checklist
+
+The MSVC cross-target type check and portable tests pass. These checks require a genuine Windows 11 desktop and connected hardware; do not mark them passed until tested.
+
+## Build and launch
+- [ ] Run `cargo fmt --all -- --check`.
+- [ ] Run `cargo check --locked --all-targets --target x86_64-pc-windows-msvc`.
+- [ ] Run `cargo test --locked --target x86_64-pc-windows-msvc`.
+- [ ] Build and start release CleanDock as a normal user. Verify there is no console and no UAC prompt.
+- [ ] Ensure pinned icons appear at first launch; start/close/minimize apps; test app cycling, pin/unpin, drag/drop and right-click.
+- [ ] Check flyout click-away behavior, Escape in preferences, and no blocked desktop clicks outside the visible dock and flyouts.
+- [ ] Check light and dark themes, both preference tabs, persisted values, several DPI scales and monitor selection. Scroll through an overflow of app icons.
+- [ ] Keep Appearance open and drag icon size, hover zoom, and opacity continuously in both directions; check the preferences panel and mouse target remain stationary, the shelf stays anchored at its saved position, and work-area reservation updates after the drag settles. Repeat at 100%, 125%, 150%, and 200% DPI.
+- [ ] Click the four-dot dock button in Floating and Replacement modes; verify the custom launcher appears without revealing native Start/taskbar. Search for a Win32 app and a packaged app, launch each, and check pinned-app launches. Test keyboard entry, Enter, Escape, refresh and click-away.
+
+- [ ] Search for files and folders in Desktop, Documents and Downloads; test an exact local path, multiword name, no results, rapid typing and switching tabs. Open a result and its Location. Verify the launcher is responsive during indexing.
+- [ ] Pin/unpin an app directly from search; verify the icon updates immediately, launches correctly and survives restart. Try both Win32 and packaged apps.
+- [ ] Drag the dock by its top grip or empty space to each corner and edge. Check it cannot leave the selected monitor, its flyouts flip/clamp, other windows are clickable, and position persists after restarting. Test Reset dock position.
+
+## Power, audio, network
+- [ ] Check a battery laptop while unplugged, charging, plugged but not charging, battery saver active and at full charge. Compare percentage with Windows.
+- [ ] Test a desktop without a battery and unsupported battery-health hardware. Verify absence is distinguished from unknown data.
+- [ ] Use Windows volume controls, CleanDock sliders and mute, then connect/disconnect an audio output. Compare native output name/volume with CleanDock.
+- [ ] Open Wi-Fi details directly in CleanDock. Compare scanned networks, signal and security against Windows, refresh, connect to a saved network, test open/WPA2/WPA3 personal networks and a wrong password, disconnect and explicitly forget a test network. Confirm Windows stores credentials, not CleanDock; test denied location access and unsupported enterprise networks.
+- [ ] Open Bluetooth details directly in CleanDock. Check paired versus nearby devices, scan, pair a test device, accept or decline the OS confirmation, and remove a test pairing. Verify connection state and radio toggles; ordinary paired reconnection is handled by Windows.
+- [ ] Try the brightness slider on a supported laptop display; test native brightness change and unsupported external monitor.
+- [ ] Click gear (CleanDock preferences), footer (Windows Settings), Wi-Fi/Bluetooth/sound/display arrows, airplane mode, accessibility, night light and live captions. Verify arrows open internal panels and explicit Windows Settings links still work.
+
+- [ ] With many Wi-Fi networks/Bluetooth devices and long names, scroll and click each action. Confirm the list never draws over the header/footer, buttons cannot be clicked outside the scroll area, and password/remove confirmation and scan status stay within the panel. Repeat in both themes, varying DPI and screen space.
+
+## Taskbar integration
+Save your previous Windows taskbar auto-hide preference before testing.
+- [ ] Start in Floating mode: Windows taskbar stays as configured.
+- [ ] Enable Replacement in CleanDock settings: native auto-hide is enabled and the default **Prevent native taskbar edge reveal** checkbox is selected.
+- [ ] Move the mouse slowly and quickly to every part of the bottom edge, including corners and beyond the dock. Repeat on each enabled secondary display, with different DPI scales, maximized and fullscreen apps. Check native taskbar does not appear, and clicks at the edge outside the custom dock remain usable.
+- [ ] Uncheck Prevent native taskbar edge reveal while staying in Replacement. Check normal native auto-hide returns. Re-enable and check both taskbar windows are suppressed again.
+- [ ] Restart Explorer in Replacement while edge suppression is enabled. Check new primary/secondary taskbar windows are recognized if native auto-hide remains enabled; otherwise CleanDock should safely return to Floating. Hotplug a monitor and verify its taskbar is handled.
+- [ ] Check the default reservation is off and a maximized window extends to the bottom edge without a full-width wallpaper strip. Compare native work-area bounds with reserve space on and off. Opening a flyout or changing translucency must not affect the visibility guard.
+- [ ] Enable edge suppression, quit normally, then repeat with forced termination of only the primary process. Check every taskbar reappears (or auto-hides if that was its original state). Verify the separate watchdog restarts if terminated while CleanDock is alive. If both processes were terminated, run the recovery command after closing CleanDock.
+- [ ] Check both recovery files exist while actual changes are owned: taskbar_original_state.txt and taskbar_hidden_windows.json. Confirm they are removed after successful restoration, not before. Repeat with native auto-hide originally enabled.
+- [ ] With Windows-key remapping enabled, tap left and right Windows keys from the desktop and another ordinary app. Verify only CleanDock launcher appears, and a second tap closes it. Search/type immediately and press Enter. Check focus returns to the prior app on dismissal.
+- [ ] While holding Win, use E, R, D, Tab, Shift+S and Ctrl+Left/Right; verify native shortcut behavior and no CleanDock launcher; this is a new chord replay path, so record any failures. Check Win+L separately on a test session and test again after unlocking. Repeat with modifier-first chords and both Windows keys held.
+- [ ] Hold Win to trigger auto-repeat and release; verify at most one toggle. Rapidly tap twice; verify no stuck Windows modifier. Test enabling/disabling while a key is held.
+- [ ] Disable the Windows-key checkbox while still in Replacement; Windows Start should return. Re-enable without restarting; verify the launcher returns.
+- [ ] Test an elevated app and Windows secure desktop: if remapping is blocked by Windows policy, verify native input is not trapped. Test with any other keyboard remapper stopped, then enabled if used.
+- [ ] Return to Floating, use Restore taskbar, turn Windows auto-hide off, quit, and separately force-close CleanDock. In each case verify native Windows-key behavior returns.
+- [ ] Enable/disable reserved strip and maximize a normal window; flyout must not alter the maximized work area.
+- [ ] Change display and restart Explorer; verify safe recovery or re-registration.
+- [ ] Turn Windows auto-hide off through Windows taskbar settings. CleanDock should revert to Floating, without fighting the choice.
+- [ ] Re-enter Replacement, quit normally, and confirm the previous native auto-hide state returns.
+- [ ] Re-enter Replacement, force-close only the main CleanDock process, and verify the separate watchdog restores the taskbar. If the watchdog was terminated too, run `cleandock.exe --restore-taskbar`.
+- [ ] Restart with an existing recovery journal. Ensure it restores before re-enabling Replacement.
+- [ ] Uninstall while replacement mode is active. Check the native taskbar and startup registration.
+
+## Permissions / release
+- [ ] Enable/disable Start with Windows, then sign out and in.
+- [ ] Explicitly Run as administrator for one pinned app; cancel UAC and verify CleanDock remains non-elevated.
+- [ ] Build the Inno installer and check install/uninstall as a normal user.
+- [ ] If publishing, verify the GitHub release ZIP/SHA-256 pairing, update flow and signing/SmartScreen behavior.
