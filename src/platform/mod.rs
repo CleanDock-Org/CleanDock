@@ -1,4 +1,13 @@
-//! Everything that touches Win32. Only documented, supported APIs.
+
+// ============================================================
+// CleanDock - Windows Platform Layer
+//
+// Central module for documented, supported Win32 functionality.
+// Provides shared Windows utilities and process-level initialization.
+// ============================================================
+
+#![cfg(target_os = "windows")]
+
 pub mod appbar;
 pub mod appearance;
 pub mod audio;
@@ -16,19 +25,104 @@ pub mod taskbar;
 pub mod theme;
 pub mod winwatch;
 
-use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
+use std::{
+    ffi::OsStr,
+    os::windows::ffi::OsStrExt,
+    sync::atomic::{AtomicIsize, Ordering},
+};
 
-pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
-    s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
+use windows::{
+    core::PCWSTR,
+    Win32::{
+        Foundation::{
+            CloseHandle,
+            GetLastError,
+            ERROR_ALREADY_EXISTS,
+        },
+        System::Threading::CreateMutexW,
+    },
+};
+
+// ============================================================
+// GLOBAL PLATFORM STATE
+// ============================================================
+
+/// Native Windows mutex handle.
+///
+/// Zero means the mutex has not been initialized.
+/// The handle remains open for the lifetime of the process.
+static INSTANCE_MUTEX: AtomicIsize = AtomicIsize::new(0);
+
+// ============================================================
+// UTF-16 STRING UTILITIES
+// ============================================================
+
+/// Converts an OS string into a null-terminated UTF-16 buffer.
+pub fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
+    value
+        .as_ref()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
-/// Returns false if another CleanDock instance already owns the mutex.
+// ============================================================
+// SINGLE INSTANCE PROTECTION
+// ============================================================
+
+/// Prevents multiple CleanDock instances from running simultaneously.
+///
+/// Returns:
+/// - true: this process may continue starting.
+/// - false: another CleanDock instance already exists.
+///
+/// The mutex handle is retained until process termination.
 pub fn single_instance() -> bool {
-    use windows::{core::w, Win32::{Foundation::*, System::Threading::CreateMutexW}};
+    // Avoid creating the mutex more than once in this process.
+    if INSTANCE_MUTEX.load(Ordering::Acquire) != 0 {
+        return true;
+    }
+
+    let mutex_name = wide("Local\\CleanDock.SingleInstance");
+
     unsafe {
-        match CreateMutexW(None, true, w!("Local\\CleanDock.SingleInstance")) {
-            Ok(h) => { let dup = GetLastError() == ERROR_ALREADY_EXISTS; std::mem::forget(h); !dup }
-            Err(_) => true,
+        let handle = match CreateMutexW(
+            None,
+            true,
+            PCWSTR(mutex_name.as_ptr()),
+        ) {
+            Ok(handle) => handle,
+            Err(_) => {
+                // Allow startup if mutex creation fails.
+                return true;
+            }
+        };
+
+        // Windows reports whether the named mutex already existed.
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(handle);
+            return false;
+        }
+
+        // Store the native handle as an integer.
+        let raw_handle = handle.0 as isize;
+
+        match INSTANCE_MUTEX.compare_exchange(
+            0,
+            raw_handle,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => {
+                // Keep the handle open for the lifetime of CleanDock.
+                true
+            }
+
+            Err(_) => {
+                // Another thread initialized the mutex first.
+                let _ = CloseHandle(handle);
+                true
+            }
         }
     }
 }

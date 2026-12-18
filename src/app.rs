@@ -53,7 +53,7 @@ impl AnimItem {
     fn apply(&mut self, d: ItemData) { self.name = d.name; self.path = d.path; self.args = d.args; self.pinned = d.pinned; self.windows = d.windows; }
 }
 
-struct ItemLayout { rect: Rect, scale: f32 }
+struct ItemLayout { rect: Rect }
 struct DockLayout { panel: Rect, items: Vec<ItemLayout>, status: Rect, divider_x: f32 }
 
 enum Action {
@@ -67,7 +67,7 @@ enum ItemMenu { None, Activate(isize), Launch, TogglePin, ShowInFolder, Properti
 enum DockMenu { ToggleMode, ToggleAutostart, MoveTo(usize), Update, Quit }
 
 pub struct DockApp {
-    hwnd: HWND, bus: Bus, rx: broadcast::Receiver<Event>, settings: Settings,
+    hwnd: HWND, rx: broadcast::Receiver<Event>, settings: Settings,
     icon_tx: mpsc::Sender<PathBuf>, audio_tx: mpsc::Sender<AudioCmd>, radio_tx: mpsc::Sender<RadioCmd>,
     snapshot: Arc<Snapshot>, order: Vec<String>, items: Vec<AnimItem>,
     icons: HashMap<String, TextureHandle>, requested: HashSet<String>,
@@ -103,7 +103,7 @@ impl DockApp {
         });
         let rx = bus.subscribe();
         Ok(Self {
-            hwnd, bus, rx, settings, icon_tx, audio_tx, radio_tx,
+            hwnd, rx, settings, icon_tx, audio_tx, radio_tx,
             snapshot: Arc::new(Snapshot::default()), order: vec![], items: vec![],
             icons: HashMap::new(), requested: HashSet::new(),
             battery_health: None, appbar_height: -1,
@@ -236,7 +236,7 @@ impl DockApp {
             let size = (base * scales[i] * p).max(0.0);
             let bounce = self.bounce_offset(&self.items[i]);
             let c = pos2(centers[i] + shift, panel.bottom() - 10.0 - size / 2.0 + bounce);
-            items.push(ItemLayout { rect: Rect::from_center_size(c, Vec2::splat(size)), scale: scales[i] });
+            items.push(ItemLayout { rect: Rect::from_center_size(c, Vec2::splat(size)) });
         }
         let status = Rect::from_min_max(pos2(panel.right() - PAD - STATUS_W, panel.top() + 7.0), pos2(panel.right() - PAD, panel.bottom() - 7.0));
         DockLayout { panel, items, status, divider_x: status.left() - 7.0 }
@@ -268,7 +268,7 @@ impl DockApp {
             p.rect_filled(lay.panel.expand(e).translate(vec2(0.0, 5.0)), Rounding::same(22.0 + e), Color32::from_black_alpha(10));
         }
         p.rect_filled(lay.panel, Rounding::same(22.0), fill);
-        p.rect_stroke(lay.panel, Rounding::same(22.0), Stroke::new(1.0, border));
+        p.rect_stroke(lay.panel, Rounding::same(22.0), Stroke::new(1.0_f32, border));
 
         // dock background: right-click menu
         let bg = ui.interact(lay.panel, Id::new("dock_bg"), Sense::click());
@@ -305,7 +305,7 @@ impl DockApp {
         if let Some((r, text)) = tooltip { self.paint_tooltip(&p, r, &text, fg, fill, border); }
 
         // divider + status cluster
-        p.line_segment([pos2(lay.divider_x, lay.panel.top() + 14.0), pos2(lay.divider_x, lay.panel.bottom() - 14.0)], Stroke::new(1.0, border));
+        p.line_segment([pos2(lay.divider_x, lay.panel.top() + 14.0), pos2(lay.divider_x, lay.panel.bottom() - 14.0)], Stroke::new(1.0_f32, border));
         let sr = ui.interact(lay.status, Id::new("status"), Sense::click());
         if sr.hovered() || self.quick_open { p.rect_filled(lay.status, Rounding::same(12.0), fg.gamma_multiply(0.14)); }
         if sr.clicked() { actions.push(Action::ToggleQuick); }
@@ -334,7 +334,7 @@ impl DockApp {
         let bg = if self.light { Color32::from_rgba_unmultiplied(250, 250, 252, 235) } else { Color32::from_rgba_unmultiplied(40, 40, 46, 235) };
         let _ = fill;
         p.rect_filled(r, Rounding::same(8.0), bg);
-        p.rect_stroke(r, Rounding::same(8.0), Stroke::new(1.0, border));
+        p.rect_stroke(r, Rounding::same(8.0), Stroke::new(1.0_f32, border));
         p.galley(r.center() - g.size() / 2.0, g, fg);
     }
 
@@ -350,7 +350,7 @@ impl DockApp {
         let a = q.min(1.0);
         let solid = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), 205);
         p.rect_filled(rect, Rounding::same(18.0), solid.gamma_multiply(a));
-        p.rect_stroke(rect, Rounding::same(18.0), Stroke::new(1.0, border.gamma_multiply(a)));
+        p.rect_stroke(rect, Rounding::same(18.0), Stroke::new(1.0_f32, border.gamma_multiply(a)));
         let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink(16.0)).layout(Layout::top_down(Align::Min)));
         child.set_opacity(a);
         let ui = &mut child;
@@ -576,13 +576,13 @@ fn draw_wifi(p: &Painter, c: Pos2, signal: u32, wifi: bool, internet: bool, fg: 
     let (a0, a1) = (-std::f32::consts::PI * 0.80, -std::f32::consts::PI * 0.20);
     for (i, r) in [5.0f32, 9.5, 14.0].iter().enumerate() {
         let on = (i as i32) < lit.max(if wifi { 1 } else { 0 });
-        p.add(PathShape::line(arc(c, *r, a0, a1), Stroke::new(2.0, fg.gamma_multiply(if on { 1.0 } else { 0.28 }))));
+        p.add(PathShape::line(arc(c, *r, a0, a1), Stroke::new(2.0_f32, fg.gamma_multiply(if on { 1.0 } else { 0.28 }))));
     }
     p.circle_filled(c, 1.8, fg.gamma_multiply(if wifi || internet { 1.0 } else { 0.4 }));
 }
 
 fn draw_volume(p: &Painter, c: Pos2, level: f32, muted: bool, fg: Color32) {
-    let s = Stroke::new(1.6, fg);
+    let s = Stroke::new(1.6_f32, fg);
     p.add(Shape::convex_polygon(vec![c + vec2(-9.0, -3.0), c + vec2(-5.0, -3.0), c + vec2(0.0, -8.0), c + vec2(0.0, 8.0), c + vec2(-5.0, 3.0), c + vec2(-9.0, 3.0)], fg, Stroke::NONE));
     if muted {
         p.line_segment([c + vec2(3.0, -4.0), c + vec2(10.0, 4.0)], s);
@@ -595,7 +595,7 @@ fn draw_volume(p: &Painter, c: Pos2, level: f32, muted: bool, fg: Color32) {
 
 fn draw_battery(p: &Painter, c: Pos2, pct: Option<u8>, power: bool, fg: Color32) {
     let body = Rect::from_center_size(c, vec2(22.0, 11.0));
-    p.rect_stroke(body, Rounding::same(2.5), Stroke::new(1.3, fg));
+    p.rect_stroke(body, Rounding::same(2.5), Stroke::new(1.3_f32, fg));
     p.rect_filled(Rect::from_center_size(pos2(body.right() + 2.0, c.y), vec2(2.2, 4.5)), Rounding::same(1.0), fg);
     if let Some(v) = pct {
         let f = (v as f32 / 100.0).clamp(0.0, 1.0);
@@ -603,6 +603,6 @@ fn draw_battery(p: &Painter, c: Pos2, pct: Option<u8>, power: bool, fg: Color32)
         p.rect_filled(Rect::from_min_size(body.min + vec2(2.0, 2.0), vec2((body.width() - 4.0) * f, body.height() - 4.0)), Rounding::same(1.2), col);
     }
     if power {
-        p.add(PathShape::line(vec![c + vec2(1.5, -4.5), c + vec2(-2.5, 0.5), c + vec2(0.5, 0.5), c + vec2(-1.5, 4.5)], Stroke::new(1.5, if fg.r() > 128 { Color32::BLACK } else { Color32::WHITE })));
+        p.add(PathShape::line(vec![c + vec2(1.5, -4.5), c + vec2(-2.5, 0.5), c + vec2(0.5, 0.5), c + vec2(-1.5, 4.5)], Stroke::new(1.5_f32, if fg.r() > 128 { Color32::BLACK } else { Color32::WHITE })));
     }
 }
