@@ -41,13 +41,17 @@ pub(super) fn media_source(id: &str) -> (Option<String>, Option<([usize; 2], Vec
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && matches!(bytes[2], b'\\' | b'/')
-        && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
         && path.is_file();
     let parsing = if local_exe {
         id.to_owned()
     } else if !id.is_empty()
         && id.len() <= 512
-        && !id.chars().any(|c| c.is_control() || matches!(c, '\\' | '/' | ':' | '"'))
+        && !id
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\\' | '/' | ':' | '"'))
     {
         format!("shell:AppsFolder\\{id}")
     } else {
@@ -55,21 +59,23 @@ pub(super) fn media_source(id: &str) -> (Option<String>, Option<([usize; 2], Vec
     };
     unsafe {
         let parsing = wide(parsing);
-        let item: IShellItem = match SHCreateItemFromParsingName(
-            PCWSTR(parsing.as_ptr()),
-            None::<&IBindCtx>,
-        ) {
-            Ok(item) => item,
-            Err(_) => return (None, None),
-        };
-        let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok().and_then(|name| {
-            let result = name.to_string().ok();
-            CoTaskMemFree(Some(name.0 as *const _));
-            result.filter(|s| !s.trim().is_empty())
-        });
-        let image = item.cast::<IShellItemImageFactory>().ok().and_then(|factory| {
-            load_image(&factory, 96).map(|(w, h, rgba)| ([w, h], rgba))
-        });
+        let item: IShellItem =
+            match SHCreateItemFromParsingName(PCWSTR(parsing.as_ptr()), None::<&IBindCtx>) {
+                Ok(item) => item,
+                Err(_) => return (None, None),
+            };
+        let name = item
+            .GetDisplayName(SIGDN_NORMALDISPLAY)
+            .ok()
+            .and_then(|name| {
+                let result = name.to_string().ok();
+                CoTaskMemFree(Some(name.0 as *const _));
+                result.filter(|s| !s.trim().is_empty())
+            });
+        let image = item
+            .cast::<IShellItemImageFactory>()
+            .ok()
+            .and_then(|factory| load_image(&factory, 96).map(|(w, h, rgba)| ([w, h], rgba)));
         (name, image)
     }
 }

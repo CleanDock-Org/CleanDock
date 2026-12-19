@@ -20,7 +20,12 @@ const HOVER_DELAY: Duration = Duration::from_millis(280);
 const LEAVE_DELAY: Duration = Duration::from_millis(300);
 
 fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
-    RECT { left, top, right, bottom }
+    RECT {
+        left,
+        top,
+        right,
+        bottom,
+    }
 }
 fn width(r: RECT) -> i32 {
     r.right - r.left
@@ -80,7 +85,11 @@ impl Layout {
         let h = pad * 2 + card_h + footer;
         let x = ((anchor.left + anchor.right - w) / 2)
             .clamp(bounds.left + margin, bounds.right - margin - w);
-        let y = if use_above { anchor.top - gap - h } else { anchor.bottom + gap };
+        let y = if use_above {
+            anchor.top - gap - h
+        } else {
+            anchor.bottom + gap
+        };
         let mut cards = Vec::with_capacity(per_page);
         let mut images = Vec::with_capacity(per_page);
         let mut titles = Vec::with_capacity(per_page);
@@ -88,8 +97,18 @@ impl Layout {
             let left = pad + n as i32 * (card_w + gap);
             let card = rect(left, pad, left + card_w, pad + card_h);
             cards.push(card);
-            titles.push(rect(left + px(10.), pad, card.right - px(10.), pad + title_h));
-            images.push(rect(left + gap, pad + title_h, card.right - gap, card.bottom - gap));
+            titles.push(rect(
+                left + px(10.),
+                pad,
+                card.right - px(10.),
+                pad + title_h,
+            ));
+            images.push(rect(
+                left + gap,
+                pad + title_h,
+                card.right - gap,
+                card.bottom - gap,
+            ));
         }
         let fy = pad + card_h + gap;
         let button = px(35.).min(w / 4);
@@ -114,8 +133,7 @@ fn fit(area: RECT, source: SIZE) -> RECT {
     if source.cx <= 0 || source.cy <= 0 {
         return area;
     }
-    let scale = (width(area) as f64 / source.cx as f64)
-        .min(height(area) as f64 / source.cy as f64);
+    let scale = (width(area) as f64 / source.cx as f64).min(height(area) as f64 / source.cy as f64);
     let w = (source.cx as f64 * scale).round().max(1.) as i32;
     let h = (source.cy as f64 * scale).round().max(1.) as i32;
     let x = area.left + (width(area) - w) / 2;
@@ -137,7 +155,9 @@ impl Thumbnail {
                 return None;
             }
             let props = DWM_THUMBNAIL_PROPERTIES {
-                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY
+                dwFlags: DWM_TNP_RECTDESTINATION
+                    | DWM_TNP_VISIBLE
+                    | DWM_TNP_OPACITY
                     | DWM_TNP_SOURCECLIENTAREAONLY,
                 rcDestination: fit(area, size),
                 opacity: 255,
@@ -152,7 +172,9 @@ impl Thumbnail {
 }
 impl Drop for Thumbnail {
     fn drop(&mut self) {
-        unsafe { let _ = DwmUnregisterThumbnail(self.0); }
+        unsafe {
+            let _ = DwmUnregisterThumbnail(self.0);
+        }
     }
 }
 
@@ -220,7 +242,12 @@ unsafe fn text(dc: HDC, label: &str, mut r: RECT, fg: COLORREF, align: DRAW_TEXT
     let mut utf16: Vec<u16> = label.encode_utf16().collect();
     if !utf16.is_empty() {
         SetTextColor(dc, fg);
-        DrawTextW(dc, &mut utf16, &mut r, align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        DrawTextW(
+            dc,
+            &mut utf16,
+            &mut r,
+            align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
     }
 }
 
@@ -230,11 +257,25 @@ unsafe fn paint(hwnd: HWND, state: &State) {
     if let Ok(content) = state.content.try_borrow() {
         if let Some(c) = content.as_ref() {
             let (bg, card, hover, frame, fg, subtle, image_bg) = if c.light {
-                (color(250, 250, 252), color(239, 240, 244), color(222, 234, 249),
-                 color(207, 212, 221), color(24, 28, 36), color(90, 98, 112), color(222, 225, 230))
+                (
+                    color(250, 250, 252),
+                    color(239, 240, 244),
+                    color(222, 234, 249),
+                    color(207, 212, 221),
+                    color(24, 28, 36),
+                    color(90, 98, 112),
+                    color(222, 225, 230),
+                )
             } else {
-                (color(26, 29, 35), color(40, 44, 53), color(48, 66, 87),
-                 color(67, 73, 86), color(245, 246, 249), color(174, 183, 198), color(18, 20, 25))
+                (
+                    color(26, 29, 35),
+                    color(40, 44, 53),
+                    color(48, 66, 87),
+                    color(67, 73, 86),
+                    color(245, 246, 249),
+                    color(174, 183, 198),
+                    color(18, 20, 25),
+                )
             };
             fill(dc, c.layout.local, bg);
             border(dc, c.layout.local, frame);
@@ -266,7 +307,13 @@ unsafe fn paint(hwnd: HWND, state: &State) {
                 };
                 text(dc, &title, c.layout.titles[i], fg, DT_LEFT);
                 if !c.available.get(i).copied().unwrap_or(false) {
-                    text(dc, "Preview unavailable", inset(c.layout.images[i], 4), subtle, DT_CENTER);
+                    text(
+                        dc,
+                        "Preview unavailable",
+                        inset(c.layout.images[i], 4),
+                        subtle,
+                        DT_CENTER,
+                    );
                 }
             }
             if c.layout.pages > 1 {
@@ -274,10 +321,24 @@ unsafe fn paint(hwnd: HWND, state: &State) {
                     (c.layout.previous, Hit::Previous, "‹", c.page > 0),
                     (c.layout.next, Hit::Next, "›", c.page + 1 < c.layout.pages),
                 ] {
-                    fill(dc, r, if enabled && state.hovered.get() == Some(hit) { hover } else { card });
+                    fill(
+                        dc,
+                        r,
+                        if enabled && state.hovered.get() == Some(hit) {
+                            hover
+                        } else {
+                            card
+                        },
+                    );
                     text(dc, label, r, if enabled { fg } else { subtle }, DT_CENTER);
                 }
-                text(dc, &format!("{} / {}", c.page + 1, c.layout.pages), c.layout.page_label, subtle, DT_CENTER);
+                text(
+                    dc,
+                    &format!("{} / {}", c.page + 1, c.layout.pages),
+                    c.layout.page_label,
+                    subtle,
+                    DT_CENTER,
+                );
             }
             SelectObject(dc, old_font);
             if !font.0.is_null() {
@@ -289,7 +350,10 @@ unsafe fn paint(hwnd: HWND, state: &State) {
 }
 
 fn point(l: LPARAM) -> POINT {
-    POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 }
+    POINT {
+        x: l.0 as i16 as i32,
+        y: (l.0 >> 16) as i16 as i32,
+    }
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -302,7 +366,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
     if let Some(state) = ptr.as_ref() {
         let hit = || {
-            state.content.try_borrow().ok()
+            state
+                .content
+                .try_borrow()
+                .ok()
                 .and_then(|c| c.as_ref().and_then(|c| c.hit(point(lparam))))
         };
         match msg {
@@ -339,7 +406,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WM_MOUSEWHEEL => {
                 let delta = (wparam.0 >> 16) as i16;
                 if delta != 0 {
-                    state.event.set(Some(if delta > 0 { Hit::Previous } else { Hit::Next }));
+                    state
+                        .event
+                        .set(Some(if delta > 0 { Hit::Previous } else { Hit::Next }));
                 }
                 return LRESULT(0);
             }
@@ -396,7 +465,11 @@ impl Preview {
     }
 
     pub fn dismiss(&mut self) {
-        if let Some(key) = self.group.clone().or_else(|| self.pending.as_ref().map(|(k, _)| k.clone())) {
+        if let Some(key) = self
+            .group
+            .clone()
+            .or_else(|| self.pending.as_ref().map(|(k, _)| k.clone()))
+        {
             self.blocked = Some(key);
         }
         self.pending = None;
@@ -406,7 +479,9 @@ impl Preview {
 
     fn hide(&mut self) {
         if self.is_open() {
-            unsafe { let _ = ShowWindow(self.hwnd, SW_HIDE); }
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
         }
         self.thumbnails.clear();
         self.group = None;
@@ -421,7 +496,9 @@ impl Preview {
             return true;
         }
         unsafe {
-            let Ok(module) = GetModuleHandleW(None) else { return false; };
+            let Ok(module) = GetModuleHandleW(None) else {
+                return false;
+            };
             let instance = HINSTANCE(module.0);
             let class = w!("CleanDock.LiveWindowPreviews");
             let wc = WNDCLASSW {
@@ -437,19 +514,39 @@ impl Preview {
                 class,
                 w!("CleanDock window previews"),
                 WS_POPUP,
-                0, 0, 1, 1, dock, None, instance, None,
-            ) else { return false; };
+                0,
+                0,
+                1,
+                1,
+                dock,
+                None,
+                instance,
+                None,
+            ) else {
+                return false;
+            };
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&*self.state as *const State) as isize);
             self.hwnd = hwnd;
             let round = 2u32; // DWMWCP_ROUND
             let _ = DwmSetWindowAttribute(
-                hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&round as *const u32).cast(), 4,
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&round as *const u32).cast(),
+                4,
             );
         }
         true
     }
 
-    fn show(&mut self, dock: HWND, key: &str, windows: Vec<AppWindow>, layout: Layout, page: usize, light: bool) -> bool {
+    fn show(
+        &mut self,
+        dock: HWND,
+        key: &str,
+        windows: Vec<AppWindow>,
+        layout: Layout,
+        page: usize,
+        light: bool,
+    ) -> bool {
         if !self.ensure_window(dock) {
             return false;
         }
@@ -461,9 +558,19 @@ impl Preview {
         let count = (windows.len() - start).min(layout.per_page);
         let popup = layout.popup;
         // Size the real, non-layered destination before registering its live images.
-        if unsafe { SetWindowPos(
-            self.hwnd, HWND_TOPMOST, popup.left, popup.top, width(popup), height(popup), SWP_NOACTIVATE,
-        ) }.is_err() {
+        if unsafe {
+            SetWindowPos(
+                self.hwnd,
+                HWND_TOPMOST,
+                popup.left,
+                popup.top,
+                width(popup),
+                height(popup),
+                SWP_NOACTIVATE,
+            )
+        }
+        .is_err()
+        {
             self.hide();
             return false;
         }
@@ -475,7 +582,13 @@ impl Preview {
                 self.thumbnails.push(thumb);
             }
         }
-        *self.state.content.borrow_mut() = Some(Content { layout, windows, available, page, light });
+        *self.state.content.borrow_mut() = Some(Content {
+            layout,
+            windows,
+            available,
+            page,
+            light,
+        });
         self.group = Some(key.to_owned());
         self.pending = None;
         self.last_inside = Instant::now();
@@ -487,7 +600,15 @@ impl Preview {
     }
 
     /// Returns true only while a hover delay or an open popup needs polling.
-    pub fn update(&mut self, dock: HWND, targets: &[Target<'_>], bounds: RECT, scale: f32, light: bool, disabled: bool) -> bool {
+    pub fn update(
+        &mut self,
+        dock: HWND,
+        targets: &[Target<'_>],
+        bounds: RECT,
+        scale: f32,
+        light: bool,
+        disabled: bool,
+    ) -> bool {
         let now = Instant::now();
         if disabled {
             self.dismiss();
@@ -521,11 +642,17 @@ impl Preview {
                 }
                 self.hide();
                 let opened = Layout::new(bounds, target.anchor, target.windows.len(), scale)
-                    .is_some_and(|layout| self.show(dock, target.key, target.windows.to_vec(), layout, 0, light));
+                    .is_some_and(|layout| {
+                        self.show(dock, target.key, target.windows.to_vec(), layout, 0, light)
+                    });
                 if !opened {
                     // Even if native preview creation fails, grouped click is a
                     // window picker, not the old arbitrary cycling behavior.
-                    let entries: Vec<_> = target.windows.iter().map(|w| (w.title.clone(), w.hwnd)).collect();
+                    let entries: Vec<_> = target
+                        .windows
+                        .iter()
+                        .map(|w| (w.title.clone(), w.hwnd))
+                        .collect();
                     if let Some(hwnd) = super::menu::popup(dock, &entries) {
                         super::shell::activate(hwnd);
                     }
@@ -546,7 +673,9 @@ impl Preview {
                 if over_popup || hovered_key == Some(key.as_str()) {
                     self.last_inside = now;
                     if !over_popup && self.state.hovered.take().is_some() {
-                        unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
+                        unsafe {
+                            let _ = InvalidateRect(self.hwnd, None, false);
+                        }
                     }
                     let (mut windows, mut layout, mut page, previous_light) = {
                         let c = self.state.content.borrow();
@@ -571,16 +700,32 @@ impl Preview {
                         (
                             c.windows != windows,
                             c.windows.len() == windows.len()
-                                && c.windows.iter().zip(&windows).all(|(old, new)| old.hwnd == new.hwnd),
+                                && c.windows
+                                    .iter()
+                                    .zip(&windows)
+                                    .all(|(old, new)| old.hwnd == new.hwnd),
                         )
                     };
                     let reflow = windows.len().div_ceil(layout.per_page) != layout.pages
                         || windows.len().min(layout.per_page) < layout.per_page
                         || (layout.scale - scale).abs() > 0.01
-                        || !contains(bounds, POINT { x: layout.popup.left, y: layout.popup.top })
-                        || !contains(bounds, POINT { x: layout.popup.right - 1, y: layout.popup.bottom - 1 });
+                        || !contains(
+                            bounds,
+                            POINT {
+                                x: layout.popup.left,
+                                y: layout.popup.top,
+                            },
+                        )
+                        || !contains(
+                            bounds,
+                            POINT {
+                                x: layout.popup.right - 1,
+                                y: layout.popup.bottom - 1,
+                            },
+                        );
                     if reflow {
-                        let Some(next) = Layout::new(bounds, target.anchor, windows.len(), scale) else {
+                        let Some(next) = Layout::new(bounds, target.anchor, windows.len(), scale)
+                        else {
                             self.hide();
                             return false;
                         };
@@ -603,14 +748,18 @@ impl Preview {
                             c.windows = windows;
                             c.light = light;
                         }
-                        unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
+                        unsafe {
+                            let _ = InvalidateRect(self.hwnd, None, false);
+                        }
                     }
                     return true;
                 }
                 // A short grace period bridges the gap from the icon to the popup.
                 if hovered.is_none() && now.duration_since(self.last_inside) < LEAVE_DELAY {
                     if self.state.hovered.take().is_some() {
-                        unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
+                        unsafe {
+                            let _ = InvalidateRect(self.hwnd, None, false);
+                        }
                     }
                     return true;
                 }
@@ -625,12 +774,22 @@ impl Preview {
         if self.blocked.as_deref() == Some(target.key) {
             return false;
         }
-        if self.pending.as_ref().is_none_or(|(key, _)| key.as_str() != target.key) {
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|(key, _)| key.as_str() != target.key)
+        {
             self.pending = Some((target.key.to_owned(), now));
         }
-        if self.pending.as_ref().is_some_and(|(_, started)| now.duration_since(*started) >= HOVER_DELAY) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(_, started)| now.duration_since(*started) >= HOVER_DELAY)
+        {
             let opened = Layout::new(bounds, target.anchor, target.windows.len(), scale)
-                .is_some_and(|layout| self.show(dock, target.key, target.windows.to_vec(), layout, 0, light));
+                .is_some_and(|layout| {
+                    self.show(dock, target.key, target.windows.to_vec(), layout, 0, light)
+                });
             if !opened {
                 self.pending = None;
                 self.blocked = Some(target.key.to_owned());
@@ -676,41 +835,75 @@ mod tests {
         let layout = Layout::new(rect(0, 0, 800, 600), rect(400, 520, 470, 580), 11, 1.).unwrap();
         assert!(layout.pages > 1);
         assert!(layout.per_page * layout.pages >= 11);
-        let windows = (1..=11).map(|n| AppWindow {
-            hwnd: n, title: format!("Window {n}"), exe: "test.exe".into(), minimized: false,
-        }).collect();
-        let c = Content { layout, windows, available: vec![], page: 1, light: false };
+        let windows = (1..=11)
+            .map(|n| AppWindow {
+                hwnd: n,
+                title: format!("Window {n}"),
+                exe: "test.exe".into(),
+                minimized: false,
+            })
+            .collect();
+        let c = Content {
+            layout,
+            windows,
+            available: vec![],
+            page: 1,
+            light: false,
+        };
         for (card, w) in c.layout.cards.iter().zip(c.visible()) {
-            assert_eq!(c.hit(POINT { x: card.left + 1, y: card.top + 1 }), Some(Hit::Window(w.hwnd)));
+            assert_eq!(
+                c.hit(POINT {
+                    x: card.left + 1,
+                    y: card.top + 1
+                }),
+                Some(Hit::Window(w.hwnd))
+            );
         }
         let prev = c.layout.previous;
-        assert_eq!(c.hit(POINT { x: prev.left + 1, y: prev.top + 1 }), Some(Hit::Previous));
+        assert_eq!(
+            c.hit(POINT {
+                x: prev.left + 1,
+                y: prev.top + 1
+            }),
+            Some(Hit::Previous)
+        );
     }
 
     #[test]
     fn left_and_right_cards_activate_their_own_windows() {
-        let layout = Layout::new(
-            rect(0, 0, 1920, 1080),
-            rect(900, 1000, 960, 1074),
-            2,
-            1.,
-        ).unwrap();
-        let windows = [100, 200].into_iter().map(|hwnd| AppWindow {
-            hwnd,
-            title: format!("Window {hwnd}"),
-            exe: "test.exe".into(),
-            minimized: hwnd == 200,
-        }).collect();
-        let c = Content { layout, windows, available: vec![true, false], page: 0, light: true };
+        let layout =
+            Layout::new(rect(0, 0, 1920, 1080), rect(900, 1000, 960, 1074), 2, 1.).unwrap();
+        let windows = [100, 200]
+            .into_iter()
+            .map(|hwnd| AppWindow {
+                hwnd,
+                title: format!("Window {hwnd}"),
+                exe: "test.exe".into(),
+                minimized: hwnd == 200,
+            })
+            .collect();
+        let c = Content {
+            layout,
+            windows,
+            available: vec![true, false],
+            page: 0,
+            light: true,
+        };
         for (i, expected) in [100, 200].into_iter().enumerate() {
             let image = c.layout.images[i];
             assert_eq!(
-                c.hit(POINT { x: image.left + 2, y: image.top + 2 }),
+                c.hit(POINT {
+                    x: image.left + 2,
+                    y: image.top + 2
+                }),
                 Some(Hit::Window(expected)),
             );
             let title = c.layout.titles[i];
             assert_eq!(
-                c.hit(POINT { x: title.left + 1, y: title.top + 1 }),
+                c.hit(POINT {
+                    x: title.left + 1,
+                    y: title.top + 1
+                }),
                 Some(Hit::Window(expected)),
             );
         }

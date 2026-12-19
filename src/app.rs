@@ -676,7 +676,7 @@ impl DockApp {
                     } else {
                         0.0
                     }
-            },
+            }
             Page::Preferences => controls::SETTINGS_HEIGHT,
             Page::Launcher => controls::LAUNCHER_HEIGHT,
             _ => controls::DETAIL_HEIGHT,
@@ -1214,7 +1214,10 @@ impl DockApp {
             return Some(logo.clone());
         }
         let media = self.media.as_ref()?;
-        let path = self.snapshot.windows.iter()
+        let path = self
+            .snapshot
+            .windows
+            .iter()
             .map(|w| &w.exe)
             .chain(self.launcher_apps.iter().map(|app| &app.target))
             .find(|path| media.matches_executable(path))
@@ -1238,8 +1241,11 @@ impl DockApp {
         {
             let logo = self.media_source_logo();
             if let Some(media) = &self.media {
-                let card = Rect::from_min_size(rect.min, vec2(rect.width(), controls::MEDIA_HEIGHT));
-                if let Some(action) = controls::media_card(ui, card, self.light, media, logo.as_ref()) {
+                let card =
+                    Rect::from_min_size(rect.min, vec2(rect.width(), controls::MEDIA_HEIGHT));
+                if let Some(action) =
+                    controls::media_card(ui, card, self.light, media, logo.as_ref())
+                {
                     let _ = self.media_tx.send(platform::media::Command {
                         source_id: media.source_id.clone(),
                         action,
@@ -2102,7 +2108,10 @@ impl DockApp {
                 // dock and magnified icons cannot overlap the thumbnails.
                 anchor: to_screen(Rect::from_min_max(
                     pos2(layout.rect.left(), lay.panel.top().min(layout.rect.top())),
-                    pos2(layout.rect.right(), lay.panel.bottom().max(layout.rect.bottom())),
+                    pos2(
+                        layout.rect.right(),
+                        lay.panel.bottom().max(layout.rect.bottom()),
+                    ),
                 )),
             })
             .collect();
@@ -2110,10 +2119,12 @@ impl DockApp {
             || self.dock_drag.is_some()
             || self.dragging.is_some()
             || ctx.input(|i| {
-                (i.pointer.any_down() && !self.previews.is_open())
-                    || i.key_pressed(Key::Escape)
+                (i.pointer.any_down() && !self.previews.is_open()) || i.key_pressed(Key::Escape)
             });
-        if self.previews.update(self.hwnd, &targets, bounds, ppp, self.light, disabled) {
+        if self
+            .previews
+            .update(self.hwnd, &targets, bounds, ppp, self.light, disabled)
+        {
             // Native DWM renders the thumbnails itself. Poll only to bridge
             // pointer travel to the separate popup, not to capture images.
             ctx.request_repaint_after(Duration::from_millis(40));
@@ -2453,10 +2464,7 @@ impl eframe::App for DockApp {
             && (self.previews.is_open()
                 || self.dragging.is_some()
                 || ptr.map_or(false, |p| zone.contains(p)));
-        if in_zone
-            && !self.previews.is_open()
-            && ctx.input(|i| i.raw_scroll_delta.y.abs() > 0.0)
-        {
+        if in_zone && !self.previews.is_open() && ctx.input(|i| i.raw_scroll_delta.y.abs() > 0.0) {
             let step = ctx.input(|i| i.raw_scroll_delta.y);
             if step < 0.0 {
                 self.item_offset = self

@@ -65,8 +65,7 @@ fn known_source(id: &str) -> Option<(&'static str, &'static str)> {
         || name.starts_with("firefox.")
     {
         Some(("Firefox", "firefox.exe"))
-    } else if matches!(name, "brave" | "brave.exe" | "brave browser")
-        || name.starts_with("brave.")
+    } else if matches!(name, "brave" | "brave.exe" | "brave browser") || name.starts_with("brave.")
     {
         Some(("Brave", "brave.exe"))
     } else if matches!(name, "vlc" | "vlc.exe" | "videolan.vlc") {
@@ -135,7 +134,10 @@ impl Identity {
 }
 
 fn source_id(session: &GlobalSystemMediaTransportControlsSession) -> String {
-    session.SourceAppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default()
+    session
+        .SourceAppUserModelId()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default()
 }
 
 fn snapshot(
@@ -156,15 +158,27 @@ fn snapshot(
     let playing = playback.as_ref().and_then(|p| p.PlaybackStatus().ok())
         == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
     let controls = playback.as_ref().and_then(|p| p.Controls().ok());
-    let can_previous = controls.as_ref().is_none_or(|c| c.IsPreviousEnabled().unwrap_or(true));
-    let can_next = controls.as_ref().is_none_or(|c| c.IsNextEnabled().unwrap_or(true));
+    let can_previous = controls
+        .as_ref()
+        .is_none_or(|c| c.IsPreviousEnabled().unwrap_or(true));
+    let can_next = controls
+        .as_ref()
+        .is_none_or(|c| c.IsNextEnabled().unwrap_or(true));
     let can_play_pause = controls.as_ref().is_none_or(|c| {
         c.IsPlayPauseToggleEnabled().unwrap_or(false)
-            || if playing { c.IsPauseEnabled().unwrap_or(true) } else { c.IsPlayEnabled().unwrap_or(true) }
+            || if playing {
+                c.IsPauseEnabled().unwrap_or(true)
+            } else {
+                c.IsPlayEnabled().unwrap_or(true)
+            }
     });
     Some(NowPlaying {
         title,
-        artist: properties.Artist().ok().map(|s| s.to_string_lossy()).unwrap_or_default(),
+        artist: properties
+            .Artist()
+            .ok()
+            .map(|s| s.to_string_lossy())
+            .unwrap_or_default(),
         playing,
         source_id: source.id.clone(),
         source_name: source.name.clone(),
@@ -184,21 +198,33 @@ fn execute(session: &GlobalSystemMediaTransportControlsSession, command: Command
     let status = info.as_ref().and_then(|i| i.PlaybackStatus().ok());
     let playing = status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
     let controls = info.as_ref().and_then(|i| i.Controls().ok());
-    let toggle = controls.as_ref().is_some_and(|c| c.IsPlayPauseToggleEnabled().unwrap_or(false));
+    let toggle = controls
+        .as_ref()
+        .is_some_and(|c| c.IsPlayPauseToggleEnabled().unwrap_or(false));
     let operation = match command.action {
         Action::Previous => session.TrySkipPreviousAsync(),
         Action::Next => session.TrySkipNextAsync(),
         Action::Play if playing => return,
         Action::Pause if status.is_some() && !playing => return,
         Action::Play => {
-            if toggle && status.is_some() && controls.as_ref().is_some_and(|c| !c.IsPlayEnabled().unwrap_or(true)) {
+            if toggle
+                && status.is_some()
+                && controls
+                    .as_ref()
+                    .is_some_and(|c| !c.IsPlayEnabled().unwrap_or(true))
+            {
                 session.TryTogglePlayPauseAsync()
             } else {
                 session.TryPlayAsync()
             }
         }
         Action::Pause => {
-            if toggle && controls.as_ref().is_some_and(|c| !c.IsPauseEnabled().unwrap_or(true)) && status.is_some() {
+            if toggle
+                && controls
+                    .as_ref()
+                    .is_some_and(|c| !c.IsPauseEnabled().unwrap_or(true))
+                && status.is_some()
+            {
                 session.TryTogglePlayPauseAsync()
             } else {
                 session.TryPauseAsync()
@@ -208,7 +234,9 @@ fn execute(session: &GlobalSystemMediaTransportControlsSession, command: Command
     let _ = operation.and_then(|op| op.get());
 }
 
-pub fn spawn(ctx: eframe::egui::Context) -> (mpsc::Sender<Command>, mpsc::Receiver<Option<NowPlaying>>) {
+pub fn spawn(
+    ctx: eframe::egui::Context,
+) -> (mpsc::Sender<Command>, mpsc::Receiver<Option<NowPlaying>>) {
     let (tx, commands) = mpsc::channel();
     let (updates, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
@@ -216,12 +244,16 @@ pub fn spawn(ctx: eframe::egui::Context) -> (mpsc::Sender<Command>, mpsc::Receiv
         if !initialized {
             return;
         }
-        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|op| op.get());
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .and_then(|op| op.get());
         if let Ok(manager) = manager {
             let mut identity = None;
             let mut delivered: Option<Option<NowPlaying>> = None;
             loop {
-                let value = manager.GetCurrentSession().ok().and_then(|s| snapshot(&s, &mut identity));
+                let value = manager
+                    .GetCurrentSession()
+                    .ok()
+                    .and_then(|s| snapshot(&s, &mut identity));
                 if delivered.as_ref() != Some(&value) {
                     match updates.try_send(value.clone()) {
                         Ok(()) => {
@@ -243,7 +275,9 @@ pub fn spawn(ctx: eframe::egui::Context) -> (mpsc::Sender<Command>, mpsc::Receiv
                 }
             }
         }
-        unsafe { CoUninitialize(); }
+        unsafe {
+            CoUninitialize();
+        }
     });
     (tx, rx)
 }
@@ -256,12 +290,19 @@ mod tests {
     fn common_source_ids_use_the_real_executable() {
         for (id, exe, label) in [
             ("Spotify.exe", "spotify.exe", "Spotify"),
-            ("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "spotify.exe", "Spotify"),
+            (
+                "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",
+                "spotify.exe",
+                "Spotify",
+            ),
             ("Chrome", "chrome.exe", "Google Chrome"),
             ("MSEdge", "msedge.exe", "Microsoft Edge"),
             ("Mozilla.Firefox", "firefox.exe", "Firefox"),
         ] {
-            let media = NowPlaying { source_id: id.into(), ..Default::default() };
+            let media = NowPlaying {
+                source_id: id.into(),
+                ..Default::default()
+            };
             assert_eq!(fallback_source_name(id), label);
             assert!(media.matches_executable(Path::new(exe)));
             assert!(!media.matches_executable(Path::new("unrelated.exe")));
@@ -270,9 +311,15 @@ mod tests {
 
     #[test]
     fn source_identity_does_not_guess_at_unrelated_apps_or_websites() {
-        let media = NowPlaying { source_id: "not-spotify.exe".into(), ..Default::default() };
+        let media = NowPlaying {
+            source_id: "not-spotify.exe".into(),
+            ..Default::default()
+        };
         assert!(!media.matches_executable(Path::new("spotify.exe")));
-        let media = NowPlaying { source_id: "C:\\Apps\\player.exe".into(), ..Default::default() };
+        let media = NowPlaying {
+            source_id: "C:\\Apps\\player.exe".into(),
+            ..Default::default()
+        };
         assert!(media.matches_executable(Path::new("c:\\apps\\player.exe")));
         assert!(!media.matches_executable(Path::new("D:\\Other\\player.exe")));
     }

@@ -699,7 +699,10 @@ impl MediaLayout {
         let logo = Rect::from_min_size(rect.min + vec2(14., 14.), vec2(52., 52.));
         let x = logo.right() + 12.;
         let line = |y: f32, h: f32| {
-            Rect::from_min_max(pos2(x, rect.top() + y), pos2(rect.right() - 14., rect.top() + y + h))
+            Rect::from_min_max(
+                pos2(x, rect.top() + y),
+                pos2(rect.right() - 14., rect.top() + y + h),
+            )
         };
         let center = pos2(rect.center().x, rect.bottom() - 29.);
         Self {
@@ -714,7 +717,12 @@ impl MediaLayout {
     }
 }
 
-fn media_glyph(painter: &Painter, center: Pos2, action: crate::platform::media::Action, color: Color32) {
+fn media_glyph(
+    painter: &Painter,
+    center: Pos2,
+    action: crate::platform::media::Action,
+    color: Color32,
+) {
     use crate::platform::media::Action;
     let triangle = |points: [Vec2; 3]| {
         painter.add(Shape::convex_polygon(
@@ -726,16 +734,28 @@ fn media_glyph(painter: &Painter, center: Pos2, action: crate::platform::media::
     match action {
         Action::Previous => {
             triangle([vec2(7., -8.), vec2(7., 8.), vec2(-6., 0.)]);
-            painter.rect_filled(Rect::from_center_size(center + vec2(-9., 0.), vec2(3., 16.)), 1., color);
+            painter.rect_filled(
+                Rect::from_center_size(center + vec2(-9., 0.), vec2(3., 16.)),
+                1.,
+                color,
+            );
         }
         Action::Next => {
             triangle([vec2(-7., -8.), vec2(-7., 8.), vec2(6., 0.)]);
-            painter.rect_filled(Rect::from_center_size(center + vec2(9., 0.), vec2(3., 16.)), 1., color);
+            painter.rect_filled(
+                Rect::from_center_size(center + vec2(9., 0.), vec2(3., 16.)),
+                1.,
+                color,
+            );
         }
         Action::Play => triangle([vec2(-6., -10.), vec2(-6., 10.), vec2(10., 0.)]),
         Action::Pause => {
             for x in [-4.5, 4.5] {
-                painter.rect_filled(Rect::from_center_size(center + vec2(x, 0.), vec2(5., 18.)), 1.5, color);
+                painter.rect_filled(
+                    Rect::from_center_size(center + vec2(x, 0.), vec2(5., 18.)),
+                    1.5,
+                    color,
+                );
             }
         }
     }
@@ -750,7 +770,11 @@ fn transport_button(
     primary: bool,
     tip: &str,
 ) -> bool {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let key = match action {
         crate::platform::media::Action::Previous => "previous",
         crate::platform::media::Action::Next => "next",
@@ -761,12 +785,32 @@ fn transport_button(
     let painter = ui.painter();
     let hot = enabled && response.hovered();
     let (fill, foreground) = if !enabled {
-        (if primary { palette.panel } else { Color32::TRANSPARENT }, palette.muted.gamma_multiply(0.45))
+        (
+            if primary {
+                palette.panel
+            } else {
+                Color32::TRANSPARENT
+            },
+            palette.muted.gamma_multiply(0.45),
+        )
     } else if primary {
-        (if hot { palette.text } else { palette.accent },
-         if hot { palette.panel } else { palette.on_accent })
+        (
+            if hot { palette.text } else { palette.accent },
+            if hot {
+                palette.panel
+            } else {
+                palette.on_accent
+            },
+        )
     } else {
-        (if hot { palette.border } else { Color32::TRANSPARENT }, palette.text)
+        (
+            if hot {
+                palette.border
+            } else {
+                Color32::TRANSPARENT
+            },
+            palette.text,
+        )
     };
     let corner = if primary { 23. } else { 12. };
     if fill != Color32::TRANSPARENT {
@@ -778,7 +822,9 @@ fn transport_button(
     media_glyph(painter, rect.center(), action, foreground);
     let clicked = enabled && response.clicked();
     if enabled {
-        response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
+        response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(tip);
     } else {
         response.on_hover_text(format!("{tip} is unavailable for this player"));
     }
@@ -812,30 +858,87 @@ pub fn media_card(
         let area = layout.logo.shrink(7.);
         let scale = (area.width() / w.max(1) as f32).min(area.height() / h.max(1) as f32);
         let image = Rect::from_center_size(area.center(), vec2(w as f32 * scale, h as f32 * scale));
-        painter.image(logo.id(), image, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), Color32::WHITE);
+        painter.image(
+            logo.id(),
+            image,
+            Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+            Color32::WHITE,
+        );
     } else {
         // Neutral fallback, never invent another company's logo if Windows
         // does not expose an icon for the active source.
         let c = layout.logo.center();
         painter.circle_filled(c + vec2(-2., 7.), 4.8, palette.muted);
-        painter.line_segment([c + vec2(2., 7.), c + vec2(2., -12.)], Stroke::new(2.8, palette.muted));
-        painter.line_segment([c + vec2(2., -12.), c + vec2(11., -8.)], Stroke::new(2.8, palette.muted));
+        painter.line_segment(
+            [c + vec2(2., 7.), c + vec2(2., -12.)],
+            Stroke::new(2.8, palette.muted),
+        );
+        painter.line_segment(
+            [c + vec2(2., -12.), c + vec2(11., -8.)],
+            Stroke::new(2.8, palette.muted),
+        );
     }
 
     fn single_line(s: &str) -> &str {
         s.lines().next().unwrap_or_default()
     }
-    fitted(painter, layout.source, single_line(&media.source_name), 12., palette.muted);
-    fitted(painter, layout.title, single_line(&media.title), 18., palette.text);
+    fitted(
+        painter,
+        layout.source,
+        single_line(&media.source_name),
+        12.,
+        palette.muted,
+    );
+    fitted(
+        painter,
+        layout.title,
+        single_line(&media.title),
+        18.,
+        palette.text,
+    );
     if !media.artist.trim().is_empty() {
-        fitted(painter, layout.artist, single_line(&media.artist), 13.5, palette.muted);
+        fitted(
+            painter,
+            layout.artist,
+            single_line(&media.artist),
+            13.5,
+            palette.muted,
+        );
     }
 
     // Paint every control on every frame; do not short-circuit after a click.
-    let previous = transport_button(&mut child, layout.previous, palette, Action::Previous, media.can_previous, false, "Previous");
-    let toggle = if media.playing { Action::Pause } else { Action::Play };
-    let play_pause = transport_button(&mut child, layout.play_pause, palette, toggle, media.can_play_pause, true, if media.playing { "Pause" } else { "Play" });
-    let next = transport_button(&mut child, layout.next, palette, Action::Next, media.can_next, false, "Next");
+    let previous = transport_button(
+        &mut child,
+        layout.previous,
+        palette,
+        Action::Previous,
+        media.can_previous,
+        false,
+        "Previous",
+    );
+    let toggle = if media.playing {
+        Action::Pause
+    } else {
+        Action::Play
+    };
+    let play_pause = transport_button(
+        &mut child,
+        layout.play_pause,
+        palette,
+        toggle,
+        media.can_play_pause,
+        true,
+        if media.playing { "Pause" } else { "Play" },
+    );
+    let next = transport_button(
+        &mut child,
+        layout.next,
+        palette,
+        Action::Next,
+        media.can_next,
+        false,
+        "Next",
+    );
     if previous {
         Some(Action::Previous)
     } else if play_pause {
@@ -3284,7 +3387,15 @@ mod tests {
         use crate::platform::media::{Action, NowPlaying};
         let rect = Rect::from_min_size(pos2(10., 10.), vec2(WIDTH, MEDIA_HEIGHT));
         let layout = MediaLayout::new(rect);
-        for r in [layout.logo, layout.source, layout.title, layout.artist, layout.previous, layout.play_pause, layout.next] {
+        for r in [
+            layout.logo,
+            layout.source,
+            layout.title,
+            layout.artist,
+            layout.previous,
+            layout.play_pause,
+            layout.next,
+        ] {
             assert!(rect.contains_rect(r));
         }
         assert!(!layout.previous.intersects(layout.play_pause));
@@ -3302,29 +3413,45 @@ mod tests {
         let mut actions = Vec::new();
         let draw = |events, media: &NowPlaying, actions: &mut Vec<Action>| {
             let _ = ctx.run(
-                RawInput { screen_rect: Some(rect.expand(10.)), events, ..Default::default() },
+                RawInput {
+                    screen_rect: Some(rect.expand(10.)),
+                    events,
+                    ..Default::default()
+                },
                 |ctx| {
-                    CentralPanel::default().frame(Frame::none()).show(ctx, |ui| {
-                        if let Some(action) = media_card(ui, rect, false, media, None) {
-                            actions.push(action);
-                        }
-                    });
+                    CentralPanel::default()
+                        .frame(Frame::none())
+                        .show(ctx, |ui| {
+                            if let Some(action) = media_card(ui, rect, false, media, None) {
+                                actions.push(action);
+                            }
+                        });
                 },
             );
         };
         draw(vec![], &media, &mut actions);
         assert!(actions.is_empty());
-        click(layout.previous.center(), |events| draw(events, &media, &mut actions));
-        click(layout.play_pause.center(), |events| draw(events, &media, &mut actions));
-        click(layout.next.center(), |events| draw(events, &media, &mut actions));
+        click(layout.previous.center(), |events| {
+            draw(events, &media, &mut actions)
+        });
+        click(layout.play_pause.center(), |events| {
+            draw(events, &media, &mut actions)
+        });
+        click(layout.next.center(), |events| {
+            draw(events, &media, &mut actions)
+        });
         assert_eq!(actions, [Action::Previous, Action::Play]);
         media.playing = true;
         media.can_next = true;
         actions.clear();
         draw(vec![], &media, &mut actions);
         assert!(actions.is_empty());
-        click(layout.play_pause.center(), |events| draw(events, &media, &mut actions));
-        click(layout.next.center(), |events| draw(events, &media, &mut actions));
+        click(layout.play_pause.center(), |events| {
+            draw(events, &media, &mut actions)
+        });
+        click(layout.next.center(), |events| {
+            draw(events, &media, &mut actions)
+        });
         assert_eq!(actions, [Action::Pause, Action::Next]);
     }
 
