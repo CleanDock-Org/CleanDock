@@ -7,7 +7,7 @@ use crate::{
         audio::AudioCmd,
         bluetooth,
         brightness::BrightnessCmd,
-        launcher, menu,
+        launcher, menu, preview,
         radios::{RadioCmd, RadioSnapshot},
         shell, wifi,
     },
@@ -192,6 +192,7 @@ pub struct DockApp {
     media_tx: mpsc::Sender<platform::media::Command>,
     media_rx: mpsc::Receiver<Option<platform::media::NowPlaying>>,
     media: Option<platform::media::NowPlaying>,
+    media_logo: Option<TextureHandle>,
     settings_open: bool,
     settings_focus: bool,
     settings_tab: controls::SettingsTab,
@@ -202,6 +203,7 @@ pub struct DockApp {
     dock_drag: Option<Vec2>,
     last_panel: Rect,
     tooltip_rect: Option<Rect>,
+    previews: preview::Preview,
     launcher_refreshed: Option<Instant>,
     wifi_tx: mpsc::Sender<wifi::Cmd>,
     bluetooth_tx: mpsc::Sender<bluetooth::Cmd>,
@@ -255,7 +257,7 @@ impl DockApp {
             RawWindowHandle::Win32(h) => HWND(h.hwnd.get() as *mut c_void),
             _ => return Err("not a Win32 window".into()),
         };
-        let (media_tx, media_rx) = platform::media::spawn();
+        let (media_tx, media_rx) = platform::media::spawn(cc.egui_ctx.clone());
         appearance::style_window(hwnd);
         platform::clickaway::set_dock(hwnd);
         // Wake the UI whenever any subsystem publishes; egui otherwise sleeps (zero idle CPU).
@@ -330,6 +332,7 @@ impl DockApp {
             media_tx,
             media_rx,
             media: None,
+            media_logo: None,
             settings_open: false,
             settings_focus: false,
             settings_tab: controls::SettingsTab::default(),
@@ -340,6 +343,7 @@ impl DockApp {
             dock_drag: None,
             last_panel: Rect::NOTHING,
             tooltip_rect: None,
+            previews: preview::Preview::new(),
             launcher_refreshed: None,
             wifi_tx,
             bluetooth_tx,
@@ -629,11 +633,7 @@ impl DockApp {
     }
     fn head(&self) -> f32 {
         self.base() * (self.magnification() - 1.0)
-            + if self.items.iter().any(|item| item.windows.len() > 1) {
-                126.0
-            } else {
-                42.0
-            }
+            + 42.0
             + (self.base() + 9.0 - self.panel_h()).max(0.0)
     }
     fn panel_h(&self) -> f32 {
@@ -669,7 +669,14 @@ impl DockApp {
     }
     fn flyout_h(&self) -> f32 {
         match self.page {
-            Page::Quick => controls::QUICK_HEIGHT + if self.media.is_some() { 112.0 } else { 0.0 },
+            Page::Quick => {
+                controls::QUICK_HEIGHT
+                    + if self.media.is_some() {
+                        controls::MEDIA_HEIGHT + controls::MEDIA_GAP
+                    } else {
+                        0.0
+                    }
+            },
             Page::Preferences => controls::SETTINGS_HEIGHT,
             Page::Launcher => controls::LAUNCHER_HEIGHT,
             _ => controls::DETAIL_HEIGHT,
@@ -879,21 +886,10 @@ impl DockApp {
                 && self.settings.show_tooltips
                 && !self.quick_open
             {
-                let label = match it.windows.len() {
-                    0 => it.name.clone(),
-                    1 => it.windows[0].title.clone(),
-                    n => {
-                        let mut lines = vec![format!("{} — {} windows", it.name, n)];
-                        lines.extend(it.windows.iter().take(4).map(|w| {
-                            format!("• {}", w.title.chars().take(48).collect::<String>())
-                        }));
-                        if n > 4 {
-                            lines.push(format!("+ {} more", n - 4));
-                        }
-                        lines.join("\n")
-                    }
-                };
-                tooltip = Some((l.rect, label));
+                // Running apps use a native live preview, not a textual count.
+                if it.windows.is_empty() {
+                    tooltip = Some((l.rect, it.name.clone()));
+                }
             }
             if r.clicked() {
                 actions.push(Action::Click(i));
@@ -1187,49 +1183,69 @@ impl DockApp {
             self.flyout_h(),
         )
     }
+    /// Load a media-source texture only when the underlying icon changes.
+    fn receive_media(&mut self, ctx: &Context) {
+        while let Ok(media) = self.media_rx.try_recv() {
+            let old_icon = self.media.as_ref().and_then(|m| m.source_icon.as_ref());
+            let new_icon = media.as_ref().and_then(|m| m.source_icon.as_ref());
+            let changed = match (old_icon, new_icon) {
+                (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
+                (None, None) => false,
+                _ => true,
+            };
+            if changed {
+                self.media_logo = new_icon.map(|icon| {
+                    ctx.load_texture(
+                        "media-source-logo",
+                        ColorImage::from_rgba_premultiplied(icon.size, &icon.rgba),
+                        TextureOptions::LINEAR,
+                    )
+                });
+            }
+            self.media = media;
+        }
+    }
+
+    /// Some desktop applications report a simple EXE ID instead of a Shell
+    /// AppsFolder item. Reuse the real executable icon from the dock cache,
+    /// or ask the existing icon worker once. Never block the UI for an icon.
+    fn media_source_logo(&mut self) -> Option<TextureHandle> {
+        if let Some(logo) = &self.media_logo {
+            return Some(logo.clone());
+        }
+        let media = self.media.as_ref()?;
+        let path = self.snapshot.windows.iter()
+            .map(|w| &w.exe)
+            .chain(self.launcher_apps.iter().map(|app| &app.target))
+            .find(|path| media.matches_executable(path))
+            .cloned()?;
+        let key = key_of(&path);
+        if let Some(logo) = self.icons.get(&key) {
+            return Some(logo.clone());
+        }
+        if self.requested.insert(key) {
+            let _ = self.icon_tx.send(path);
+        }
+        None
+    }
+
     fn draw_quick(&mut self, ui: &mut Ui, lay: &DockLayout, actions: &mut Vec<Action>) {
         let mut rect = self.quick_rect(lay);
-        if self.page == Page::Quick && rect.height() > 230.0 {
+        if self.page == Page::Quick
+            && self.media.is_some()
+            && rect.width() >= 200.
+            && rect.height() >= controls::MEDIA_HEIGHT + controls::MEDIA_GAP + 100.
+        {
+            let logo = self.media_source_logo();
             if let Some(media) = &self.media {
-                let card = Rect::from_min_size(rect.min, vec2(rect.width(), 104.0));
-                let fg = if self.light {
-                    Color32::BLACK
-                } else {
-                    Color32::WHITE
-                };
-                let bg = if self.light {
-                    Color32::from_gray(245)
-                } else {
-                    Color32::from_rgb(32, 36, 44)
-                };
-                ui.painter().rect_filled(card, 12.0, bg);
-                let mut media_ui = ui.new_child(
-                    UiBuilder::new()
-                        .max_rect(card.shrink(10.0))
-                        .layout(Layout::top_down(Align::Min)),
-                );
-                media_ui.set_clip_rect(card);
-                media_ui.visuals_mut().override_text_color = Some(fg);
-                media_ui.label(
-                    RichText::new(media.title.chars().take(65).collect::<String>()).strong(),
-                );
-                media_ui.label(media.artist.chars().take(65).collect::<String>());
-                media_ui.horizontal(|ui| {
-                    use platform::media::Command;
-                    for (label, command) in [
-                        ("Previous", Command::Previous),
-                        (
-                            if media.playing { "Pause" } else { "Play" },
-                            Command::Toggle,
-                        ),
-                        ("Next", Command::Next),
-                    ] {
-                        if ui.button(label).clicked() {
-                            let _ = self.media_tx.send(command);
-                        }
-                    }
-                });
-                rect.min.y += 112.0;
+                let card = Rect::from_min_size(rect.min, vec2(rect.width(), controls::MEDIA_HEIGHT));
+                if let Some(action) = controls::media_card(ui, card, self.light, media, logo.as_ref()) {
+                    let _ = self.media_tx.send(platform::media::Command {
+                        source_id: media.source_id.clone(),
+                        action,
+                    });
+                }
+                rect.min.y += controls::MEDIA_HEIGHT + controls::MEDIA_GAP;
             }
         }
         if rect.height() < 100.0 || rect.width() < 200.0 {
@@ -1360,6 +1376,7 @@ impl DockApp {
         }
     }
     fn open_page(&mut self, page: Page) {
+        self.previews.dismiss();
         if self.settings.edge_suppression_enabled() {
             platform::taskbar_visibility::nudge();
             appearance::keep_topmost(self.hwnd);
@@ -1412,6 +1429,7 @@ impl DockApp {
     }
     fn open_panel(&mut self, settings: bool) {
         if settings {
+            self.previews.dismiss();
             if self.quick_open {
                 self.close_panel();
             }
@@ -1818,18 +1836,25 @@ impl DockApp {
 
     // ----- actions -----
     fn handle(&mut self, a: Action, ctx: &Context, lay: &DockLayout) {
+        if !matches!(&a, Action::Click(_)) {
+            self.previews.dismiss();
+        }
         match a {
             Action::Click(i) => {
                 self.close_panel();
                 let Some(it) = self.items.get(i) else { return };
                 match it.windows.len() {
-                    0 => match launcher::launch(&it.path, &it.args) {
-                        Ok(()) => {
-                            self.launching.insert(it.key.clone(), Instant::now());
+                    0 => {
+                        self.previews.dismiss();
+                        match launcher::launch(&it.path, &it.args) {
+                            Ok(()) => {
+                                self.launching.insert(it.key.clone(), Instant::now());
+                            }
+                            Err(e) => self.notify(e.to_string()),
                         }
-                        Err(e) => self.notify(e.to_string()),
-                    },
+                    }
                     1 => {
+                        self.previews.dismiss();
                         let w = &it.windows[0];
                         if w.hwnd == self.snapshot.foreground && !w.minimized {
                             shell::minimize(w.hwnd)
@@ -1837,15 +1862,7 @@ impl DockApp {
                             shell::activate(w.hwnd)
                         }
                     }
-                    _ => {
-                        // cycle: activate the window after the foreground one
-                        let pos = it
-                            .windows
-                            .iter()
-                            .position(|w| w.hwnd == self.snapshot.foreground);
-                        let next = pos.map_or(0, |p| (p + 1) % it.windows.len());
-                        shell::activate(it.windows[next].hwnd);
-                    }
+                    _ => self.previews.request(&it.key),
                 }
             }
             Action::MiddleClick(i) => {
@@ -2046,6 +2063,63 @@ impl DockApp {
         fallback
     }
 
+    fn update_previews(
+        &mut self,
+        ctx: &Context,
+        lay: &DockLayout,
+        area: Option<windows::Win32::Foundation::RECT>,
+        ppp: f32,
+    ) {
+        use windows::Win32::Foundation::RECT;
+        let Some(bounds) = area else {
+            self.previews.dismiss();
+            return;
+        };
+        // The dock's compact rendering surface is moved and resized by Win32.
+        // Map egui's logical coordinates relative to the monitor, not the
+        // movable viewport, into absolute physical screen coordinates.
+        let to_screen = |r: Rect| RECT {
+            left: bounds.left + ((r.left() - lay.screen.left()) * ppp).floor() as i32,
+            top: bounds.top + ((r.top() - lay.screen.top()) * ppp).floor() as i32,
+            right: bounds.left + ((r.right() - lay.screen.left()) * ppp).ceil() as i32,
+            bottom: bounds.top + ((r.bottom() - lay.screen.top()) * ppp).ceil() as i32,
+        };
+        let targets: Vec<_> = self
+            .items
+            .iter()
+            .zip(&lay.items)
+            .filter(|(item, layout)| {
+                item.alive
+                    && (item.windows.len() > 1
+                        || (item.windows.len() == 1 && self.settings.show_tooltips))
+                    && layout.rect.is_positive()
+            })
+            .map(|(item, layout)| preview::Target {
+                key: &item.key,
+                windows: &item.windows,
+                icon: to_screen(layout.rect),
+                // Include the entire icon/dock height so a moved top-edge
+                // dock and magnified icons cannot overlap the thumbnails.
+                anchor: to_screen(Rect::from_min_max(
+                    pos2(layout.rect.left(), lay.panel.top().min(layout.rect.top())),
+                    pos2(layout.rect.right(), lay.panel.bottom().max(layout.rect.bottom())),
+                )),
+            })
+            .collect();
+        let disabled = self.quick_open
+            || self.dock_drag.is_some()
+            || self.dragging.is_some()
+            || ctx.input(|i| {
+                (i.pointer.any_down() && !self.previews.is_open())
+                    || i.key_pressed(Key::Escape)
+            });
+        if self.previews.update(self.hwnd, &targets, bounds, ppp, self.light, disabled) {
+            // Native DWM renders the thumbnails itself. Poll only to bridge
+            // pointer travel to the separate popup, not to capture images.
+            ctx.request_repaint_after(Duration::from_millis(40));
+        }
+    }
+
     fn update_native_surface(
         &mut self,
         ctx: &Context,
@@ -2219,6 +2293,7 @@ impl eframe::App for DockApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.previews.dismiss();
         platform::win_key::set_enabled(false);
         self.save_preferences();
         platform::appbar::unregister();
@@ -2230,9 +2305,7 @@ impl eframe::App for DockApp {
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = now;
         self.drain(ctx);
-        while let Ok(media) = self.media_rx.try_recv() {
-            self.media = media;
-        }
+        self.receive_media(ctx);
         if platform::maintenance::requested() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -2377,8 +2450,13 @@ impl eframe::App for DockApp {
         );
         let in_zone = !self.quick_open
             && self.dock_drag.is_none()
-            && (self.dragging.is_some() || ptr.map_or(false, |p| zone.contains(p)));
-        if in_zone && ctx.input(|i| i.raw_scroll_delta.y.abs() > 0.0) {
+            && (self.previews.is_open()
+                || self.dragging.is_some()
+                || ptr.map_or(false, |p| zone.contains(p)));
+        if in_zone
+            && !self.previews.is_open()
+            && ctx.input(|i| i.raw_scroll_delta.y.abs() > 0.0)
+        {
             let step = ctx.input(|i| i.raw_scroll_delta.y);
             if step < 0.0 {
                 self.item_offset = self
@@ -2391,7 +2469,7 @@ impl eframe::App for DockApp {
         }
         let mut pointer_moving = false;
         if let Some(p) = ptr {
-            if in_zone && self.dragging.is_none() {
+            if in_zone && self.dragging.is_none() && !self.previews.is_open() {
                 let target = p.x - screen.left();
                 self.mag_x = if self.hover.v < 0.05 || (target - self.mag_x).abs() < 0.25 {
                     target
@@ -2505,6 +2583,7 @@ impl eframe::App for DockApp {
         }
 
         self.update_native_surface(ctx, &lay, area, ppp, viewport);
+        self.update_previews(ctx, &lay, area, ppp);
         self.draw_settings_window(ctx);
         if moving {
             ctx.request_repaint_after(Duration::from_millis(16));
