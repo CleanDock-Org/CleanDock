@@ -112,4 +112,4 @@ catch {
 }
 
 Write-Host "Pushed $tag. GitHub Actions will build and publish the release." -ForegroundColor Green
-Write-Host 'https://github.com/Aidenthebest6789/CleanDock/actions'
+Write-Host 'https://github.com/CleanDock-Org/CleanDock/actions'

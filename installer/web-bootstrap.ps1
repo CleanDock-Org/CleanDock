@@ -7,7 +7,7 @@ Add-Type -AssemblyName System.Net.Http
 [System.Windows.Forms.Application]::EnableVisualStyles()
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Repo = 'Aidenthebest6789/CleanDock'
+$Repo = 'CleanDock-Org/CleanDock'
 $AllowedHosts = @('api.github.com','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
 $MaxInstaller = 150MB
 $MaxMeta = 1MB

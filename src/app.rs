@@ -321,6 +321,7 @@ pub struct DockApp {
     folder: Option<PathBuf>,
     stack_paths: HashSet<String>,
     folder_entries: Vec<platform::dock_extras::Entry>,
+    folder_animation_at: Instant,
     folder_error: Option<String>,
     recent_documents: Vec<platform::dock_extras::Entry>,
     recycle_count: Option<u64>,
@@ -513,6 +514,7 @@ impl DockApp {
             folder: None,
             stack_paths: HashSet::new(),
             folder_entries: vec![],
+            folder_animation_at: Instant::now(),
             folder_error: None,
             recent_documents: vec![],
             recycle_count: None,
@@ -1465,7 +1467,7 @@ impl DockApp {
     }
 
     fn bounce_offset(&self, it: &AnimItem) -> f32 {
-        if !self.animation_enabled() {
+        if !self.animation_enabled() || !self.settings.animation_profile.expressive() {
             return 0.0;
         }
         if self.settings.minimize_feedback {
@@ -1630,6 +1632,24 @@ impl DockApp {
             let alpha = it.presence.v.clamp(0.0, 1.0);
             let dragging_me = self.dragging.as_deref() == Some(&it.key);
             let mut rect = l.rect;
+            if self.animation_enabled() && !dragging_me {
+                let id = Id::new(("dock-icon-position", &it.key));
+                let target = rect.center();
+                let previous = ctx.data_mut(|d| d.get_temp::<Pos2>(id).unwrap_or(target));
+                let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+                let blend = 1.0 - (-dt * 24.0 * self.settings.animation_profile.speed()).exp();
+                let center = previous + (target - previous) * blend;
+                if center.distance(target) > 0.4 { ctx.request_repaint(); }
+                ctx.data_mut(|d| d.insert_temp(id, center));
+                rect = Rect::from_center_size(center, rect.size());
+                let active = it.windows.iter().any(|w| w.hwnd == self.snapshot.foreground);
+                let focus = ctx.animate_bool(id.with("focus"), active);
+                if self.settings.animation_profile.expressive() {
+                    rect = Rect::from_center_size(rect.center(), rect.size() * (1.0 + 0.045 * focus));
+                }
+            } else {
+                ctx.data_mut(|d| d.insert_temp(Id::new(("dock-icon-position", &it.key)), rect.center()));
+            }
             if dragging_me {
                 if let Some(pt) = pointer {
                     rect = Rect::from_center_size(pt, rect.size());
@@ -1651,16 +1671,14 @@ impl DockApp {
                 };
                 p.line_segment([c - d, c + d], Stroke::new(1.0_f32, border));
             }
-            if self.settings.notification_bounce && self.animation_enabled() && !dragging_me {
+            if self.settings.notification_wiggle && self.animation_enabled() && self.settings.animation_profile.expressive() && !dragging_me {
                 if let Some(at) = badges.get(&it.key).and_then(|b| b.pulse) {
                     let t = at.elapsed().as_secs_f32();
                     if t < self.settings.notification_bounce_secs as f32 && t < 1.2 {
-                        let d = (t * 13.).sin().abs() * 3.5 * (1. - t / 1.2);
+                        let d = (t * 23.).sin() * 4.5 * (1. - t / 1.2);
                         rect = rect.translate(match self.settings.dock_edge {
-                            DockEdge::Bottom => vec2(0., -d),
-                            DockEdge::Top => vec2(0., d),
-                            DockEdge::Left => vec2(d, 0.),
-                            DockEdge::Right => vec2(-d, 0.),
+                            DockEdge::Bottom | DockEdge::Top => vec2(d, 0.),
+                            DockEdge::Left | DockEdge::Right => vec2(0., d),
                         });
                         ctx.request_repaint_after(Duration::from_millis(16));
                     }
@@ -1682,6 +1700,24 @@ impl DockApp {
                             Rect::from_min_max(pos2(0.0, 1.0), pos2(1.0, 0.75)),
                             Color32::WHITE.gamma_multiply(alpha * 0.22),
                         );
+                    }
+                }
+            }
+            if self.animation_enabled() && self.settings.animation_profile.expressive() && self.settings.minimize_feedback {
+                if let Some(at) = self.minimizing.get(&it.key) {
+                    let t = (at.elapsed().as_secs_f32() / 0.35).clamp(0.0, 1.0);
+                    if t < 1.0 {
+                        let eased = 1.0 - (1.0 - t).powi(3);
+                        let distance = (1.0 - eased) * 30.0;
+                        let offset = match self.settings.dock_edge {
+                            DockEdge::Bottom => vec2(0.0, -distance),
+                            DockEdge::Top => vec2(0.0, distance),
+                            DockEdge::Left => vec2(distance, 0.0),
+                            DockEdge::Right => vec2(-distance, 0.0),
+                        };
+                        let ghost = Rect::from_center_size(rect.center() + offset, rect.size() * (1.0 + (1.0 - eased) * 0.6));
+                        p.rect_filled(ghost, 5.0, fg.gamma_multiply(0.13 * (1.0 - t)));
+                        p.rect_stroke(ghost, 5.0, Stroke::new(1.0, fg.gamma_multiply(0.45 * (1.0 - t))));
                     }
                 }
             }
@@ -1789,7 +1825,7 @@ impl DockApp {
             if !it.alive {
                 continue;
             }
-            let r = ui.interact(l.rect, Id::new(("item", &it.key)), Sense::click_and_drag());
+            let r = ui.interact(if dragging_me { l.rect } else { rect }, Id::new(("item", &it.key)), Sense::click_and_drag());
             if r.hovered()
                 && self.dragging.is_none()
                 && self.settings.show_tooltips
@@ -2477,6 +2513,7 @@ impl DockApp {
                 &self.folder_entries,
                 self.folder_error.as_deref(),
                 self.settings.folder_stack_list,
+                if self.animation_enabled() { (self.folder_animation_at.elapsed().as_secs_f32() * 5.0 * self.settings.animation_profile.speed()).clamp(0.0, 1.0) } else { 1.0 },
                 &mut commands,
             ),
             Page::Notifications => {
@@ -2582,6 +2619,7 @@ impl DockApp {
         }
     }
     fn open_stack(&mut self, path: PathBuf) {
+        self.folder_animation_at = Instant::now();
         self.folder = Some(path.clone());
         self.folder_entries.clear();
         self.folder_error = None;
@@ -3295,7 +3333,7 @@ impl DockApp {
                     for w in &it.windows {
                         shell::minimize(w.hwnd);
                     }
-                    if self.settings.minimize_feedback {
+                    if self.settings.minimize_feedback && self.animation_enabled() && self.settings.animation_profile.expressive() {
                         self.minimizing.insert(it.key.clone(), Instant::now());
                     }
                 }
@@ -3340,7 +3378,7 @@ impl DockApp {
                         let w = &it.windows[0];
                         if w.hwnd == self.snapshot.foreground && !w.minimized {
                             shell::minimize(w.hwnd);
-                            if self.settings.minimize_feedback && self.animation_enabled() {
+                            if self.settings.minimize_feedback && self.animation_enabled() && self.settings.animation_profile.expressive() {
                                 self.minimizing.insert(it.key.clone(), Instant::now());
                             }
                         } else {
@@ -4063,7 +4101,7 @@ impl eframe::App for DockApp {
 
     fn update(&mut self, ctx: &Context, _f: &mut eframe::Frame) {
         let now = Instant::now();
-        let dt = ((now - self.last_frame).as_secs_f32() * self.settings.animation_speed)
+        let dt = ((now - self.last_frame).as_secs_f32() * self.settings.animation_speed * self.settings.animation_profile.speed())
             .clamp(0.001, 0.05);
         self.last_frame = now;
         self.drain(ctx);
@@ -4105,6 +4143,7 @@ impl eframe::App for DockApp {
             match update {
                 Folder(path, result) if self.folder.as_ref() == Some(&path) => match result {
                     Ok(entries) => {
+                        self.folder_animation_at = Instant::now();
                         self.folder_entries = entries;
                         self.folder_error = None;
                     }
@@ -4505,7 +4544,7 @@ impl eframe::App for DockApp {
             for it in &mut self.items {
                 moving |= it
                     .presence
-                    .step(if it.alive { 1.0 } else { 0.0 }, dt, 230.0, 0.62);
+                    .step(if it.alive { 1.0 } else { 0.0 }, dt, 230.0, if self.settings.animation_profile == crate::settings::AnimationProfile::Playful { 0.62 } else { 0.95 });
             }
         } else {
             self.hover = Spring::at(0.0);

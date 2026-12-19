@@ -50,7 +50,7 @@ if (-not $Repo) {
 }
 
 if (-not $Repo) {
-    $Repo = "Aidenthebest6789/CleanDock"
+    $Repo = "CleanDock-Org/CleanDock"
 }
 
 if ($Repo -notmatch '^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$') {

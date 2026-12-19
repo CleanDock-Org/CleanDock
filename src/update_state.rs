@@ -129,7 +129,7 @@ const fn is_valid_repo(repo: &str) -> bool {
 
 pub const REPO: &str = match option_env!("CLEANDOCK_UPDATE_REPO") {
     Some(repo) => repo,
-    None => "Aidenthebest6789/CleanDock",
+    None => "CleanDock-Org/CleanDock",
 };
 
 // An empty value is allowed (it means "Unconfigured"); anything else must be a

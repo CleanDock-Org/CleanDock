@@ -2,7 +2,7 @@
 
 **Effective date: December 19, 2026**
 
-This policy explains how the CleanDock Windows app, official installers and update service handle information. CleanDock is maintained by [Aidenthebest6789](https://github.com/Aidenthebest6789).
+This policy explains how the CleanDock Windows app, official installers and update service handle information. CleanDock is maintained by [CleanDock-Org](https://github.com/CleanDock-Org).
 
 ## 1. Information processed on your device
 
@@ -47,7 +47,7 @@ You can disable automatic update checks, change dock preferences and choose Floa
 
 ## 5. Privacy requests and policy changes
 
-Depending on applicable law, you may have rights to access, correct, delete or obtain personal information the maintainer holds about you, object to or restrict its use, and complain to the relevant privacy regulator. To make a privacy request, send a direct message to the CleanDock maintainer through the official CleanDock Discord server. If you cannot reach the maintainer there, request a private contact method through [GitHub Issues](https://github.com/Aidenthebest6789/CleanDock/issues). Do not post personal information in a public issue or channel. For information held by GitHub or Discord independently, use their privacy request procedures.
+Depending on applicable law, you may have rights to access, correct, delete or obtain personal information the maintainer holds about you, object to or restrict its use, and complain to the relevant privacy regulator. To make a privacy request, send a direct message to the CleanDock maintainer through the official CleanDock Discord server. If you cannot reach the maintainer there, request a private contact method through [GitHub Issues](https://github.com/CleanDock-Org/CleanDock/issues). Do not post personal information in a public issue or channel. For information held by GitHub or Discord independently, use their privacy request procedures.
 
 This policy will be updated if CleanDock's data practices change. The latest version and effective date will be published in the official repository. Where legally required, additional notice or consent will be provided before new data processing begins.
 

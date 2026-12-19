@@ -7,13 +7,13 @@
 A customizable desktop dock, searchable application launcher, live window previews and integrated system controls — built with Rust and egui.
 
 [![Website](https://img.shields.io/badge/Website-CleanDock-2563eb?style=for-the-badge)](https://cleandock-web.web.app)
-[![Download](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows)](https://github.com/Aidenthebest6789/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe)
+[![Download](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows)](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe)
 
-[![Latest release](https://img.shields.io/github/v/release/Aidenthebest6789/CleanDock)](https://github.com/Aidenthebest6789/CleanDock/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/CleanDock-Org/CleanDock)](https://github.com/CleanDock-Org/CleanDock/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2011-blue)
 ![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange?logo=rust)
 
-[Official website](https://cleandock-web.web.app) · [All releases](https://github.com/Aidenthebest6789/CleanDock/releases) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Aidenthebest6789/CleanDock/issues)
+[Official website](https://cleandock-web.web.app) · [All releases](https://github.com/CleanDock-Org/CleanDock/releases) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/CleanDock-Org/CleanDock/issues)
 
 </div>
 
@@ -69,14 +69,14 @@ Visit **[cleandock-web.web.app](https://cleandock-web.web.app)**, the official C
 
 Visit the [official website](https://cleandock-web.web.app) or use the direct GitHub download below.
 
-1. [Download CleanDock-Web-Installer.exe](https://github.com/Aidenthebest6789/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe).
+1. [Download CleanDock-Web-Installer.exe](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe).
 2. Open the downloaded file. The online installer checks GitHub for the newest stable version.
 3. Select **Download & install**, wait for verification, and confirm **Install CleanDock** when setup opens.
 4. Open CleanDock from the Windows Start menu if it does not launch automatically.
 
 The main download link always points to the `CleanDock-Web-Installer.exe` asset in the latest public release. You do not need to update the link when publishing a new version, provided that the asset keeps the same name.
 
-For an offline installation, open [All releases](https://github.com/Aidenthebest6789/CleanDock/releases) and download the versioned `CleanDock-Setup-<version>.exe` asset instead.
+For an offline installation, open [All releases](https://github.com/CleanDock-Org/CleanDock/releases) and download the versioned `CleanDock-Setup-<version>.exe` asset instead.
 
 The default installation directory is:
 
@@ -279,7 +279,7 @@ Install:
 Clone the source:
 
 ```powershell
-git clone https://github.com/Aidenthebest6789/CleanDock.git
+git clone https://github.com/CleanDock-Org/CleanDock.git
 cd CleanDock
 rustup default stable
 rustup target add x86_64-pc-windows-msvc
@@ -337,7 +337,7 @@ The finished downloads are in the project root's **`dist\`** directory.
 | `cleandock-v<version>-x86_64-pc-windows-msvc.zip` | Portable Windows x64 application |
 | `SHA256SUMS.txt` | SHA-256 hashes for the four distributed assets |
 
-All packages use the public release repository `Aidenthebest6789/CleanDock` by default. The script can also infer the GitHub repository from the current Git origin or accept an explicit override:
+All packages use the public release repository `CleanDock-Org/CleanDock` by default. The script can also infer the GitHub repository from the current Git origin or accept an explicit override:
 
 ```powershell
 .\build.ps1 -Package -Repo owner/repository
@@ -414,9 +414,9 @@ There is no need to manually edit Cargo.toml, run a separate Cargo release comma
 
 You may also supply an explicit stable version greater than the current manifest version and latest stable tag, for example `.\release.ps1 0.6.0` when that version is new.
 
-After the push, [GitHub Actions](https://github.com/Aidenthebest6789/CleanDock/actions) builds and tests the tagged source, packages Windows executables, verifies checksums, uploads the build artifact and publishes the stable release with all five files.
+After the push, [GitHub Actions](https://github.com/CleanDock-Org/CleanDock/actions) builds and tests the tagged source, packages Windows executables, verifies checksums, uploads the build artifact and publishes the stable release with all five files.
 
-Wait until the workflow succeeds and the [release](https://github.com/Aidenthebest6789/CleanDock/releases) is public before testing the update checker. Existing releases are not silently overwritten.
+Wait until the workflow succeeds and the [release](https://github.com/CleanDock-Org/CleanDock/releases) is public before testing the update checker. Existing releases are not silently overwritten.
 
 ### Build or publish using GitHub Actions
 
@@ -458,7 +458,7 @@ Do not rename an old setup executable to match a new version: rebuild the intend
 Inspect the latest publicly published release:
 
 ```powershell
-$r = Invoke-RestMethod "https://api.github.com/repos/Aidenthebest6789/CleanDock/releases/latest"
+$r = Invoke-RestMethod "https://api.github.com/repos/CleanDock-Org/CleanDock/releases/latest"
 $r.tag_name
 $r.assets | Select-Object name
 ```
@@ -529,7 +529,7 @@ Unit tests cover settings migration, search ranking, geometry, Windows-key state
 
 Use [WINDOWS-TEST-CHECKLIST.md](WINDOWS-TEST-CHECKLIST.md) before publishing, particularly after changes to startup, Explorer replacement, Windows-key shortcuts, monitor DPI, media playback, previews or installation. Test sign-in, application upgrades, exit and uninstall on Windows 11.
 
-For problems, include your CleanDock version, Windows build, steps to reproduce and relevant compiler or application errors in a [GitHub issue](https://github.com/Aidenthebest6789/CleanDock/issues).
+For problems, include your CleanDock version, Windows build, steps to reproduce and relevant compiler or application errors in a [GitHub issue](https://github.com/CleanDock-Org/CleanDock/issues).
 
 
 ## Maintaining release notes
@@ -556,4 +556,4 @@ git commit -m "Improve CleanDock and update release notes"
 
 **CleanDock — a cleaner Windows desktop.**
 
-[Official website](https://cleandock-web.web.app) · [Download](https://github.com/Aidenthebest6789/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/Aidenthebest6789/CleanDock)
+[Official website](https://cleandock-web.web.app) · [Download](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/CleanDock-Org/CleanDock)

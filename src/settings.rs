@@ -167,6 +167,21 @@ pub struct PinnedApp {
     pub args: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AnimationProfile {
+    Fast,
+    #[default]
+    Smooth,
+    Playful,
+    Minimal,
+}
+impl AnimationProfile {
+    pub fn speed(self) -> f32 {
+        match self { Self::Fast => 1.65, Self::Smooth => 1.0, Self::Playful => 0.85, Self::Minimal => 1.4 }
+    }
+    pub fn expressive(self) -> bool { self != Self::Minimal }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -206,6 +221,9 @@ pub struct Settings {
     pub hide_delay_ms: u32,
     pub reveal_delay_ms: u32,
     pub animation_speed: f32,
+    pub animation_profile: AnimationProfile,
+    pub classic_settings_ui: bool,
+    pub notification_wiggle: bool,
     pub reduced_motion: bool,
     pub battery_saver_mode: bool,
     pub adaptive_glass: bool,
@@ -311,6 +329,9 @@ impl Default for Settings {
             hide_delay_ms: 350,
             reveal_delay_ms: 120,
             animation_speed: 1.0,
+            animation_profile: AnimationProfile::Smooth,
+            classic_settings_ui: false,
+            notification_wiggle: true,
             reduced_motion: false,
             battery_saver_mode: true,
             adaptive_glass: true,
@@ -762,6 +783,15 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn motion_and_layout_preferences_roundtrip() {
+        for profile in [super::AnimationProfile::Fast, super::AnimationProfile::Smooth, super::AnimationProfile::Playful, super::AnimationProfile::Minimal] {
+            let settings = super::Settings { animation_profile: profile, classic_settings_ui: true, notification_wiggle: false, ..Default::default() };
+            let decoded: super::Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+            assert_eq!(decoded, settings);
+        }
+    }
+
     use super::*;
 
     /// A unique scratch directory removed on drop, even if the test panics.
