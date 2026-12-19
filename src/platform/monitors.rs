@@ -507,10 +507,20 @@ mod tests {
         let l = two_monitors();
         assert!(l.containing(POINT { x: 100, y: 100 }).unwrap().primary);
         assert!(!l.containing(POINT { x: -100, y: 100 }).unwrap().primary);
-        // Below the shorter secondary monitor: no containing monitor, but nearest works.
-        let p = POINT { x: -100, y: 1500 };
-        assert!(l.containing(p).is_none());
-        assert!(!l.nearest(p).unwrap().primary);
+        // Below the shorter secondary, close to the seam: the taller primary
+        // is actually nearer by Euclidean distance to the monitor bounds.
+        let near_primary = POINT { x: -100, y: 1500 };
+        assert!(l.containing(near_primary).is_none());
+        assert_eq!(l[0].full.distance_sq(near_primary), 187_241);
+        assert_eq!(l[1].full.distance_sq(near_primary), 227_529);
+        assert!(l.nearest(near_primary).unwrap().primary);
+
+        // Farther left in the same dead space, the secondary is nearer.
+        let near_secondary = POINT { x: -500, y: 1500 };
+        assert!(l.containing(near_secondary).is_none());
+        assert_eq!(l[0].full.distance_sq(near_secondary), 427_241);
+        assert_eq!(l[1].full.distance_sq(near_secondary), 227_529);
+        assert!(!l.nearest(near_secondary).unwrap().primary);
     }
 
     #[test]
