@@ -169,7 +169,9 @@ struct Cache {
 
 impl Cache {
     fn new() -> Self {
-        Self { slots: Mutex::new(std::array::from_fn(|_| None)) }
+        Self {
+            slots: Mutex::new(std::array::from_fn(|_| None)),
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, [Option<Event>; EventKind::COUNT]> {
@@ -245,7 +247,12 @@ impl Bus {
         let cache = Arc::new(Cache::new());
         let stats = Arc::new(Stats::default());
         let tap = spawn_tap(rx, cache.clone(), stats.clone());
-        Self { tx, cache, stats, tap }
+        Self {
+            tx,
+            cache,
+            stats,
+            tap,
+        }
     }
 
     /// The raw sender, for subsystems that only need to publish.
@@ -341,7 +348,13 @@ impl Subscription {
             (Some(cache), true) => cache.snapshot().into(),
             _ => VecDeque::new(),
         };
-        Self { rx, cache, mask: u32::MAX, pending, lagged: 0 }
+        Self {
+            rx,
+            cache,
+            mask: u32::MAX,
+            pending,
+            lagged: 0,
+        }
     }
 
     /// Only deliver events of these kinds.
@@ -365,8 +378,12 @@ impl Subscription {
         self.lagged += missed;
         if let Some(cache) = &self.cache {
             let mask = self.mask;
-            self.pending
-                .extend(cache.snapshot().into_iter().filter(|e| mask & e.kind().bit() != 0));
+            self.pending.extend(
+                cache
+                    .snapshot()
+                    .into_iter()
+                    .filter(|e| mask & e.kind().bit() != 0),
+            );
         }
     }
 
@@ -454,7 +471,12 @@ mod tests {
         let bus = Bus::new();
         bus.publish(Event::Brightness(Some(50)));
         bus.publish(Event::Brightness(Some(60)));
-        wait_until(|| matches!(bus.latest(EventKind::Brightness), Some(Event::Brightness(Some(60)))));
+        wait_until(|| {
+            matches!(
+                bus.latest(EventKind::Brightness),
+                Some(Event::Brightness(Some(60)))
+            )
+        });
 
         let mut sub = bus.subscription_with_state();
         assert!(matches!(sub.try_recv(), Some(Event::Brightness(Some(60)))));
@@ -470,7 +492,10 @@ mod tests {
         let raw = bus.sender(); // what subsystems like the network watcher hold
         let _ = raw.send(Event::Theme { light: true });
         wait_until(|| bus.latest(EventKind::Theme).is_some());
-        assert!(matches!(bus.latest(EventKind::Theme), Some(Event::Theme { light: true })));
+        assert!(matches!(
+            bus.latest(EventKind::Theme),
+            Some(Event::Theme { light: true })
+        ));
     }
 
     #[test]
@@ -485,7 +510,9 @@ mod tests {
         }
         let events = sub.drain();
         assert!(sub.lagged() > 0);
-        assert!(events.iter().any(|e| matches!(e, Event::Theme { light: true })));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, Event::Theme { light: true })));
     }
 
     #[test]

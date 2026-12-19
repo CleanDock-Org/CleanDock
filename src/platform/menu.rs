@@ -119,7 +119,11 @@ impl<T> Action<T> {
 enum Item<T> {
     Action(Action<T>),
     Separator,
-    Submenu { label: String, enabled: bool, items: Vec<Item<T>> },
+    Submenu {
+        label: String,
+        enabled: bool,
+        items: Vec<Item<T>>,
+    },
 }
 
 pub struct Menu<T> {
@@ -173,13 +177,26 @@ impl<T> Menu<T> {
     pub fn submenu(self, label: impl Into<String>, menu: Menu<T>) -> Self {
         self.submenu_enabled(label, true, menu)
     }
-    pub fn submenu_enabled(mut self, label: impl Into<String>, enabled: bool, menu: Menu<T>) -> Self {
-        self.items.push(Item::Submenu { label: label.into(), enabled, items: menu.items });
+    pub fn submenu_enabled(
+        mut self,
+        label: impl Into<String>,
+        enabled: bool,
+        menu: Menu<T>,
+    ) -> Self {
+        self.items.push(Item::Submenu {
+            label: label.into(),
+            enabled,
+            items: menu.items,
+        });
         self
     }
     /// Appends `f(self)` only when `cond` holds, so conditional entries don't break the chain.
     pub fn when(self, cond: bool, f: impl FnOnce(Self) -> Self) -> Self {
-        if cond { f(self) } else { self }
+        if cond {
+            f(self)
+        } else {
+            self
+        }
     }
 
     /// Shows the menu and blocks until it closes. Returns the chosen value, or
@@ -204,12 +221,18 @@ impl<T> Menu<T> {
                     let _ = GetCursorPos(&mut pt);
                     (pt.x, pt.y - gap, TPM_BOTTOMALIGN | TPM_CENTERALIGN, None)
                 }
-                Placement::AboveRect(r) => {
-                    ((r.left + r.right) / 2, r.top, TPM_BOTTOMALIGN | TPM_CENTERALIGN, Some(r))
-                }
-                Placement::BelowRect(r) => {
-                    ((r.left + r.right) / 2, r.bottom, TPM_TOPALIGN | TPM_CENTERALIGN, Some(r))
-                }
+                Placement::AboveRect(r) => (
+                    (r.left + r.right) / 2,
+                    r.top,
+                    TPM_BOTTOMALIGN | TPM_CENTERALIGN,
+                    Some(r),
+                ),
+                Placement::BelowRect(r) => (
+                    (r.left + r.right) / 2,
+                    r.bottom,
+                    TPM_TOPALIGN | TPM_CENTERALIGN,
+                    Some(r),
+                ),
             };
             let mut flags = align | TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_WORKAREA;
             if (GetWindowLongW(owner, GWL_EXSTYLE) as u32) & WS_EX_LAYOUTRTL.0 != 0 {
@@ -266,10 +289,18 @@ fn normalize<T>(items: Vec<Item<T>>) -> Vec<Item<T>> {
                     out.push(Item::Separator);
                 }
             }
-            Item::Submenu { label, enabled, items } => {
+            Item::Submenu {
+                label,
+                enabled,
+                items,
+            } => {
                 let items = normalize(items);
                 if !items.is_empty() {
-                    out.push(Item::Submenu { label, enabled, items });
+                    out.push(Item::Submenu {
+                        label,
+                        enabled,
+                        items,
+                    });
                 }
             }
             action => out.push(action),
@@ -324,8 +355,14 @@ unsafe fn build<T>(items: Vec<Item<T>>, values: &mut Vec<T>) -> Option<OwnedMenu
                 info.fMask = MIIM_FTYPE;
                 info.fType = MFT_SEPARATOR;
             }
-            Item::Submenu { label, enabled, items } => {
-                let Some(sub) = build(items, values) else { continue };
+            Item::Submenu {
+                label,
+                enabled,
+                items,
+            } => {
+                let Some(sub) = build(items, values) else {
+                    continue;
+                };
                 text = wide(&label);
                 info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU;
                 info.fType = MFT_STRING;
@@ -344,7 +381,11 @@ unsafe fn build<T>(items: Vec<Item<T>>, values: &mut Vec<T>) -> Option<OwnedMenu
                 pushed = true;
 
                 info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_STRING;
-                info.fType = if a.check == Check::Radio { MFT_STRING | MFT_RADIOCHECK } else { MFT_STRING };
+                info.fType = if a.check == Check::Radio {
+                    MFT_STRING | MFT_RADIOCHECK
+                } else {
+                    MFT_STRING
+                };
                 info.fState = if a.enabled { MFS_ENABLED } else { MFS_DISABLED };
                 if a.check != Check::None {
                     info.fState |= MFS_CHECKED;
@@ -405,8 +446,12 @@ pub fn follow_system_theme() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
         type RtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
-        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else { return };
-        let Some(rtl) = GetProcAddress(ntdll, s!("RtlGetVersion")) else { return };
+        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else {
+            return;
+        };
+        let Some(rtl) = GetProcAddress(ntdll, s!("RtlGetVersion")) else {
+            return;
+        };
         let rtl: RtlGetVersion = std::mem::transmute(rtl);
         let mut version = OSVERSIONINFOW {
             dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
@@ -415,7 +460,8 @@ pub fn follow_system_theme() {
         if rtl(&mut version) != 0 || version.dwBuildNumber < 18362 {
             return;
         }
-        let Ok(uxtheme) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else {
+        let Ok(uxtheme) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
+        else {
             return;
         };
         let (Some(set_mode), Some(flush)) = (
@@ -443,7 +489,9 @@ mod tests {
             .map(|i| match i {
                 Item::Action(a) => a.label.clone(),
                 Item::Separator => "-".into(),
-                Item::Submenu { label, items, .. } => format!("{label}[{}]", labels(items).join(",")),
+                Item::Submenu { label, items, .. } => {
+                    format!("{label}[{}]", labels(items).join(","))
+                }
             })
             .collect()
     }

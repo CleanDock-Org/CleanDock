@@ -23,12 +23,7 @@
 //! `windows` features: `Win32_Foundation`, `Win32_System_Registry`,
 //! `Win32_System_Threading`.
 use crate::bus::Event;
-use std::{
-    ffi::c_void,
-    mem::size_of,
-    sync::Arc,
-    thread::JoinHandle,
-};
+use std::{ffi::c_void, mem::size_of, sync::Arc, thread::JoinHandle};
 use tokio::sync::broadcast::Sender;
 use windows::{
     core::{w, PCWSTR},
@@ -100,7 +95,13 @@ impl Key {
     fn open() -> Option<Self> {
         let mut key = HKEY::default();
         let result = unsafe {
-            RegOpenKeyExW(HKEY_CURRENT_USER, personalize_key(), 0, KEY_NOTIFY | KEY_READ, &mut key)
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                personalize_key(),
+                0,
+                KEY_NOTIFY | KEY_READ,
+                &mut key,
+            )
         };
         if result == ERROR_SUCCESS {
             Some(Self(key))
@@ -116,13 +117,7 @@ impl Key {
     /// Arms a one-shot notification that signals `event` on the next value change.
     fn arm(&self, event: &OwnedEvent) -> bool {
         let result = unsafe {
-            RegNotifyChangeKeyValue(
-                self.0,
-                false,
-                REG_NOTIFY_CHANGE_LAST_SET,
-                event.0,
-                true,
-            )
+            RegNotifyChangeKeyValue(self.0, false, REG_NOTIFY_CHANGE_LAST_SET, event.0, true)
         };
         result == ERROR_SUCCESS
     }
@@ -223,7 +218,10 @@ pub fn spawn_with(bus: Sender<Event>, source: Source) -> Option<ThemeWatcher> {
             .spawn(move || watch(bus, source, &stop))
             .ok()?
     };
-    Some(ThemeWatcher { stop, thread: Some(thread) })
+    Some(ThemeWatcher {
+        stop,
+        thread: Some(thread),
+    })
 }
 
 /// Publishes `light` if it differs from the last value that went out.
@@ -234,7 +232,9 @@ fn publish(bus: &Sender<Event>, last: &mut Option<bool>, light: bool) {
 }
 
 fn watch(bus: Sender<Event>, source: Source, stop: &OwnedEvent) {
-    let Some(notify) = OwnedEvent::new(false) else { return }; // auto-reset
+    let Some(notify) = OwnedEvent::new(false) else {
+        return;
+    }; // auto-reset
     let mut last: Option<bool> = None;
 
     loop {
@@ -292,8 +292,14 @@ mod tests {
     #[test]
     fn value_names() {
         unsafe {
-            assert_eq!(Source::Apps.value_name().to_string().unwrap(), "AppsUseLightTheme");
-            assert_eq!(Source::System.value_name().to_string().unwrap(), "SystemUsesLightTheme");
+            assert_eq!(
+                Source::Apps.value_name().to_string().unwrap(),
+                "AppsUseLightTheme"
+            );
+            assert_eq!(
+                Source::System.value_name().to_string().unwrap(),
+                "SystemUsesLightTheme"
+            );
         }
     }
 

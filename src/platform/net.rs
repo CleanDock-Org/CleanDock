@@ -41,8 +41,8 @@ use windows::{
         Foundation::HANDLE,
         NetworkManagement::{
             IpHelper::{
-                CancelMibChangeNotify2, NotifyIpInterfaceChange, NotifyNetworkConnectivityHintChange,
-                MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
+                CancelMibChangeNotify2, NotifyIpInterfaceChange,
+                NotifyNetworkConnectivityHintChange, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
             },
             WiFi::*,
         },
@@ -145,13 +145,23 @@ impl IpSubscriptions {
         let mut handles = Vec::new();
 
         let mut h = HANDLE::default();
-        if NotifyIpInterfaceChange(ADDRESS_FAMILY(0), Some(on_interface_change), Some(ctx), false, &mut h).0 == 0 {
+        if NotifyIpInterfaceChange(
+            ADDRESS_FAMILY(0),
+            Some(on_interface_change),
+            Some(ctx),
+            false,
+            &mut h,
+        )
+        .0 == 0
+        {
             handles.push(h);
         }
         // Fires when internet reachability changes (e.g. captive portal, cable
         // pulled upstream). Not available before Windows 10 2004; that's fine.
         let mut h = HANDLE::default();
-        if NotifyNetworkConnectivityHintChange(Some(on_hint_change), Some(ctx), false, &mut h).0 == 0 {
+        if NotifyNetworkConnectivityHintChange(Some(on_hint_change), Some(ctx), false, &mut h).0
+            == 0
+        {
             handles.push(h);
         }
         Self(handles)
@@ -217,7 +227,11 @@ impl WlanClient {
             None,
             None,
         ) == 0;
-        Some(Self { handle, notifying, _wake: wake.clone() })
+        Some(Self {
+            handle,
+            notifying,
+            _wake: wake.clone(),
+        })
     }
 
     /// The strongest connected Wi-Fi connection, if any.
@@ -226,7 +240,11 @@ impl WlanClient {
         let rc = WlanEnumInterfaces(self.handle, None, &mut list);
         if rc != 0 || list.is_null() {
             // ERROR_INVALID_HANDLE (6) / ERROR_SERVICE_NOT_ACTIVE (1062)
-            return Err(if rc == 6 || rc == 1062 { WlanError::Stale } else { WlanError::Other });
+            return Err(if rc == 6 || rc == 1062 {
+                WlanError::Stale
+            } else {
+                WlanError::Other
+            });
         }
         let list = WlanBuf(list);
         let interfaces = std::slice::from_raw_parts(
@@ -307,7 +325,12 @@ struct Probe {
 
 impl Probe {
     fn new(wake: Arc<Wake>) -> Self {
-        Self { wake, nlm: None, wlan: None, next_wlan_attempt: Instant::now() }
+        Self {
+            wake,
+            nlm: None,
+            wlan: None,
+            next_wlan_attempt: Instant::now(),
+        }
     }
 
     /// True while some data can only be refreshed by polling.
@@ -318,8 +341,12 @@ impl Probe {
     fn internet(&mut self) -> bool {
         unsafe {
             if self.nlm.is_none() {
-                self.nlm =
-                    CoCreateInstance::<_, INetworkListManager>(&NetworkListManager, None, CLSCTX_ALL).ok();
+                self.nlm = CoCreateInstance::<_, INetworkListManager>(
+                    &NetworkListManager,
+                    None,
+                    CLSCTX_ALL,
+                )
+                .ok();
             }
             match self.nlm.as_ref().map(|nlm| nlm.GetConnectivity()) {
                 Some(Ok(c)) => {
@@ -401,7 +428,10 @@ fn run(bus: Sender<Event>) {
 
     loop {
         let state = probe.query();
-        if last_sent.as_ref().map_or(true, |prev| significant(prev, &state)) {
+        if last_sent
+            .as_ref()
+            .map_or(true, |prev| significant(prev, &state))
+        {
             // A failed send just means nobody is listening yet; keep the old
             // baseline so the next wake-up retries.
             if bus.send(Event::Net(state.clone())).is_ok() {
@@ -418,7 +448,11 @@ fn run(bus: Sender<Event>) {
             orphaned_since = None;
         }
 
-        let poll = if ip.complete() && !probe.needs_fast_poll() { EVENT_POLL } else { FALLBACK_POLL };
+        let poll = if ip.complete() && !probe.needs_fast_poll() {
+            EVENT_POLL
+        } else {
+            FALLBACK_POLL
+        };
         match rx.recv_timeout(poll) {
             Ok(()) => debounce(&rx),
             Err(RecvTimeoutError::Timeout) => {}
@@ -457,8 +491,14 @@ mod tests {
         assert!(significant(&base, &state(true, Some("Cafe"), 70)));
         assert!(significant(&base, &state(true, None, 0)));
         // Signal appearing/disappearing counts even when tiny.
-        assert!(significant(&state(true, Some("X"), 0), &state(true, Some("X"), 1)));
-        assert!(significant(&state(true, Some("X"), 2), &state(true, Some("X"), 0)));
+        assert!(significant(
+            &state(true, Some("X"), 0),
+            &state(true, Some("X"), 1)
+        ));
+        assert!(significant(
+            &state(true, Some("X"), 2),
+            &state(true, Some("X"), 0)
+        ));
     }
 
     #[test]

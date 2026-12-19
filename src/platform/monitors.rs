@@ -24,7 +24,7 @@ use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     UI::{
-      HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+        HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         WindowsAndMessaging::GetCursorPos,
     },
 };
@@ -63,7 +63,10 @@ impl RectExt for RECT {
         self.width() <= 0 || self.height() <= 0
     }
     fn center(&self) -> POINT {
-        POINT { x: self.left + self.width() / 2, y: self.top + self.height() / 2 }
+        POINT {
+            x: self.left + self.width() / 2,
+            y: self.top + self.height() / 2,
+        }
     }
     fn contains(&self, p: POINT) -> bool {
         p.x >= self.left && p.x < self.right && p.y >= self.top && p.y < self.bottom
@@ -96,9 +99,22 @@ impl RectExt for RECT {
     }
     fn clamp_into(&self, b: &RECT) -> RECT {
         let (w, h) = (self.width(), self.height());
-        let left = if w >= b.width() { b.left } else { self.left.clamp(b.left, b.right - w) };
-        let top = if h >= b.height() { b.top } else { self.top.clamp(b.top, b.bottom - h) };
-        RECT { left, top, right: left + w, bottom: top + h }
+        let left = if w >= b.width() {
+            b.left
+        } else {
+            self.left.clamp(b.left, b.right - w)
+        };
+        let top = if h >= b.height() {
+            b.top
+        } else {
+            self.top.clamp(b.top, b.bottom - h)
+        };
+        RECT {
+            left,
+            top,
+            right: left + w,
+            bottom: top + h,
+        }
     }
 }
 
@@ -185,14 +201,22 @@ impl Mon {
     }
 
     pub fn primary_monitor() -> Option<Self> {
-        Self::at_point(POINT { x: 0, y: 0 }).filter(|m| m.primary).or_else(|| {
-            Self::from_handle(unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) })
-        })
+        Self::at_point(POINT { x: 0, y: 0 })
+            .filter(|m| m.primary)
+            .or_else(|| {
+                Self::from_handle(unsafe {
+                    MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY)
+                })
+            })
     }
 
     /// GDI device name, e.g. `\\.\DISPLAY1`. Stable across resolution changes.
     pub fn name(&self) -> String {
-        let n = self.device.iter().position(|&c| c == 0).unwrap_or(self.device.len());
+        let n = self
+            .device
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(self.device.len());
         String::from_utf16_lossy(&self.device[..n])
     }
 
@@ -221,11 +245,16 @@ impl Mon {
     /// reserved, e.g. an auto-hidden taskbar or a secondary monitor without one.
     pub fn taskbar_edge(&self) -> Option<Edge> {
         let i = self.insets();
-        [(Edge::Bottom, i.bottom), (Edge::Top, i.top), (Edge::Left, i.left), (Edge::Right, i.right)]
-            .into_iter()
-            .filter(|&(_, size)| size > 0)
-            .max_by_key(|&(_, size)| size)
-            .map(|(edge, _)| edge)
+        [
+            (Edge::Bottom, i.bottom),
+            (Edge::Top, i.top),
+            (Edge::Left, i.left),
+            (Edge::Right, i.right),
+        ]
+        .into_iter()
+        .filter(|&(_, size)| size > 0)
+        .max_by_key(|&(_, size)| size)
+        .map(|(edge, _)| edge)
     }
 }
 
@@ -266,7 +295,10 @@ impl Layout {
     }
 
     pub fn primary(&self) -> Option<&Mon> {
-        self.monitors.iter().find(|m| m.primary).or_else(|| self.monitors.first())
+        self.monitors
+            .iter()
+            .find(|m| m.primary)
+            .or_else(|| self.monitors.first())
     }
 
     /// Monitor whose area contains `p`, if any (no nearest-fallback).
@@ -291,12 +323,17 @@ impl Layout {
     }
 
     pub fn by_name(&self, device: &str) -> Option<&Mon> {
-        self.monitors.iter().find(|m| m.name().eq_ignore_ascii_case(device))
+        self.monitors
+            .iter()
+            .find(|m| m.name().eq_ignore_ascii_case(device))
     }
 
     /// Bounding box of every monitor (the virtual desktop).
     pub fn virtual_bounds(&self) -> Option<RECT> {
-        self.monitors.iter().map(|m| m.full).reduce(|a, b| a.union(&b))
+        self.monitors
+            .iter()
+            .map(|m| m.full)
+            .reduce(|a, b| a.union(&b))
     }
 
     /// Moves `r` onto the work area of the monitor it mostly occupies.
@@ -316,9 +353,16 @@ impl Layout {
         };
         for m in &self.monitors {
             for v in [
-                m.full.left, m.full.top, m.full.right, m.full.bottom,
-                m.work.left, m.work.top, m.work.right, m.work.bottom,
-                m.dpi as i32, m.primary as i32,
+                m.full.left,
+                m.full.top,
+                m.full.right,
+                m.full.bottom,
+                m.work.left,
+                m.work.top,
+                m.work.right,
+                m.work.bottom,
+                m.dpi as i32,
+                m.primary as i32,
             ] {
                 eat(&v.to_le_bytes());
             }
@@ -356,7 +400,12 @@ mod tests {
     use super::*;
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
-        RECT { left, top, right, bottom }
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
     }
 
     fn mon(full: RECT, work: RECT, primary: bool, name: &str) -> Mon {
@@ -364,14 +413,31 @@ mod tests {
         for (slot, c) in device.iter_mut().zip(name.encode_utf16()) {
             *slot = c;
         }
-        Mon { work, full, primary, handle: HMONITOR::default(), dpi: 96, device }
+        Mon {
+            work,
+            full,
+            primary,
+            handle: HMONITOR::default(),
+            dpi: 96,
+            device,
+        }
     }
 
     /// Primary 1920x1080 with a 48px bottom taskbar, secondary to its left.
     fn two_monitors() -> Layout {
         let mut v = vec![
-            mon(rect(-1280, 0, 0, 1024), rect(-1280, 0, 0, 1024), false, "\\\\.\\DISPLAY2"),
-            mon(rect(0, 0, 1920, 1080), rect(0, 0, 1920, 1032), true, "\\\\.\\DISPLAY1"),
+            mon(
+                rect(-1280, 0, 0, 1024),
+                rect(-1280, 0, 0, 1024),
+                false,
+                "\\\\.\\DISPLAY2",
+            ),
+            mon(
+                rect(0, 0, 1920, 1080),
+                rect(0, 0, 1920, 1032),
+                true,
+                "\\\\.\\DISPLAY1",
+            ),
         ];
         sort(&mut v);
         Layout { monitors: v }
@@ -383,12 +449,20 @@ mod tests {
         assert!(l[0].primary);
         assert_eq!(l[1].full.left, -1280);
         let mut v = vec![
-            mon(rect(1920, 0, 3840, 1080), rect(1920, 0, 3840, 1080), false, "c"),
+            mon(
+                rect(1920, 0, 3840, 1080),
+                rect(1920, 0, 3840, 1080),
+                false,
+                "c",
+            ),
             mon(rect(-1920, 0, 0, 1080), rect(-1920, 0, 0, 1080), false, "a"),
             mon(rect(0, 0, 1920, 1080), rect(0, 0, 1920, 1080), true, "b"),
         ];
         sort(&mut v);
-        assert_eq!(v.iter().map(|m| m.name()).collect::<Vec<_>>(), ["b", "a", "c"]);
+        assert_eq!(
+            v.iter().map(|m| m.name()).collect::<Vec<_>>(),
+            ["b", "a", "c"]
+        );
     }
 
     #[test]
@@ -398,7 +472,10 @@ mod tests {
         assert_eq!(r.center(), POINT { x: 60, y: 45 });
         assert!(r.contains(POINT { x: 10, y: 20 }));
         assert!(!r.contains(POINT { x: 110, y: 20 })); // right edge is exclusive
-        assert_eq!(r.intersection(&rect(100, 60, 200, 200)), Some(rect(100, 60, 110, 70)));
+        assert_eq!(
+            r.intersection(&rect(100, 60, 200, 200)),
+            Some(rect(100, 60, 110, 70))
+        );
         assert_eq!(r.intersection(&rect(110, 0, 200, 200)), None); // touching only
         assert_eq!(r.union(&rect(0, 0, 5, 5)), rect(0, 0, 110, 70));
     }
@@ -407,13 +484,22 @@ mod tests {
     fn clamp_moves_but_never_resizes() {
         let work = rect(0, 0, 1920, 1032);
         // Hanging off the bottom-right corner:
-        assert_eq!(rect(1800, 1000, 2000, 1100).clamp_into(&work), rect(1720, 932, 1920, 1032));
+        assert_eq!(
+            rect(1800, 1000, 2000, 1100).clamp_into(&work),
+            rect(1720, 932, 1920, 1032)
+        );
         // Off the top-left:
-        assert_eq!(rect(-50, -10, 50, 40).clamp_into(&work), rect(0, 0, 100, 50));
+        assert_eq!(
+            rect(-50, -10, 50, 40).clamp_into(&work),
+            rect(0, 0, 100, 50)
+        );
         // Already inside: untouched.
         assert_eq!(rect(10, 10, 60, 60).clamp_into(&work), rect(10, 10, 60, 60));
         // Larger than the bounds: pinned to top-left.
-        assert_eq!(rect(500, 500, 2500, 1700).clamp_into(&work), rect(0, 0, 2000, 1200));
+        assert_eq!(
+            rect(500, 500, 2500, 1700).clamp_into(&work),
+            rect(0, 0, 2000, 1200)
+        );
     }
 
     #[test]
@@ -440,7 +526,13 @@ mod tests {
     #[test]
     fn taskbar_edge_and_insets() {
         let l = two_monitors();
-        assert_eq!(l[0].insets(), Insets { bottom: 48, ..Default::default() });
+        assert_eq!(
+            l[0].insets(),
+            Insets {
+                bottom: 48,
+                ..Default::default()
+            }
+        );
         assert_eq!(l[0].taskbar_edge(), Some(Edge::Bottom));
         assert_eq!(l[1].taskbar_edge(), None);
     }

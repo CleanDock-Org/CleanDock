@@ -253,7 +253,11 @@ struct Ctl {
 }
 impl Default for Ctl {
     fn default() -> Self {
-        Self { toggle: false, play: true, pause: true }
+        Self {
+            toggle: false,
+            play: true,
+            pause: true,
+        }
     }
 }
 
@@ -302,7 +306,11 @@ fn source_id(session: &Session) -> String {
 }
 
 fn is_playing(session: &Session) -> bool {
-    session.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).ok() == Some(Status::Playing)
+    session
+        .GetPlaybackInfo()
+        .and_then(|i| i.PlaybackStatus())
+        .ok()
+        == Some(Status::Playing)
 }
 
 enum Msg {
@@ -387,7 +395,8 @@ impl Worker {
             if self.identities.len() >= MAX_CACHED_IDENTITIES {
                 self.identities.clear();
             }
-            self.identities.insert(id.to_owned(), Identity::resolve(id.to_owned()));
+            self.identities
+                .insert(id.to_owned(), Identity::resolve(id.to_owned()));
         }
         self.identities[id].clone()
     }
@@ -399,7 +408,9 @@ impl Worker {
             return None;
         }
         let text = |r: Result<windows::core::HSTRING>| {
-            r.map(|s| s.to_string_lossy()).ok().filter(|s| !s.trim().is_empty())
+            r.map(|s| s.to_string_lossy())
+                .ok()
+                .filter(|s| !s.trim().is_empty())
         };
         let artist = text(properties.Artist())
             .or_else(|| text(properties.AlbumArtist()))
@@ -407,10 +418,15 @@ impl Worker {
 
         let source = self.identity(&source_id(session));
         let playback = session.GetPlaybackInfo().ok();
-        let playing = playback.as_ref().and_then(|p| p.PlaybackStatus().ok()) == Some(Status::Playing);
+        let playing =
+            playback.as_ref().and_then(|p| p.PlaybackStatus().ok()) == Some(Status::Playing);
         let controls = playback.as_ref().and_then(|p| p.Controls().ok());
-        let can_previous = controls.as_ref().is_none_or(|c| c.IsPreviousEnabled().unwrap_or(true));
-        let can_next = controls.as_ref().is_none_or(|c| c.IsNextEnabled().unwrap_or(true));
+        let can_previous = controls
+            .as_ref()
+            .is_none_or(|c| c.IsPreviousEnabled().unwrap_or(true));
+        let can_next = controls
+            .as_ref()
+            .is_none_or(|c| c.IsNextEnabled().unwrap_or(true));
         let can_play_pause = controls.as_ref().is_none_or(|c| {
             c.IsPlayPauseToggleEnabled().unwrap_or(false)
                 || if playing {
@@ -456,7 +472,11 @@ impl Worker {
         if id.is_empty() {
             return self.manager.GetCurrentSession().ok();
         }
-        self.manager.GetSessions().ok()?.into_iter().find(|s| source_id(s) == id)
+        self.manager
+            .GetSessions()
+            .ok()?
+            .into_iter()
+            .find(|s| source_id(s) == id)
     }
 
     fn execute(&self, command: Command) {
@@ -585,7 +605,11 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>, mut out: Outbox) {
         let mut shutdown = false;
 
         if !first {
-            let timeout = if out.has_pending() { DELIVERY_RETRY } else { SAFETY_REFRESH };
+            let timeout = if out.has_pending() {
+                DELIVERY_RETRY
+            } else {
+                SAFETY_REFRESH
+            };
             match rx.recv_timeout(timeout) {
                 Ok(m) => {
                     absorb(m, &mut commands, &mut shutdown);
@@ -628,7 +652,11 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>, mut out: Outbox) {
             break;
         }
 
-        let alive = if refresh { out.offer(worker.refresh()) } else { out.flush() };
+        let alive = if refresh {
+            out.offer(worker.refresh())
+        } else {
+            out.flush()
+        };
         if !alive {
             break;
         }
@@ -636,9 +664,7 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>, mut out: Outbox) {
     // `worker`, `_manager_subs` drop here (unsubscribing), then `_com`.
 }
 
-pub fn spawn(
-    ctx: eframe::egui::Context,
-) -> (Sender<Command>, Receiver<Option<NowPlaying>>) {
+pub fn spawn(ctx: eframe::egui::Context) -> (Sender<Command>, Receiver<Option<NowPlaying>>) {
     let (tx, public_commands) = mpsc::channel::<Command>();
     let (updates, rx) = mpsc::sync_channel(1);
     let (msg_tx, msg_rx) = mpsc::channel::<Msg>();
@@ -663,7 +689,12 @@ pub fn spawn(
             run(
                 msg_rx,
                 msg_tx,
-                Outbox { updates, ctx, delivered: None, pending: None },
+                Outbox {
+                    updates,
+                    ctx,
+                    delivered: None,
+                    pending: None,
+                },
             )
         })
         .expect("failed to spawn media thread");
@@ -714,15 +745,24 @@ mod tests {
 
     #[test]
     fn known_sources_match_full_paths_and_reject_lookalikes() {
-        assert_eq!(known_source("C:\\Program Files\\VideoLAN\\VLC\\vlc.exe").map(|k| k.0), Some("VLC"));
-        assert_eq!(known_source("AppleInc.iTunes_nzyj5cx40ttqa!iTunes").map(|k| k.0), Some("iTunes"));
+        assert_eq!(
+            known_source("C:\\Program Files\\VideoLAN\\VLC\\vlc.exe").map(|k| k.0),
+            Some("VLC")
+        );
+        assert_eq!(
+            known_source("AppleInc.iTunes_nzyj5cx40ttqa!iTunes").map(|k| k.0),
+            Some("iTunes")
+        );
         assert!(known_source("my-chrome-clone").is_none());
         assert!(known_source("").is_none());
     }
 
     #[test]
     fn unknown_package_ids_never_become_display_names() {
-        assert_eq!(fallback_source_name("Some.Vendor.App_abc123!App"), "Media player");
+        assert_eq!(
+            fallback_source_name("Some.Vendor.App_abc123!App"),
+            "Media player"
+        );
     }
 
     #[test]
@@ -739,13 +779,27 @@ mod tests {
 
     #[test]
     fn toggle_only_players_get_toggle() {
-        let toggle_only = Ctl { toggle: true, play: false, pause: false };
-        assert_eq!(plan(Action::Play, Some(false), toggle_only), Some(Op::Toggle));
-        assert_eq!(plan(Action::Pause, Some(true), toggle_only), Some(Op::Toggle));
+        let toggle_only = Ctl {
+            toggle: true,
+            play: false,
+            pause: false,
+        };
+        assert_eq!(
+            plan(Action::Play, Some(false), toggle_only),
+            Some(Op::Toggle)
+        );
+        assert_eq!(
+            plan(Action::Pause, Some(true), toggle_only),
+            Some(Op::Toggle)
+        );
         // Without a known state, toggling could invert the user's intent.
         assert_eq!(plan(Action::Play, None, toggle_only), Some(Op::Play));
         // Players with real play/pause keep using them even if toggle exists.
-        let both = Ctl { toggle: true, play: true, pause: true };
+        let both = Ctl {
+            toggle: true,
+            play: true,
+            pause: true,
+        };
         assert_eq!(plan(Action::Play, Some(false), both), Some(Op::Play));
     }
 
