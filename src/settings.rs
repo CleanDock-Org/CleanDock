@@ -413,7 +413,11 @@ impl Settings {
         self.dock_style == DockStyle::Modern && self.liquid_glass
     }
     pub fn effective_roundness(&self) -> u8 {
-        if self.dock_style == DockStyle::Classic { 12 } else { self.dock_roundness }
+        if self.dock_style == DockStyle::Classic {
+            12
+        } else {
+            self.dock_roundness
+        }
     }
 
     pub fn edge_suppression_enabled(&self) -> bool {

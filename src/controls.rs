@@ -876,13 +876,14 @@ fn transport_button(
     let painter = ui.painter();
     let hot = enabled && response.hovered();
     let (fill, foreground) = if !enabled {
-        (
-            Color32::TRANSPARENT,
-            palette.muted.gamma_multiply(0.45),
-        )
+        (Color32::TRANSPARENT, palette.muted.gamma_multiply(0.45))
     } else if primary {
         (
-            if hot { palette.border } else { Color32::TRANSPARENT },
+            if hot {
+                palette.border
+            } else {
+                Color32::TRANSPARENT
+            },
             palette.text,
         )
     } else {
@@ -933,8 +934,20 @@ pub fn media_strip(
     let mut child = sub_ui(ui, rect);
     let painter = child.painter();
     let radius = (rect.height() * 0.45).min(20.0);
-    painter.rect_filled(rect, radius, if light { Color32::from_rgb(242, 242, 247) } else { Color32::from_rgb(44, 44, 48) });
-    painter.rect_stroke(rect, radius, Stroke::new(0.7, palette.border.gamma_multiply(0.65)));
+    painter.rect_filled(
+        rect,
+        radius,
+        if light {
+            Color32::from_rgb(242, 242, 247)
+        } else {
+            Color32::from_rgb(44, 44, 48)
+        },
+    );
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(0.7, palette.border.gamma_multiply(0.65)),
+    );
 
     let title = media
         .title
@@ -1084,7 +1097,6 @@ impl QuickLayout {
             vec2(27.0, 27.0),
         )
     }
-
 }
 
 /// Draw the control center. When `rect` is shorter than [`QUICK_HEIGHT`] the
@@ -1232,22 +1244,60 @@ fn quick_tiles(
     }
     use crate::platform::native_quick::Switch;
     for (col, id, icon, name, which, status, settings_uri) in [
-        (0, "plane", Icon::Airplane, "Airplane mode", Switch::Airplane, state.native_switches.airplane, uri::AIRPLANE),
-        (1, "night", Icon::Moon, "Night light", Switch::NightLight, state.native_switches.night_light, uri::NIGHT_LIGHT),
+        (
+            0,
+            "plane",
+            Icon::Airplane,
+            "Airplane mode",
+            Switch::Airplane,
+            state.native_switches.airplane,
+            uri::AIRPLANE,
+        ),
+        (
+            1,
+            "night",
+            Icon::Moon,
+            "Night light",
+            Switch::NightLight,
+            state.native_switches.night_light,
+            uri::NIGHT_LIGHT,
+        ),
     ] {
         let rect = l.tile_rect(col, 1);
         let busy = state.native_switches.pending.is_some();
-        let subtitle = if busy { "Waiting for Windows" } else { match status {
-            Some(true) => "On", Some(false) => "Off", None => "Right-click for settings",
-        }};
+        let subtitle = if busy {
+            "Waiting for Windows"
+        } else {
+            match status {
+                Some(true) => "On",
+                Some(false) => "Off",
+                None => "Right-click for settings",
+            }
+        };
         let mut intents = Vec::new();
-        tile(ui, rect, p, Tile {
-            id, icon, name, subtitle, active: status == Some(true),
-            main: Command::ToggleNative(which), details: None,
-        }, &mut intents);
+        tile(
+            ui,
+            rect,
+            p,
+            Tile {
+                id,
+                icon,
+                name,
+                subtitle,
+                active: status == Some(true),
+                main: Command::ToggleNative(which),
+                details: None,
+            },
+            &mut intents,
+        );
         if !busy {
             out.extend(intents);
-            if ui.input(|i| i.pointer.secondary_clicked() && i.pointer.interact_pos().is_some_and(|pos| rect.contains(pos))) {
+            if ui.input(|i| {
+                i.pointer.secondary_clicked()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|pos| rect.contains(pos))
+            }) {
                 out.push(Command::Uri(settings_uri));
             }
         }
@@ -1294,7 +1344,14 @@ fn quick_sliders(
         let top = l.slider_top(row);
         let card = Rect::from_min_size(pos2(l.x - 3.0, top - 25.0), vec2(l.w + 6.0, 67.0));
         ui.painter().rect_filled(card, 15.0, p.tile);
-        text(ui.painter(), pos2(l.x + 9.0, top - 13.0), Align2::LEFT_CENTER, title, 13.0, p.text);
+        text(
+            ui.painter(),
+            pos2(l.x + 9.0, top - 13.0),
+            Align2::LEFT_CENTER,
+            title,
+            13.0,
+            p.text,
+        );
     }
     // Brightness
     glyph(
@@ -1414,7 +1471,12 @@ fn updates_ui(
 ) {
     ui.vertical_centered(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-        settings_app_icon(ui.painter(), r, p.text == Color32::BLACK, settings.icon_shape);
+        settings_app_icon(
+            ui.painter(),
+            r,
+            p.text == Color32::BLACK,
+            settings.icon_shape,
+        );
         ui.label(RichText::new("CleanDock").size(23.0).strong().color(p.text));
     });
     ui.label(
@@ -1662,13 +1724,28 @@ fn about_tab(ui: &mut Ui, p: Palette, out: &mut Vec<Command>) {
         let screen = Rect::from_center_size(r.center() - vec2(0.0, 5.0), vec2(70.0, 46.0));
         ui.painter().rect_filled(screen, 6.0, p.accent);
         ui.painter().rect_filled(screen.shrink(4.0), 3.0, p.panel);
-        ui.painter().rect_filled(Rect::from_center_size(r.center() + vec2(0.0, 24.0), vec2(32.0, 5.0)), 2.0, p.muted);
+        ui.painter().rect_filled(
+            Rect::from_center_size(r.center() + vec2(0.0, 24.0), vec2(32.0, 5.0)),
+            2.0,
+            p.muted,
+        );
         ui.label(RichText::new("This PC").size(23.0).strong().color(p.text));
     });
     settings_card(ui, p, "Device information", |ui| {
         match device_summary() {
-            None => { ui.spinner(); ui.label("Reading device information…"); ui.ctx().request_repaint_after(std::time::Duration::from_millis(500)); }
-            Some(rows) if rows.is_empty() => { msg(ui, p, "Device information is unavailable. Open Windows About for details."); }
+            None => {
+                ui.spinner();
+                ui.label("Reading device information…");
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(500));
+            }
+            Some(rows) if rows.is_empty() => {
+                msg(
+                    ui,
+                    p,
+                    "Device information is unavailable. Open Windows About for details.",
+                );
+            }
             Some(rows) => {
                 for (name, value) in rows {
                     ui.horizontal_wrapped(|ui| {
@@ -1679,7 +1756,9 @@ fn about_tab(ui: &mut Ui, p: Palette, out: &mut Vec<Command>) {
                 }
             }
         }
-        if ui.button("More information…").clicked() { out.push(Command::Uri("ms-settings:about")); }
+        if ui.button("More information…").clicked() {
+            out.push(Command::Uri("ms-settings:about"));
+        }
     });
     settings_card(ui, p, "CleanDock", |ui| {
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
@@ -1802,13 +1881,31 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
             ui.selectable_value(&mut next.dock_style, DockStyle::Modern, "Modern macOS");
         });
         let modern = next.dock_style == DockStyle::Modern;
-        ui.add_enabled(modern, eframe::egui::Checkbox::new(&mut next.liquid_glass, "Liquid Glass (translucent highlights)"));
-        ui.add_enabled(!modern, eframe::egui::Checkbox::new(&mut next.classic_reflections, "Classic icon reflections"));
-        if !modern { msg(ui, p, "Classic uses a fixed shelf shape. Modern preferences are preserved."); }
+        ui.add_enabled(
+            modern,
+            eframe::egui::Checkbox::new(
+                &mut next.liquid_glass,
+                "Liquid Glass (translucent highlights)",
+            ),
+        );
+        ui.add_enabled(
+            !modern,
+            eframe::egui::Checkbox::new(&mut next.classic_reflections, "Classic icon reflections"),
+        );
+        if !modern {
+            msg(
+                ui,
+                p,
+                "Classic uses a fixed shelf shape. Modern preferences are preserved.",
+            );
+        }
         ui.label("Dock opacity");
         ui.add(Slider::new(&mut next.opacity, crate::settings::OPACITY).suffix("%"));
         ui.label("Corner roundness");
-        ui.add_enabled(modern, Slider::new(&mut next.dock_roundness, crate::settings::DOCK_ROUNDNESS).suffix("%"));
+        ui.add_enabled(
+            modern,
+            Slider::new(&mut next.dock_roundness, crate::settings::DOCK_ROUNDNESS).suffix("%"),
+        );
         // A small live sample illustrates the rounding, independent of icon size.
         let (sample, _) =
             ui.allocate_exact_size(vec2(ui.available_width().min(300.0), 34.0), Sense::hover());
@@ -1873,7 +1970,10 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
     });
     settings_card(ui, p, "Motion & performance", |ui| {
         ui.checkbox(&mut next.animations, "Smooth animations");
-        ui.add_enabled(next.animations, eframe::egui::Checkbox::new(&mut next.launch_bounce, "Launch bounce"));
+        ui.add_enabled(
+            next.animations,
+            eframe::egui::Checkbox::new(&mut next.launch_bounce, "Launch bounce"),
+        );
         ui.checkbox(&mut next.live_previews, "Live window previews");
         ui.checkbox(&mut next.compact_rendering, "Compact rendering")
             .on_hover_text("Reduces GPU work by rendering only the dock and open panel. Disable for full-monitor compatibility.");
@@ -2054,12 +2154,19 @@ pub(crate) fn settings_window(
                     .color(p.text),
             );
             ui.add_space(16.0);
-            let mut search = ctx.data_mut(|d| d.get_temp::<String>(Id::new("settings-search")).unwrap_or_default());
+            let mut search = ctx.data_mut(|d| {
+                d.get_temp::<String>(Id::new("settings-search"))
+                    .unwrap_or_default()
+            });
             ui.add(TextEdit::singleline(&mut search).hint_text("Search settings"));
             ctx.data_mut(|d| d.insert_temp(Id::new("settings-search"), search.clone()));
             ui.add_space(8.0);
             for t in SettingsTab::ALL {
-                if !search.trim().is_empty() && !t.label().to_lowercase().contains(&search.to_lowercase()) { continue; }
+                if !search.trim().is_empty()
+                    && !t.label().to_lowercase().contains(&search.to_lowercase())
+                {
+                    continue;
+                }
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t.label()));
@@ -2098,8 +2205,16 @@ pub(crate) fn settings_window(
                     SettingsTab::About => Icon::Gear,
                 };
                 let center = pos2(rect.left() + 19.0, rect.center().y);
-                let icon_color = match t { SettingsTab::Appearance => Color32::from_rgb(106, 92, 201), SettingsTab::Updates => Color32::from_rgb(45, 128, 222), _ => Color32::from_rgb(119, 123, 132) };
-                ui.painter().rect_filled(Rect::from_center_size(center, vec2(27.0, 27.0)), 6.0, icon_color);
+                let icon_color = match t {
+                    SettingsTab::Appearance => Color32::from_rgb(106, 92, 201),
+                    SettingsTab::Updates => Color32::from_rgb(45, 128, 222),
+                    _ => Color32::from_rgb(119, 123, 132),
+                };
+                ui.painter().rect_filled(
+                    Rect::from_center_size(center, vec2(27.0, 27.0)),
+                    6.0,
+                    icon_color,
+                );
                 glyph(ui.painter(), center, icon, Color32::WHITE);
                 text(
                     ui.painter(),
@@ -2263,7 +2378,7 @@ pub fn preferences(
             }
             match tab {
                 SettingsTab::System => system_tab(ui, p, &mut next, startup, out),
-                        SettingsTab::About => about_tab(ui, p, out),
+                SettingsTab::About => about_tab(ui, p, out),
                 SettingsTab::Appearance => appearance_tab(ui, p, &mut next, monitors),
                 SettingsTab::Updates => updates_ui(ui, p, &mut next, update, out),
             }
@@ -2974,17 +3089,31 @@ pub fn settings_app_icon(p: &Painter, rect: Rect, light: bool, shape: IconShape)
     let cached = ctx.data_mut(|d| d.get_temp::<Option<TextureHandle>>(id));
     let texture = cached.unwrap_or_else(|| {
         let loaded = ::image::load_from_memory_with_format(
-            include_bytes!("../installer/CleanDock-SettingsIcon.ico"), ::image::ImageFormat::Ico
-        ).ok().map(|image| {
+            include_bytes!("../installer/CleanDock-SettingsIcon.ico"),
+            ::image::ImageFormat::Ico,
+        )
+        .ok()
+        .map(|image| {
             let rgba = image.into_rgba8();
-            ctx.load_texture("settings-artwork", ColorImage::from_rgba_unmultiplied(
-                [rgba.width() as usize, rgba.height() as usize], rgba.as_raw()), TextureOptions::LINEAR)
+            ctx.load_texture(
+                "settings-artwork",
+                ColorImage::from_rgba_unmultiplied(
+                    [rgba.width() as usize, rgba.height() as usize],
+                    rgba.as_raw(),
+                ),
+                TextureOptions::LINEAR,
+            )
         });
         ctx.data_mut(|d| d.insert_temp(id, loaded.clone()));
         loaded
     });
     if let Some(texture) = texture {
-        p.image(texture.id(), rect, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        p.image(
+            texture.id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
         return;
     }
     let size = rect.width().min(rect.height());
@@ -3865,10 +3994,14 @@ mod tests {
         let ctx = Context::default();
         let mut commands = vec![];
         simulate_quick(&ctx, vec![], &mut commands, false);
-        let lay = QuickLayout::new(Rect::from_min_size(pos2(10., 10.), vec2(WIDTH, QUICK_HEIGHT)));
-        click(lay.tile_rect(0, 0).left_center() + vec2(40.0, 0.0), |events| {
-            simulate_quick(&ctx, events, &mut commands, false)
-        });
+        let lay = QuickLayout::new(Rect::from_min_size(
+            pos2(10., 10.),
+            vec2(WIDTH, QUICK_HEIGHT),
+        ));
+        click(
+            lay.tile_rect(0, 0).left_center() + vec2(40.0, 0.0),
+            |events| simulate_quick(&ctx, events, &mut commands, false),
+        );
         assert!(matches!(commands.as_slice(), [Command::Wifi(false)]));
     }
 

@@ -30,7 +30,9 @@ fn toggle(which: Switch) -> Result<bool, String> {
         Switch::Airplane => "Airplane mode",
         Switch::NightLight => "Night light",
     };
-    Err(format!("{title}: direct control is unavailable. Right-click the tile to open Windows Settings."))
+    Err(format!(
+        "{title}: direct control is unavailable. Right-click the tile to open Windows Settings."
+    ))
 }
 
 #[cfg(test)]
