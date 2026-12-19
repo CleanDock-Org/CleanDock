@@ -1838,11 +1838,24 @@ enum InfoPage {
     Fifth,
 }
 
-fn info_navigation(ui: &mut Ui, p: Palette, key: &str, title: &str, description: &str, artwork: &[u8], entries: &[(InfoPage, &str, Icon)], animate: bool) -> InfoPage {
+fn info_navigation(
+    ui: &mut Ui,
+    p: Palette,
+    key: &str,
+    title: &str,
+    description: &str,
+    artwork: &[u8],
+    entries: &[(InfoPage, &str, Icon)],
+    animate: bool,
+) -> InfoPage {
     let id = Id::new(key);
-    let previous = ui.ctx().data_mut(|d| d.get_temp::<InfoPage>(id).unwrap_or_default());
+    let previous = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<InfoPage>(id).unwrap_or_default());
     let mut page = previous;
-    if page != InfoPage::Home && ui.button(format!("‹ {title}")).clicked() { page = InfoPage::Home; }
+    if page != InfoPage::Home && ui.button(format!("‹ {title}")).clicked() {
+        page = InfoPage::Home;
+    }
     if page == InfoPage::Home {
         ui.vertical_centered(|ui| {
             ui.add_space(12.0);
@@ -1856,33 +1869,78 @@ fn info_navigation(ui: &mut Ui, p: Palette, key: &str, title: &str, description:
             ui.add_space(18.0);
         });
         for &(target, label, icon) in entries {
-            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
-            ui.painter().rect_filled(rect, 10.0, if response.hovered() { p.accent.gamma_multiply(0.18) } else { p.tile });
-            ui.painter().rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
-            glyph(ui.painter(), pos2(rect.left()+24.0, rect.center().y), icon, p.text);
-            text(ui.painter(), pos2(rect.left()+48.0, rect.center().y), Align2::LEFT_CENTER, label, 14.0, p.text);
-            text(ui.painter(), pos2(rect.right()-18.0, rect.center().y), Align2::CENTER_CENTER, "›", 22.0, p.muted);
-            if response.has_focus() { focus_ring(ui.painter(), rect, 10.0, p); }
-            if response.clicked() { page = target; }
+            ui.painter().rect_filled(
+                rect,
+                10.0,
+                if response.hovered() {
+                    p.accent.gamma_multiply(0.18)
+                } else {
+                    p.tile
+                },
+            );
+            ui.painter()
+                .rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
+            glyph(
+                ui.painter(),
+                pos2(rect.left() + 24.0, rect.center().y),
+                icon,
+                p.text,
+            );
+            text(
+                ui.painter(),
+                pos2(rect.left() + 48.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                14.0,
+                p.text,
+            );
+            text(
+                ui.painter(),
+                pos2(rect.right() - 18.0, rect.center().y),
+                Align2::CENTER_CENTER,
+                "›",
+                22.0,
+                p.muted,
+            );
+            if response.has_focus() {
+                focus_ring(ui.painter(), rect, 10.0, p);
+            }
+            if response.clicked() {
+                page = target;
+            }
             response.on_hover_cursor(CursorIcon::PointingHand);
         }
     }
     let now = ui.ctx().input(|i| i.time);
     let started = ui.ctx().data_mut(|d| {
-        let started = if previous != page { now } else { d.get_temp::<f64>(id.with("transition")).unwrap_or(now) };
+        let started = if previous != page {
+            now
+        } else {
+            d.get_temp::<f64>(id.with("transition")).unwrap_or(now)
+        };
         d.insert_temp(id.with("transition"), started);
         d.insert_temp(id, page);
         started
     });
-    if previous != page { ui.ctx().request_repaint(); }
+    if previous != page {
+        ui.ctx().request_repaint();
+    }
     if animate && page != InfoPage::Home {
-        let progress = ((now-started)/0.16).clamp(0.0,1.0) as f32;
-        ui.set_opacity(0.75+0.25*progress);
-        if progress < 1.0 { ui.ctx().request_repaint(); }
+        let progress = ((now - started) / 0.16).clamp(0.0, 1.0) as f32;
+        ui.set_opacity(0.75 + 0.25 * progress);
+        if progress < 1.0 {
+            ui.ctx().request_repaint();
+        }
     }
     // Draw a newly selected page on the next frame, not beneath the home buttons.
-    if previous == InfoPage::Home { InfoPage::Home } else { page }
+    if previous == InfoPage::Home {
+        InfoPage::Home
+    } else {
+        page
+    }
 }
 
 fn update_status_ui(ui: &mut Ui, p: Palette, update: &UpdateStatus, out: &mut Vec<Command>) {
@@ -2027,29 +2085,50 @@ fn update_status_ui(ui: &mut Ui, p: Palette, update: &UpdateStatus, out: &mut Ve
     {
         out.push(Command::CheckUpdates);
     }
-    ui.label(RichText::new("Downloads are checked against the release SHA-256 before setup opens.").small().color(p.muted));
+    ui.label(
+        RichText::new("Downloads are checked against the release SHA-256 before setup opens.")
+            .small()
+            .color(p.muted),
+    );
 }
 
-fn updates_ui(ui: &mut Ui, p: Palette, settings: &mut Settings, update: &UpdateStatus, out: &mut Vec<Command>) {
-    let page = info_navigation(ui, p, "updates-subpage", "Software Updates", "Keep CleanDock up to date.", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsSoftware-Icon.ico")), &[
-        (InfoPage::First, "Check for Updates", Icon::Refresh),
-        (InfoPage::Second, "Automatic Updates", Icon::Power),
-        (InfoPage::Third, "Update Preferences", Icon::Sliders),
-        (InfoPage::Fourth, "Release Notes", Icon::Chevron),
-    ], settings.animations && !settings.reduced_motion);
-    match page {
-        InfoPage::First => update_status_ui(ui,p,update,out),
-        InfoPage::Second => { settings_card(ui,p,"Automatic Updates", |ui| {
-    settings_switch(
+fn updates_ui(
+    ui: &mut Ui,
+    p: Palette,
+    settings: &mut Settings,
+    update: &UpdateStatus,
+    out: &mut Vec<Command>,
+) {
+    let page = info_navigation(
         ui,
         p,
-        &mut settings.auto_check_updates,
-        "Automatically check for updates",
+        "updates-subpage",
+        "Software Updates",
+        "Keep CleanDock up to date.",
+        include_bytes!(concat!(env!("OUT_DIR"), "/SettingsSoftware-Icon.ico")),
+        &[
+            (InfoPage::First, "Check for Updates", Icon::Refresh),
+            (InfoPage::Second, "Automatic Updates", Icon::Power),
+            (InfoPage::Third, "Update Preferences", Icon::Sliders),
+            (InfoPage::Fourth, "Release Notes", Icon::Chevron),
+        ],
+        settings.animations && !settings.reduced_motion,
     );
-        }); },
+    match page {
+        InfoPage::First => update_status_ui(ui, p, update, out),
+        InfoPage::Second => {
+            settings_card(ui, p, "Automatic Updates", |ui| {
+                settings_switch(
+                    ui,
+                    p,
+                    &mut settings.auto_check_updates,
+                    "Automatically check for updates",
+                );
+            });
+        }
         InfoPage::Third => {
-    settings_card(ui, p, "Update channel", |ui| {
-        ui.add_enabled_ui(!update.busy(), |ui| {
+            settings_card(ui, p, "Update channel", |ui| {
+                ui.add_enabled_ui(!update.busy(), |ui| {
             ui.radio_value(&mut settings.beta_updates, false, "Stable (recommended)");
             ui.radio_value(&mut settings.beta_updates, true, "Preview / beta");
             if settings.beta_updates {
@@ -2060,28 +2139,30 @@ fn updates_ui(ui: &mut Ui, p: Palette, settings: &mut Settings, update: &UpdateS
                 settings.auto_check_updates = Settings::default().auto_check_updates;
             }
         });
-        msg(ui, p, "A local preferences backup is created before installation. Changing channels requires a new update check.");
-    });
-    if ui.button("Manage installed apps").clicked() {
-        out.push(Command::Uri(uri::APPS));
-    }
-    ui.label(
-        RichText::new("Downloads are checked against the release SHA-256 before setup opens.")
-            .small()
-            .color(p.muted),
-    );
-        },
+                msg(ui, p, "A local preferences backup is created before installation. Changing channels requires a new update check.");
+            });
+            if ui.button("Manage installed apps").clicked() {
+                out.push(Command::Uri(uri::APPS));
+            }
+            ui.label(
+                RichText::new(
+                    "Downloads are checked against the release SHA-256 before setup opens.",
+                )
+                .small()
+                .color(p.muted),
+            );
+        }
         InfoPage::Fourth => {
-    changelog_ui::show(ui, p, update);
-    ui.separator();
-    if !REPO.is_empty() {
-        ui.hyperlink_to(
-            "View GitHub releases",
-            format!("https://github.com/{REPO}/releases"),
-        );
-    }
-        },
-        _ => {},
+            changelog_ui::show(ui, p, update);
+            ui.separator();
+            if !REPO.is_empty() {
+                ui.hyperlink_to(
+                    "View GitHub releases",
+                    format!("https://github.com/{REPO}/releases"),
+                );
+            }
+        }
+        _ => {}
     }
 }
 
@@ -2320,62 +2401,74 @@ pub(crate) fn welcome_window(
 }
 
 fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command>) {
-    let page = info_navigation(ui,p,"about-subpage","About","Learn more about CleanDock.",include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")), &[
-        (InfoPage::First,"Application Information",Icon::Gear),
-        (InfoPage::Second,"System Information",Icon::Sliders),
-        (InfoPage::Third,"Developer & Credits",Icon::Sun),
-        (InfoPage::Fourth,"Help & Support",Icon::Chevron),
-        (InfoPage::Fifth,"Legal & Privacy",Icon::Gear),
-    ],settings.animations && !settings.reduced_motion);
+    let page = info_navigation(
+        ui,
+        p,
+        "about-subpage",
+        "About",
+        "Learn more about CleanDock.",
+        include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")),
+        &[
+            (InfoPage::First, "Application Information", Icon::Gear),
+            (InfoPage::Second, "System Information", Icon::Sliders),
+            (InfoPage::Third, "Developer & Credits", Icon::Sun),
+            (InfoPage::Fourth, "Help & Support", Icon::Chevron),
+            (InfoPage::Fifth, "Legal & Privacy", Icon::Gear),
+        ],
+        settings.animations && !settings.reduced_motion,
+    );
     match page {
         InfoPage::First => {
-    settings_card(ui, p, "CleanDock", |ui| {
-        ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-        ui.label("Windows desktop enhancement");
-    });
-        },
+            settings_card(ui, p, "CleanDock", |ui| {
+                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.label("Windows desktop enhancement");
+            });
+        }
         InfoPage::Second => {
-    settings_card(ui, p, "Device information", |ui| {
-        match device_summary() {
-            None => {
-                ui.spinner();
-                ui.label("Reading device information…");
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(500));
-            }
-            Some(rows) if rows.is_empty() => {
-                msg(
-                    ui,
-                    p,
-                    "Device information is unavailable. Open Windows About for details.",
-                );
-            }
-            Some(rows) => {
-                for (name, value) in rows {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(name).strong().color(p.text));
-                        ui.label(RichText::new(value).color(p.muted));
-                    });
-                    ui.separator();
+            settings_card(ui, p, "Device information", |ui| {
+                match device_summary() {
+                    None => {
+                        ui.spinner();
+                        ui.label("Reading device information…");
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(500));
+                    }
+                    Some(rows) if rows.is_empty() => {
+                        msg(
+                            ui,
+                            p,
+                            "Device information is unavailable. Open Windows About for details.",
+                        );
+                    }
+                    Some(rows) => {
+                        for (name, value) in rows {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(name).strong().color(p.text));
+                                ui.label(RichText::new(value).color(p.muted));
+                            });
+                            ui.separator();
+                        }
+                    }
                 }
-            }
+                if ui.button("More information…").clicked() {
+                    out.push(Command::Uri("ms-settings:about"));
+                }
+            });
         }
-        if ui.button("More information…").clicked() {
-            out.push(Command::Uri("ms-settings:about"));
-        }
-    });
-        },
-        InfoPage::Third => settings_card(ui,p,"Developer & Credits", |ui| {
+        InfoPage::Third => settings_card(ui, p, "Developer & Credits", |ui| {
             ui.label("CleanDock is an independent Windows customization project.");
             ui.hyperlink_to("Source code", "https://github.com/CleanDock-Org/CleanDock");
         }),
-        InfoPage::Fourth => diagnostics_card(ui,p),
-        InfoPage::Fifth => settings_card(ui,p,"Legal & Privacy", |ui| {
+        InfoPage::Fourth => diagnostics_card(ui, p),
+        InfoPage::Fifth => settings_card(ui, p, "Legal & Privacy", |ui| {
             ui.hyperlink_to("Terms of Service", "https://cleandock-web.web.app/Terms");
-            ui.hyperlink_to("Privacy Policy", "https://cleandock-web.web.app/Privacy-Policy");
+            ui.hyperlink_to(
+                "Privacy Policy",
+                "https://cleandock-web.web.app/Privacy-Policy",
+            );
             ui.label("Independent project. Not affiliated with Apple or Microsoft.");
         }),
-        _ => {},
+        _ => {}
     }
 }
 
@@ -2453,34 +2546,53 @@ enum GeneralPage {
 
 fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: &mut Vec<Command>) {
     let id = Id::new("general-subpage");
-    let mut page = ui.ctx().data_mut(|d| d.get_temp::<GeneralPage>(id).unwrap_or_default());
+    let mut page = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<GeneralPage>(id).unwrap_or_default());
     if page != GeneralPage::Home && ui.button("‹ General").clicked() {
         page = GeneralPage::Home;
     }
-    let previous = ui.ctx().data_mut(|d| d.get_temp::<GeneralPage>(id).unwrap_or_default());
+    let previous = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<GeneralPage>(id).unwrap_or_default());
     let now = ui.ctx().input(|i| i.time);
     let transition = id.with("transition");
     let started = ui.ctx().data_mut(|d| {
-        let started = if previous != page { now } else { d.get_temp::<f64>(transition).unwrap_or(now) };
+        let started = if previous != page {
+            now
+        } else {
+            d.get_temp::<f64>(transition).unwrap_or(now)
+        };
         d.insert_temp(transition, started);
         started
     });
     if next.animations && !next.reduced_motion {
         let progress = ((now - started) / 0.16).clamp(0.0, 1.0) as f32;
         ui.set_opacity(0.75 + 0.25 * progress);
-        if progress < 1.0 { ui.ctx().request_repaint(); }
+        if progress < 1.0 {
+            ui.ctx().request_repaint();
+        }
     }
     match page {
         GeneralPage::Home => {
             ui.vertical_centered(|ui| {
                 ui.add_space(12.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::hover());
-                if !paint_embedded_icon(ui.painter(), rect, "General", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Icon.ico"))) {
+                if !paint_embedded_icon(
+                    ui.painter(),
+                    rect,
+                    "General",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Icon.ico")),
+                ) {
                     ui.painter().rect_filled(rect, 18.0, p.tile);
                     glyph(ui.painter(), rect.center(), Icon::Gear, p.text);
                 }
                 ui.label(RichText::new("General").size(28.0).strong().color(p.text));
-                ui.label(RichText::new("Broad system-wide preferences").size(13.0).color(p.muted));
+                ui.label(
+                    RichText::new("Broad system-wide preferences")
+                        .size(13.0)
+                        .color(p.muted),
+                );
                 ui.add_space(18.0);
             });
             for (target, label, icon) in [
@@ -2488,219 +2600,256 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                 (GeneralPage::Notifications, "Notifications", Icon::Gear),
                 (GeneralPage::Startup, "Startup & Maintenance", Icon::Refresh),
             ] {
-                let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
-                ui.painter().rect_filled(rect, 10.0, if response.hovered() { p.accent.gamma_multiply(0.18) } else { p.tile });
-                ui.painter().rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
-                glyph(ui.painter(), pos2(rect.left()+24.0, rect.center().y), icon, p.text);
-                text(ui.painter(), pos2(rect.left()+48.0, rect.center().y), Align2::LEFT_CENTER, label, 14.0, p.text);
-                text(ui.painter(), pos2(rect.right()-18.0, rect.center().y), Align2::CENTER_CENTER, "›", 22.0, p.muted);
-                if response.has_focus() { focus_ring(ui.painter(), rect, 10.0, p); }
-                if response.clicked() { page = target; ui.ctx().request_repaint(); }
+                ui.painter().rect_filled(
+                    rect,
+                    10.0,
+                    if response.hovered() {
+                        p.accent.gamma_multiply(0.18)
+                    } else {
+                        p.tile
+                    },
+                );
+                ui.painter()
+                    .rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
+                glyph(
+                    ui.painter(),
+                    pos2(rect.left() + 24.0, rect.center().y),
+                    icon,
+                    p.text,
+                );
+                text(
+                    ui.painter(),
+                    pos2(rect.left() + 48.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    14.0,
+                    p.text,
+                );
+                text(
+                    ui.painter(),
+                    pos2(rect.right() - 18.0, rect.center().y),
+                    Align2::CENTER_CENTER,
+                    "›",
+                    22.0,
+                    p.muted,
+                );
+                if response.has_focus() {
+                    focus_ring(ui.painter(), rect, 10.0, p);
+                }
+                if response.clicked() {
+                    page = target;
+                    ui.ctx().request_repaint();
+                }
                 response.on_hover_cursor(CursorIcon::PointingHand);
             }
         }
         GeneralPage::Taskbar => {
-    settings_card(ui, p, "Taskbar integration", |ui| {
-        ui.radio_value(&mut next.mode, Mode::Floating, "Floating");
-        msg(ui, p, "Keep the Windows taskbar alongside CleanDock.");
-        ui.radio_value(&mut next.mode, Mode::Replacement, "Replacement");
-        msg(ui, p, "Use CleanDock instead of the Windows taskbar.");
-        ui.separator();
-        ui.add_enabled_ui(next.mode == Mode::Replacement, |ui| {
-            settings_switch(
-                ui,
-                p,
-                &mut next.hide_native_taskbar,
-                "Prevent native taskbar edge reveal",
-            );
-            msg(
-                ui,
-                p,
-                "Ctrl + Windows opens the CleanDock launcher in Replacement mode.",
-            );
-        });
-        if settings_switch(
-            ui,
-            p,
-            &mut next.intelligent_hide,
-            "Auto-hide when apps overlap the dock",
-        )
-        .changed()
-            && next.intelligent_hide
-        {
-            next.avoid_window_overlap = false;
-        }
-        msg(ui,p,"Use the full desktop without leaving a blank strip. Move to the dock's edge to reveal it.");
-        if settings_switch(
-            ui,
-            p,
-            &mut next.avoid_window_overlap,
-            "Reserve the entire screen edge",
-        )
-        .changed()
-            && next.avoid_window_overlap
-        {
-            next.intelligent_hide = false;
-        }
-        msg(
+            settings_card(ui, p, "Taskbar integration", |ui| {
+                ui.radio_value(&mut next.mode, Mode::Floating, "Floating");
+                msg(ui, p, "Keep the Windows taskbar alongside CleanDock.");
+                ui.radio_value(&mut next.mode, Mode::Replacement, "Replacement");
+                msg(ui, p, "Use CleanDock instead of the Windows taskbar.");
+                ui.separator();
+                ui.add_enabled_ui(next.mode == Mode::Replacement, |ui| {
+                    settings_switch(
+                        ui,
+                        p,
+                        &mut next.hide_native_taskbar,
+                        "Prevent native taskbar edge reveal",
+                    );
+                    msg(
+                        ui,
+                        p,
+                        "Ctrl + Windows opens the CleanDock launcher in Replacement mode.",
+                    );
+                });
+                if settings_switch(
+                    ui,
+                    p,
+                    &mut next.intelligent_hide,
+                    "Auto-hide when apps overlap the dock",
+                )
+                .changed()
+                    && next.intelligent_hide
+                {
+                    next.avoid_window_overlap = false;
+                }
+                msg(ui,p,"Use the full desktop without leaving a blank strip. Move to the dock's edge to reveal it.");
+                if settings_switch(
+                    ui,
+                    p,
+                    &mut next.avoid_window_overlap,
+                    "Reserve the entire screen edge",
+                )
+                .changed()
+                    && next.avoid_window_overlap
+                {
+                    next.intelligent_hide = false;
+                }
+                msg(
             ui,
             p,
             "Windows work areas are rectangular. This option always reserves the full edge.",
         );
-        settings_switch(
-            ui,
-            p,
-            &mut next.fullscreen_hide,
-            "Hide over fullscreen apps",
-        );
-        ui.add(
-            Slider::new(&mut next.reveal_delay_ms, 0..=1000)
-                .text("Reveal delay")
-                .suffix(" ms"),
-        );
-        ui.add(
-            Slider::new(&mut next.hide_delay_ms, 0..=1500)
-                .text("Hide delay")
-                .suffix(" ms"),
-        );
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Windows taskbar settings").clicked() {
-                out.push(Command::Uri(uri::TASKBAR));
-            }
-            if ui.button("Restore taskbar").clicked() {
-                out.push(Command::Restore);
-            }
-        });
-    });
-
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.fullscreen_hide,
+                    "Hide over fullscreen apps",
+                );
+                ui.add(
+                    Slider::new(&mut next.reveal_delay_ms, 0..=1000)
+                        .text("Reveal delay")
+                        .suffix(" ms"),
+                );
+                ui.add(
+                    Slider::new(&mut next.hide_delay_ms, 0..=1500)
+                        .text("Hide delay")
+                        .suffix(" ms"),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Windows taskbar settings").clicked() {
+                        out.push(Command::Uri(uri::TASKBAR));
+                    }
+                    if ui.button("Restore taskbar").clicked() {
+                        out.push(Command::Restore);
+                    }
+                });
+            });
         }
         GeneralPage::Notifications => {
-    settings_card(ui, p, "Notifications", |ui| {
-        settings_switch(
-            ui,
-            p,
-            &mut next.show_notification_badges,
-            "App notification badges",
-        );
-        msg(ui, p, "Red attention indicators clear when you open the app. Exact counts require Windows notification access.");
-        if ui
-            .add_enabled(
-                next.show_notification_badges,
-                Button::new("Allow Windows notification counts"),
-            )
-            .clicked()
-        {
-            out.push(Command::NotificationAccess);
-        }
-        settings_switch(ui, p, &mut next.do_not_disturb, "Quiet dock notifications");
-        settings_switch(
-            ui,
-            p,
-            &mut next.custom_notification_center,
-            "CleanDock notification center",
-        );
-        settings_switch(
-            ui,
-            p,
-            &mut next.notification_history,
-            "Keep notification activity for this session",
-        );
-        settings_switch(
-            ui,
-            p,
-            &mut next.notification_bounce,
-            "Flash attention badges",
-        );
-        settings_switch(ui, p, &mut next.notification_wiggle, "Wiggle icons requesting attention");
-        ui.add_enabled(
-            next.notification_bounce,
-            Slider::new(&mut next.notification_bounce_secs, 1..=15)
-                .text("Flash duration")
-                .suffix(" s"),
-        );
-        if !next.muted_apps.is_empty() && ui.button("Unmute all apps").clicked() {
-            next.muted_apps.clear();
-        }
-        msg(ui, p, "Only app names and notification IDs are read; notification messages are not collected.");
-    });
-
+            settings_card(ui, p, "Notifications", |ui| {
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.show_notification_badges,
+                    "App notification badges",
+                );
+                msg(ui, p, "Red attention indicators clear when you open the app. Exact counts require Windows notification access.");
+                if ui
+                    .add_enabled(
+                        next.show_notification_badges,
+                        Button::new("Allow Windows notification counts"),
+                    )
+                    .clicked()
+                {
+                    out.push(Command::NotificationAccess);
+                }
+                settings_switch(ui, p, &mut next.do_not_disturb, "Quiet dock notifications");
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.custom_notification_center,
+                    "CleanDock notification center",
+                );
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.notification_history,
+                    "Keep notification activity for this session",
+                );
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.notification_bounce,
+                    "Flash attention badges",
+                );
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.notification_wiggle,
+                    "Wiggle icons requesting attention",
+                );
+                ui.add_enabled(
+                    next.notification_bounce,
+                    Slider::new(&mut next.notification_bounce_secs, 1..=15)
+                        .text("Flash duration")
+                        .suffix(" s"),
+                );
+                if !next.muted_apps.is_empty() && ui.button("Unmute all apps").clicked() {
+                    next.muted_apps.clear();
+                }
+                msg(ui, p, "Only app names and notification IDs are read; notification messages are not collected.");
+            });
         }
         GeneralPage::Startup => {
-    settings_card(ui, p, "Startup", |ui| {
-        let mut startup = startup;
-        if settings_switch(ui, p, &mut startup, "Launch when I sign in").changed() {
-            out.push(Command::Startup(startup));
-        }
-        msg(
-            ui,
-            p,
-            "Start CleanDock automatically when you sign in to Windows.",
-        );
-        settings_switch(
-            ui,
-            p,
-            &mut next.show_welcome,
-            "Show welcome screen on manual launch",
-        );
-        if ui.button("Show welcome screen").clicked() {
-            out.push(Command::ShowWelcome);
-        }
-        msg(
-            ui,
-            p,
-            "The welcome screen never delays automatic sign-in startup.",
-        );
-    });
-    settings_card(ui, p, "Maintenance", |ui| {
-        msg(ui, p, "CleanDock runs without administrator rights. Permissions are requested only when needed.");
-        settings_switch(
-            ui,
-            p,
-            &mut next.emergency_restore,
-            "Emergency restore shortcut",
-        );
-        msg(ui,p,"Ctrl + Alt + Shift + D restores the Windows taskbar. Restart with --safe-mode to troubleshoot.");
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Export preferences").clicked() {
-                out.push(Command::ExportProfile);
-            }
-            if ui.button("Import preferences").clicked() {
-                out.push(Command::ImportProfile);
-            }
-            if ui.button("Create settings backup").clicked() {
-                out.push(Command::BackupPreferences);
-            }
-            if ui.button("Restore update backup").clicked() {
-                out.push(Command::RestoreBackup);
-            }
-            if ui.button("Previous releases").clicked() {
-                out.push(Command::Uri(
-                    "https://github.com/CleanDock-Org/CleanDock/releases",
-                ));
-            }
-        });
-        msg(ui,p,"Import and export use CleanDock-profile.toml. The latest update backup is settings.pre-update.toml.");
-        if ui.button("Reset General preferences").clicked() {
-            reset_general(next);
-        }
-        msg(
+            settings_card(ui, p, "Startup", |ui| {
+                let mut startup = startup;
+                if settings_switch(ui, p, &mut startup, "Launch when I sign in").changed() {
+                    out.push(Command::Startup(startup));
+                }
+                msg(
+                    ui,
+                    p,
+                    "Start CleanDock automatically when you sign in to Windows.",
+                );
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.show_welcome,
+                    "Show welcome screen on manual launch",
+                );
+                if ui.button("Show welcome screen").clicked() {
+                    out.push(Command::ShowWelcome);
+                }
+                msg(
+                    ui,
+                    p,
+                    "The welcome screen never delays automatic sign-in startup.",
+                );
+            });
+            settings_card(ui, p, "Maintenance", |ui| {
+                msg(ui, p, "CleanDock runs without administrator rights. Permissions are requested only when needed.");
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.emergency_restore,
+                    "Emergency restore shortcut",
+                );
+                msg(ui,p,"Ctrl + Alt + Shift + D restores the Windows taskbar. Restart with --safe-mode to troubleshoot.");
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Export preferences").clicked() {
+                        out.push(Command::ExportProfile);
+                    }
+                    if ui.button("Import preferences").clicked() {
+                        out.push(Command::ImportProfile);
+                    }
+                    if ui.button("Create settings backup").clicked() {
+                        out.push(Command::BackupPreferences);
+                    }
+                    if ui.button("Restore update backup").clicked() {
+                        out.push(Command::RestoreBackup);
+                    }
+                    if ui.button("Previous releases").clicked() {
+                        out.push(Command::Uri(
+                            "https://github.com/CleanDock-Org/CleanDock/releases",
+                        ));
+                    }
+                });
+                msg(ui,p,"Import and export use CleanDock-profile.toml. The latest update backup is settings.pre-update.toml.");
+                if ui.button("Reset General preferences").clicked() {
+                    reset_general(next);
+                }
+                msg(
             ui,
             p,
             "General reset preserves taskbar mode, startup registration, pins, and update channel.",
         );
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Refresh system status").clicked() {
-                out.push(Command::Refresh);
-            }
-            if ui
-                .button(RichText::new("Quit CleanDock").color(p.danger))
-                .clicked()
-            {
-                out.push(Command::Quit);
-            }
-        });
-    });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Refresh system status").clicked() {
+                        out.push(Command::Refresh);
+                    }
+                    if ui
+                        .button(RichText::new("Quit CleanDock").color(p.danger))
+                        .clicked()
+                    {
+                        out.push(Command::Quit);
+                    }
+                });
+            });
         }
     }
     if page != previous {
@@ -2792,34 +2941,58 @@ enum DesktopPage {
 
 fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize) {
     let id = Id::new("desktop-subpage");
-    let mut page = ui.ctx().data_mut(|d| d.get_temp::<DesktopPage>(id).unwrap_or_default());
+    let mut page = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<DesktopPage>(id).unwrap_or_default());
     if page != DesktopPage::Home && ui.button("‹ Desktop & Dock").clicked() {
         page = DesktopPage::Home;
     }
-    let previous = ui.ctx().data_mut(|d| d.get_temp::<DesktopPage>(id).unwrap_or_default());
+    let previous = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<DesktopPage>(id).unwrap_or_default());
     let now = ui.ctx().input(|i| i.time);
     let transition = id.with("transition");
     let started = ui.ctx().data_mut(|d| {
-        let started = if previous != page { now } else { d.get_temp::<f64>(transition).unwrap_or(now) };
+        let started = if previous != page {
+            now
+        } else {
+            d.get_temp::<f64>(transition).unwrap_or(now)
+        };
         d.insert_temp(transition, started);
         started
     });
     if next.animations && !next.reduced_motion {
         let progress = ((now - started) / 0.16).clamp(0.0, 1.0) as f32;
         ui.set_opacity(0.75 + 0.25 * progress);
-        if progress < 1.0 { ui.ctx().request_repaint(); }
+        if progress < 1.0 {
+            ui.ctx().request_repaint();
+        }
     }
     match page {
         DesktopPage::Home => {
             ui.vertical_centered(|ui| {
                 ui.add_space(12.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::hover());
-                if !paint_embedded_icon(ui.painter(), rect, "Desktop & Dock", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsDesktop-Icon.ico"))) {
+                if !paint_embedded_icon(
+                    ui.painter(),
+                    rect,
+                    "Desktop & Dock",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsDesktop-Icon.ico")),
+                ) {
                     ui.painter().rect_filled(rect, 18.0, p.tile);
                     glyph(ui.painter(), rect.center(), Icon::Gear, p.text);
                 }
-                ui.label(RichText::new("Desktop & Dock").size(28.0).strong().color(p.text));
-                ui.label(RichText::new("Customize your desktop, dock, and application experience.").size(13.0).color(p.muted));
+                ui.label(
+                    RichText::new("Desktop & Dock")
+                        .size(28.0)
+                        .strong()
+                        .color(p.text),
+                );
+                ui.label(
+                    RichText::new("Customize your desktop, dock, and application experience.")
+                        .size(13.0)
+                        .color(p.muted),
+                );
                 ui.add_space(18.0);
             });
             for (target, label, icon) in [
@@ -2830,362 +3003,409 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
                 (DesktopPage::Launcher, "Launcher", Icon::Chevron),
                 (DesktopPage::Display, "Display & Position", Icon::Sliders),
             ] {
-                let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
-                ui.painter().rect_filled(rect, 10.0, if response.hovered() { p.accent.gamma_multiply(0.18) } else { p.tile });
-                ui.painter().rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
-                glyph(ui.painter(), pos2(rect.left()+24.0, rect.center().y), icon, p.text);
-                text(ui.painter(), pos2(rect.left()+48.0, rect.center().y), Align2::LEFT_CENTER, label, 14.0, p.text);
-                text(ui.painter(), pos2(rect.right()-18.0, rect.center().y), Align2::CENTER_CENTER, "›", 22.0, p.muted);
-                if response.has_focus() { focus_ring(ui.painter(), rect, 10.0, p); }
-                if response.clicked() { page = target; ui.ctx().request_repaint(); }
+                ui.painter().rect_filled(
+                    rect,
+                    10.0,
+                    if response.hovered() {
+                        p.accent.gamma_multiply(0.18)
+                    } else {
+                        p.tile
+                    },
+                );
+                ui.painter()
+                    .rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
+                glyph(
+                    ui.painter(),
+                    pos2(rect.left() + 24.0, rect.center().y),
+                    icon,
+                    p.text,
+                );
+                text(
+                    ui.painter(),
+                    pos2(rect.left() + 48.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    14.0,
+                    p.text,
+                );
+                text(
+                    ui.painter(),
+                    pos2(rect.right() - 18.0, rect.center().y),
+                    Align2::CENTER_CENTER,
+                    "›",
+                    22.0,
+                    p.muted,
+                );
+                if response.has_focus() {
+                    focus_ring(ui.painter(), rect, 10.0, p);
+                }
+                if response.clicked() {
+                    page = target;
+                    ui.ctx().request_repaint();
+                }
                 response.on_hover_cursor(CursorIcon::PointingHand);
             }
         }
         DesktopPage::Personalization => {
             settings_card(ui, p, "Personalization", |ui| {
-                    ui.label(RichText::new("Color theme").strong().color(p.text));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(&mut next.theme, Theme::System, "System");
-                        ui.selectable_value(&mut next.theme, Theme::Light, "Light");
-                        ui.selectable_value(&mut next.theme, Theme::Dark, "Dark");
-                    });
-                    ui.label(RichText::new("Settings layout").strong().color(p.text));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(&mut next.classic_settings_ui, false, "Modern");
-                        ui.selectable_value(&mut next.classic_settings_ui, true, "Classic");
-                    });
-                    ui.separator();
-                    ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
-                    ui.label(RichText::new("Dock style").strong().color(p.text));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(&mut next.dock_style, DockStyle::Classic, "Classic shelf");
-                        ui.selectable_value(&mut next.dock_style, DockStyle::Modern, "Modern");
-                        ui.selectable_value(&mut next.dock_style, DockStyle::Retro, "Retro");
-                        ui.selectable_value(&mut next.dock_style, DockStyle::Glass, "Glass");
-                    });
-                    let modern = next.dock_style == DockStyle::Modern;
-                    ui.add_enabled_ui(modern, |ui| {
-                        settings_switch(
-                            ui,
-                            p,
-                            &mut next.liquid_glass,
-                            "Liquid Glass (translucent highlights)",
-                        );
-                    });
-                    ui.add_enabled_ui(!modern, |ui| {
-                        settings_switch(
-                            ui,
-                            p,
-                            &mut next.classic_reflections,
-                            "Classic icon reflections",
-                        );
-                    });
-                    if !modern {
-                        msg(
-                            ui,
-                            p,
-                            "Classic uses a fixed shelf shape. Modern preferences are preserved.",
-                        );
-                    }
-                    ui.add_enabled_ui(
-                        matches!(next.dock_style, DockStyle::Modern | DockStyle::Glass),
-                        |ui| {
-                            settings_switch(ui, p, &mut next.adaptive_glass, "Adaptive glass tint");
-                        },
-                    );
+                ui.label(RichText::new("Color theme").strong().color(p.text));
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut next.theme, Theme::System, "System");
+                    ui.selectable_value(&mut next.theme, Theme::Light, "Light");
+                    ui.selectable_value(&mut next.theme, Theme::Dark, "Dark");
+                });
+                ui.label(RichText::new("Settings layout").strong().color(p.text));
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut next.classic_settings_ui, false, "Modern");
+                    ui.selectable_value(&mut next.classic_settings_ui, true, "Classic");
+                });
+                ui.separator();
+                ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
+                ui.label(RichText::new("Dock style").strong().color(p.text));
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut next.dock_style, DockStyle::Classic, "Classic shelf");
+                    ui.selectable_value(&mut next.dock_style, DockStyle::Modern, "Modern");
+                    ui.selectable_value(&mut next.dock_style, DockStyle::Retro, "Retro");
+                    ui.selectable_value(&mut next.dock_style, DockStyle::Glass, "Glass");
+                });
+                let modern = next.dock_style == DockStyle::Modern;
+                ui.add_enabled_ui(modern, |ui| {
                     settings_switch(
                         ui,
                         p,
-                        &mut next.control_center_blur,
-                        "Native Control Center acrylic blur",
+                        &mut next.liquid_glass,
+                        "Liquid Glass (translucent highlights)",
                     );
+                });
+                ui.add_enabled_ui(!modern, |ui| {
+                    settings_switch(
+                        ui,
+                        p,
+                        &mut next.classic_reflections,
+                        "Classic icon reflections",
+                    );
+                });
+                if !modern {
                     msg(
                         ui,
                         p,
-                        "Uses Windows acrylic on supported systems; falls back to translucent color.",
+                        "Classic uses a fixed shelf shape. Modern preferences are preserved.",
                     );
-                    settings_switch(ui, p, &mut next.custom_tint, "Use custom dock tint");
-                    ui.add_enabled_ui(next.custom_tint, |ui| {
-                        ui.color_edit_button_srgb(&mut next.tint);
-                    });
-                    ui.label("Dock opacity");
-                    ui.add(Slider::new(&mut next.opacity, crate::settings::OPACITY).suffix("%"));
-                    ui.label("Corner roundness");
-                    ui.add_enabled(
-                        modern,
-                        Slider::new(&mut next.dock_roundness, crate::settings::DOCK_ROUNDNESS).suffix("%"),
-                    );
-                    // A small live sample illustrates the rounding, independent of icon size.
-                    let (sample, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width().min(300.0), 34.0), Sense::hover());
-                    let radius = crate::geometry::dock_corner_radius(sample, next.effective_roundness());
-                    ui.painter().rect_filled(sample, radius, p.panel);
-                    ui.painter()
-                        .rect_stroke(sample, radius, Stroke::new(1.0_f32, p.border));
-                    text(
-                        ui.painter(),
-                        sample.center(),
-                        Align2::CENTER_CENTER,
-                        "Corner preview",
-                        12.0,
-                        p.muted,
-                    );
+                }
+                ui.add_enabled_ui(
+                    matches!(next.dock_style, DockStyle::Modern | DockStyle::Glass),
+                    |ui| {
+                        settings_switch(ui, p, &mut next.adaptive_glass, "Adaptive glass tint");
+                    },
+                );
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.control_center_blur,
+                    "Native Control Center acrylic blur",
+                );
+                msg(
+                    ui,
+                    p,
+                    "Uses Windows acrylic on supported systems; falls back to translucent color.",
+                );
+                settings_switch(ui, p, &mut next.custom_tint, "Use custom dock tint");
+                ui.add_enabled_ui(next.custom_tint, |ui| {
+                    ui.color_edit_button_srgb(&mut next.tint);
                 });
+                ui.label("Dock opacity");
+                ui.add(Slider::new(&mut next.opacity, crate::settings::OPACITY).suffix("%"));
+                ui.label("Corner roundness");
+                ui.add_enabled(
+                    modern,
+                    Slider::new(&mut next.dock_roundness, crate::settings::DOCK_ROUNDNESS)
+                        .suffix("%"),
+                );
+                // A small live sample illustrates the rounding, independent of icon size.
+                let (sample, _) = ui.allocate_exact_size(
+                    vec2(ui.available_width().min(300.0), 34.0),
+                    Sense::hover(),
+                );
+                let radius =
+                    crate::geometry::dock_corner_radius(sample, next.effective_roundness());
+                ui.painter().rect_filled(sample, radius, p.panel);
+                ui.painter()
+                    .rect_stroke(sample, radius, Stroke::new(1.0_f32, p.border));
+                text(
+                    ui.painter(),
+                    sample.center(),
+                    Align2::CENTER_CENTER,
+                    "Corner preview",
+                    12.0,
+                    p.muted,
+                );
+            });
         }
         DesktopPage::DockIcons => {
             settings_card(ui, p, "Dock & Icons", |ui| {
-                    ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
-                    ui.label(RichText::new("Icon shape").strong().color(p.text));
-                    ui.horizontal_wrapped(|ui| {
-                        for shape in IconShape::ALL {
-                            ui.selectable_value(&mut next.icon_shape, shape, shape.label());
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        let (sample, _) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
-                        settings_app_icon(ui.painter(), sample, p.text.r() < 128, next.icon_shape);
-                        msg(ui, p, "Original app artwork is preserved.");
-                    });
-                    ui.separator();
-                    ui.label("Icon size");
-                    ui.add(
-                        Slider::new(&mut next.icon_size, crate::settings::ICON_SIZE)
-                            .integer()
-                            .suffix(" px"),
-                    );
-                    next.ensure_dock_fit();
-                    ui.label("Dock height");
-                    let minimum_height = next.minimum_dock_height();
-                    ui.add(
-                        Slider::new(&mut next.dock_size, minimum_height..=99.0)
-                            .integer()
-                            .suffix(" px"),
-                    );
-                    msg(ui, p, "The dock stays tall enough to fit its icons.");
-                    if ui.button("Fit dock to icons").clicked() {
-                        next.dock_size = 40.0_f32.max(minimum_height);
+                ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
+                ui.label(RichText::new("Icon shape").strong().color(p.text));
+                ui.horizontal_wrapped(|ui| {
+                    for shape in IconShape::ALL {
+                        ui.selectable_value(&mut next.icon_shape, shape, shape.label());
                     }
-                    ui.label("Icon spacing");
-                    ui.add(
-                        Slider::new(&mut next.icon_spacing, crate::settings::ICON_SPACING)
-                            .integer()
-                            .suffix(" px"),
-                    );
-                    ui.label("Hover magnification");
-                    ui.add(
-                        Slider::new(&mut next.magnification, crate::settings::MAGNIFICATION)
-                            .step_by(0.05)
-                            .max_decimals(2)
-                            .suffix("×"),
-                    );
                 });
+                ui.horizontal(|ui| {
+                    let (sample, _) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
+                    settings_app_icon(ui.painter(), sample, p.text.r() < 128, next.icon_shape);
+                    msg(ui, p, "Original app artwork is preserved.");
+                });
+                ui.separator();
+                ui.label("Icon size");
+                ui.add(
+                    Slider::new(&mut next.icon_size, crate::settings::ICON_SIZE)
+                        .integer()
+                        .suffix(" px"),
+                );
+                next.ensure_dock_fit();
+                ui.label("Dock height");
+                let minimum_height = next.minimum_dock_height();
+                ui.add(
+                    Slider::new(&mut next.dock_size, minimum_height..=99.0)
+                        .integer()
+                        .suffix(" px"),
+                );
+                msg(ui, p, "The dock stays tall enough to fit its icons.");
+                if ui.button("Fit dock to icons").clicked() {
+                    next.dock_size = 40.0_f32.max(minimum_height);
+                }
+                ui.label("Icon spacing");
+                ui.add(
+                    Slider::new(&mut next.icon_spacing, crate::settings::ICON_SPACING)
+                        .integer()
+                        .suffix(" px"),
+                );
+                ui.label("Hover magnification");
+                ui.add(
+                    Slider::new(&mut next.magnification, crate::settings::MAGNIFICATION)
+                        .step_by(0.05)
+                        .max_decimals(2)
+                        .suffix("×"),
+                );
+            });
         }
         DesktopPage::Motion => {
             settings_card(ui, p, "Motion & Performance", |ui| {
-                    settings_switch(ui, p, &mut next.animations, "Enable animations");
-                    ui.add_enabled_ui(next.animations, |ui| {
-                        use crate::settings::AnimationProfile::*;
-                        ui.label(RichText::new("Motion profile").strong().color(p.text));
-                        ui.horizontal_wrapped(|ui| {
-                            for (profile, name) in [(Fast, "Fast"), (Smooth, "Smooth"), (Playful, "Playful"), (Minimal, "Minimal")] {
-                                ui.selectable_value(&mut next.animation_profile, profile, name);
-                            }
-                        });
-                        msg(ui, p, "Minimal keeps short transitions without expressive icon motion.");
+                settings_switch(ui, p, &mut next.animations, "Enable animations");
+                ui.add_enabled_ui(next.animations, |ui| {
+                    use crate::settings::AnimationProfile::*;
+                    ui.label(RichText::new("Motion profile").strong().color(p.text));
+                    ui.horizontal_wrapped(|ui| {
+                        for (profile, name) in [
+                            (Fast, "Fast"),
+                            (Smooth, "Smooth"),
+                            (Playful, "Playful"),
+                            (Minimal, "Minimal"),
+                        ] {
+                            ui.selectable_value(&mut next.animation_profile, profile, name);
+                        }
                     });
-                    settings_switch(ui, p, &mut next.reduced_motion, "Reduce motion");
-                    settings_switch(
-                        ui,
-                        p,
-                        &mut next.battery_saver_mode,
-                        "Reduce motion in Windows battery saver",
-                    );
-                    ui.add(
-                        Slider::new(&mut next.animation_speed, 0.5..=2.0)
-                            .text("Animation speed")
-                            .suffix("×"),
-                    );
-                    ui.add_enabled_ui(next.animations, |ui| {
-                        settings_switch(ui, p, &mut next.launch_bounce, "Launch bounce");
-                    });
-                    settings_switch(ui, p, &mut next.live_previews, "Live window previews");
-                    settings_switch(ui, p, &mut next.compact_rendering, "Compact rendering")
-                        .on_hover_text("Reduces GPU work by rendering only the dock and open panel. Disable for full-monitor compatibility.");
                     msg(
                         ui,
                         p,
-                        "Compact rendering is recommended for lower GPU usage.",
+                        "Minimal keeps short transitions without expressive icon motion.",
                     );
                 });
+                settings_switch(ui, p, &mut next.reduced_motion, "Reduce motion");
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.battery_saver_mode,
+                    "Reduce motion in Windows battery saver",
+                );
+                ui.add(
+                    Slider::new(&mut next.animation_speed, 0.5..=2.0)
+                        .text("Animation speed")
+                        .suffix("×"),
+                );
+                ui.add_enabled_ui(next.animations, |ui| {
+                    settings_switch(ui, p, &mut next.launch_bounce, "Launch bounce");
+                });
+                settings_switch(ui, p, &mut next.live_previews, "Live window previews");
+                settings_switch(ui, p, &mut next.compact_rendering, "Compact rendering")
+                        .on_hover_text("Reduces GPU work by rendering only the dock and open panel. Disable for full-monitor compatibility.");
+                msg(
+                    ui,
+                    p,
+                    "Compact rendering is recommended for lower GPU usage.",
+                );
+            });
         }
         DesktopPage::Contents => {
             settings_card(ui, p, "Dock Contents", |ui| {
-                    settings_switch(ui, p, &mut next.show_running, "Show unpinned running apps");
-                    settings_switch(ui, p, &mut next.show_recent_apps, "Recent applications");
-                    settings_switch(ui, p, &mut next.folder_stacks, "Pinned folder stacks");
-                    ui.add_enabled_ui(next.folder_stacks, |ui| {
-                        settings_switch(
-                            ui,
-                            p,
-                            &mut next.folder_stack_list,
-                            "Folder list instead of grid",
-                        );
-                        settings_switch(
-                            ui,
-                            p,
-                            &mut next.spring_loaded_folders,
-                            "Open a folder when dragging files over its icon",
-                        );
-                    });
-                    settings_switch(ui, p, &mut next.show_recycle_bin, "Recycle Bin");
+                settings_switch(ui, p, &mut next.show_running, "Show unpinned running apps");
+                settings_switch(ui, p, &mut next.show_recent_apps, "Recent applications");
+                settings_switch(ui, p, &mut next.folder_stacks, "Pinned folder stacks");
+                ui.add_enabled_ui(next.folder_stacks, |ui| {
                     settings_switch(
                         ui,
                         p,
-                        &mut next.show_minimized_windows,
-                        "Separate minimized windows",
-                    );
-                    settings_switch(ui, p, &mut next.show_separators, "Section separators");
-                    settings_switch(
-                        ui,
-                        p,
-                        &mut next.task_view_button,
-                        "Windows Task View shortcut",
+                        &mut next.folder_stack_list,
+                        "Folder list instead of grid",
                     );
                     settings_switch(
                         ui,
                         p,
-                        &mut next.application_overview,
-                        "Show window picker for apps with multiple windows",
+                        &mut next.spring_loaded_folders,
+                        "Open a folder when dragging files over its icon",
                     );
-                    settings_switch(
-                        ui,
-                        p,
-                        &mut next.double_click_minimize,
-                        "Double-click to minimize all app windows",
-                    );
-                    settings_switch(
-                        ui,
-                        p,
-                        &mut next.minimize_feedback,
-                        "Minimize feedback animation",
-                    );
-                    ui.label("Running indicator");
-                    ui.horizontal_wrapped(|ui| {
-                        use crate::settings::IndicatorStyle::*;
-                        for (style, label) in [
-                            (Automatic, "Auto"),
-                            (Dots, "Dots"),
-                            (Bars, "Bars"),
-                            (Glow, "Glow"),
-                            (None, "None"),
-                        ] {
-                            ui.selectable_value(&mut next.indicator_style, style, label);
-                        }
-                    });
-                    settings_switch(ui, p, &mut next.show_tooltips, "App name tooltips");
-                    settings_switch(ui, p, &mut next.show_clock, "Show clock");
-                    settings_switch(ui, p, &mut next.show_media, "Show media player in dock");
-                    msg(
-                        ui,
-                        p,
-                        "When off, playback controls appear in Control Center.",
-                    );
-                    ui.add_enabled_ui(next.show_clock, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label("Time format");
-                            ui.selectable_value(&mut next.clock_24h, false, "12-hour");
-                            ui.selectable_value(&mut next.clock_24h, true, "24-hour");
-                        });
-                    });
-                    settings_switch(ui, p, &mut next.show_widgets, "Show Windows Widgets button")
-                        .on_hover_text("Reserves space for Windows Widgets when the Windows taskbar Widgets setting is enabled.");
                 });
+                settings_switch(ui, p, &mut next.show_recycle_bin, "Recycle Bin");
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.show_minimized_windows,
+                    "Separate minimized windows",
+                );
+                settings_switch(ui, p, &mut next.show_separators, "Section separators");
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.task_view_button,
+                    "Windows Task View shortcut",
+                );
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.application_overview,
+                    "Show window picker for apps with multiple windows",
+                );
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.double_click_minimize,
+                    "Double-click to minimize all app windows",
+                );
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.minimize_feedback,
+                    "Minimize feedback animation",
+                );
+                ui.label("Running indicator");
+                ui.horizontal_wrapped(|ui| {
+                    use crate::settings::IndicatorStyle::*;
+                    for (style, label) in [
+                        (Automatic, "Auto"),
+                        (Dots, "Dots"),
+                        (Bars, "Bars"),
+                        (Glow, "Glow"),
+                        (None, "None"),
+                    ] {
+                        ui.selectable_value(&mut next.indicator_style, style, label);
+                    }
+                });
+                settings_switch(ui, p, &mut next.show_tooltips, "App name tooltips");
+                settings_switch(ui, p, &mut next.show_clock, "Show clock");
+                settings_switch(ui, p, &mut next.show_media, "Show media player in dock");
+                msg(
+                    ui,
+                    p,
+                    "When off, playback controls appear in Control Center.",
+                );
+                ui.add_enabled_ui(next.show_clock, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Time format");
+                        ui.selectable_value(&mut next.clock_24h, false, "12-hour");
+                        ui.selectable_value(&mut next.clock_24h, true, "24-hour");
+                    });
+                });
+                settings_switch(ui, p, &mut next.show_widgets, "Show Windows Widgets button")
+                        .on_hover_text("Reserves space for Windows Widgets when the Windows taskbar Widgets setting is enabled.");
+            });
         }
         DesktopPage::Launcher => {
             settings_card(ui, p, "Launcher", |ui| {
-                    settings_switch(
-                        ui,
-                        p,
-                        &mut next.quick_calculator,
-                        "Calculator and unit conversions",
-                    );
-                    settings_switch(ui, p, &mut next.quick_commands, "Quick system commands");
-                    settings_switch(
-                        ui,
-                        p,
-                        &mut next.recent_documents,
-                        "Recent documents from Windows",
-                    );
-                });
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.quick_calculator,
+                    "Calculator and unit conversions",
+                );
+                settings_switch(ui, p, &mut next.quick_commands, "Quick system commands");
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.recent_documents,
+                    "Recent documents from Windows",
+                );
+            });
         }
         DesktopPage::Display => {
             settings_card(ui, p, "Display & Position", |ui| {
-                    if settings_switch(
-                        ui,
-                        p,
-                        &mut next.intelligent_hide,
-                        "Auto-hide when apps overlap the dock",
-                    )
-                    .changed()
-                        && next.intelligent_hide
-                    {
-                        next.avoid_window_overlap = false;
-                    }
-                    msg(
+                if settings_switch(
+                    ui,
+                    p,
+                    &mut next.intelligent_hide,
+                    "Auto-hide when apps overlap the dock",
+                )
+                .changed()
+                    && next.intelligent_hide
+                {
+                    next.avoid_window_overlap = false;
+                }
+                msg(
                         ui,
                         p,
                         "Move the cursor into the dock's original area or along its screen edge to reveal it.",
                     );
-                    settings_switch(
-                        ui,
-                        p,
-                        &mut next.fullscreen_hide,
-                        "Hide over fullscreen apps",
-                    );
-                    settings_switch(
-                        ui,
-                        p,
-                        &mut next.remember_display_positions,
-                        "Remember position for each display",
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Display");
-                        ComboBox::from_id_salt("display_pref")
-                            .selected_text(format!("Display {}", next.monitor + 1))
-                            .show_ui(ui, |ui| {
-                                for n in 0..monitors.max(1) {
-                                    let suffix = if n == 0 { " (primary)" } else { "" };
-                                    ui.selectable_value(
-                                        &mut next.monitor,
-                                        n,
-                                        format!("Display {}{suffix}", n + 1),
-                                    );
-                                }
-                            });
-                    });
-                    ui.label("Screen edge");
-                    ui.horizontal_wrapped(|ui| {
-                        for edge in DockEdge::ALL {
-                            if ui
-                                .selectable_label(next.dock_edge == edge, edge.label())
-                                .clicked()
-                            {
-                                next.dock_edge = edge;
-                                (next.dock_x, next.dock_y) = edge.anchor(0.5);
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.fullscreen_hide,
+                    "Hide over fullscreen apps",
+                );
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.remember_display_positions,
+                    "Remember position for each display",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Display");
+                    ComboBox::from_id_salt("display_pref")
+                        .selected_text(format!("Display {}", next.monitor + 1))
+                        .show_ui(ui, |ui| {
+                            for n in 0..monitors.max(1) {
+                                let suffix = if n == 0 { " (primary)" } else { "" };
+                                ui.selectable_value(
+                                    &mut next.monitor,
+                                    n,
+                                    format!("Display {}{suffix}", n + 1),
+                                );
                             }
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Reset dock position").clicked() {
-                            next.dock_edge = DockEdge::Bottom;
-                            (next.dock_x, next.dock_y) = DockEdge::Bottom.anchor(0.5);
-                        }
-                        if ui.button("Reset Desktop & Dock preferences").clicked() {
-                            reset_appearance(next);
-                        }
-                    });
+                        });
                 });
+                ui.label("Screen edge");
+                ui.horizontal_wrapped(|ui| {
+                    for edge in DockEdge::ALL {
+                        if ui
+                            .selectable_label(next.dock_edge == edge, edge.label())
+                            .clicked()
+                        {
+                            next.dock_edge = edge;
+                            (next.dock_x, next.dock_y) = edge.anchor(0.5);
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Reset dock position").clicked() {
+                        next.dock_edge = DockEdge::Bottom;
+                        (next.dock_x, next.dock_y) = DockEdge::Bottom.anchor(0.5);
+                    }
+                    if ui.button("Reset Desktop & Dock preferences").clicked() {
+                        reset_appearance(next);
+                    }
+                });
+            });
         }
     }
     if page != previous {
@@ -3223,14 +3443,28 @@ pub(crate) fn settings_window(
         p.muted = Color32::from_rgb(173, 181, 195);
     }
     if modern {
-        p.panel = if light { Color32::from_rgb(248, 249, 252) } else { Color32::from_rgb(19, 22, 28) };
-        p.tile = if light { Color32::WHITE } else { Color32::from_rgb(29, 33, 41) };
-        p.border = if light { Color32::from_rgb(225, 230, 238) } else { Color32::from_rgb(47, 54, 66) };
+        p.panel = if light {
+            Color32::from_rgb(248, 249, 252)
+        } else {
+            Color32::from_rgb(19, 22, 28)
+        };
+        p.tile = if light {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(29, 33, 41)
+        };
+        p.border = if light {
+            Color32::from_rgb(225, 230, 238)
+        } else {
+            Color32::from_rgb(47, 54, 66)
+        };
     }
     // Popups and child widgets must inherit the same base theme.
     ctx.set_visuals(p.settings_visuals(light));
     let mut next = settings.clone();
-    let sidebar = if modern { p.tile } else if light {
+    let sidebar = if modern {
+        p.tile
+    } else if light {
         Color32::from_rgb(233, 233, 235)
     } else {
         Color32::from_rgb(37, 37, 39)
@@ -3325,10 +3559,14 @@ pub(crate) fn settings_window(
         .show(ctx, |ui| {
             p.apply_settings(ui, light);
             ui.label(
-                RichText::new(if modern { "Settings" } else { "System Settings" })
-                    .size(21.0)
-                    .strong()
-                    .color(p.text),
+                RichText::new(if modern {
+                    "Settings"
+                } else {
+                    "System Settings"
+                })
+                .size(21.0)
+                .strong()
+                .color(p.text),
             );
             ui.add_space(16.0);
             let mut search = ctx.data_mut(|d| {
@@ -3352,8 +3590,10 @@ pub(crate) fn settings_window(
                         {
                             continue;
                         }
-                        let (rect, response) = ui
-                            .allocate_exact_size(vec2(ui.available_width(), if modern { 52.0 } else { 58.0 }), Sense::click());
+                        let (rect, response) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), if modern { 52.0 } else { 58.0 }),
+                            Sense::click(),
+                        );
                         response.widget_info(|| {
                             WidgetInfo::labeled(
                                 WidgetType::Button,
@@ -3366,8 +3606,8 @@ pub(crate) fn settings_window(
                             ctx.data_mut(|d| {
                                 d.insert_temp(Id::new("general-subpage"), GeneralPage::Home);
                                 d.insert_temp(Id::new("desktop-subpage"), DesktopPage::Home);
-                    d.insert_temp(Id::new("updates-subpage"), InfoPage::Home);
-                    d.insert_temp(Id::new("about-subpage"), InfoPage::Home);
+                                d.insert_temp(Id::new("updates-subpage"), InfoPage::Home);
+                                d.insert_temp(Id::new("about-subpage"), InfoPage::Home);
                             });
                         }
                         let selected = *tab == t;
@@ -3396,10 +3636,20 @@ pub(crate) fn settings_window(
                         ui.painter().rect_filled(
                             rect,
                             9.0,
-                            fill(p.accent, 0.10 * hover + if modern { 0.14 * amount } else { 0.85 * amount }),
+                            fill(
+                                p.accent,
+                                0.10 * hover + if modern { 0.14 * amount } else { 0.85 * amount },
+                            ),
                         );
                         if modern && selected {
-                            ui.painter().rect_filled(Rect::from_min_size(pos2(rect.left(), rect.top()+10.0), vec2(3.0, rect.height()-20.0)), 2.0, p.accent);
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(
+                                    pos2(rect.left(), rect.top() + 10.0),
+                                    vec2(3.0, rect.height() - 20.0),
+                                ),
+                                2.0,
+                                p.accent,
+                            );
                         }
                         let icon = match t {
                             SettingsTab::System => Icon::Gear,
@@ -3435,7 +3685,18 @@ pub(crate) fn settings_window(
                             ui.painter().rect_filled(icon_rect, 6.0, icon_color);
                             glyph(ui.painter(), center, icon, Color32::WHITE);
                         }
-                        text(ui.painter(), pos2(rect.left() + 46.0, rect.center().y), Align2::LEFT_CENTER, t.label(), 14.0, if selected && !modern { p.on_accent } else { p.text });
+                        text(
+                            ui.painter(),
+                            pos2(rect.left() + 46.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            t.label(),
+                            14.0,
+                            if selected && !modern {
+                                p.on_accent
+                            } else {
+                                p.text
+                            },
+                        );
                         if response.has_focus() {
                             ui.painter()
                                 .rect_stroke(rect, 9.0, Stroke::new(1.0_f32, p.accent));
@@ -3467,7 +3728,8 @@ pub(crate) fn settings_window(
         started
     });
     let progress = if settings.animations && !settings.reduced_motion {
-        ((now - started) / (0.18 / settings.animation_profile.speed() as f64)).clamp(0.0, 1.0) as f32
+        ((now - started) / (0.18 / settings.animation_profile.speed() as f64)).clamp(0.0, 1.0)
+            as f32
     } else {
         1.0
     };
@@ -3495,7 +3757,11 @@ pub(crate) fn settings_window(
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
-                    if modern { ui.set_opacity(0.65 + 0.35 * progress); } else { ui.add_space(8.0 * (1.0 - progress).powi(2)); }
+                    if modern {
+                        ui.set_opacity(0.65 + 0.35 * progress);
+                    } else {
+                        ui.add_space(8.0 * (1.0 - progress).powi(2));
+                    }
                     match *tab {
                         SettingsTab::System => system_tab(ui, p, &mut next, startup, out),
                         SettingsTab::About => about_tab(ui, p, &next, out),
@@ -6367,7 +6633,9 @@ pub fn folder_stack(
                 "No entries yet. This folder may be empty or loading.",
             );
         }
-        if progress < 1.0 { ui.ctx().request_repaint(); }
+        if progress < 1.0 {
+            ui.ctx().request_repaint();
+        }
         let draw_entries = |ui: &mut Ui| {
             for (index, entry) in entries.iter().enumerate() {
                 let reveal = (progress * 1.35 - (index.min(12) as f32 * 0.025)).clamp(0.0, 1.0);

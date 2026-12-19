@@ -1639,16 +1639,24 @@ impl DockApp {
                 let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
                 let blend = 1.0 - (-dt * 24.0 * self.settings.animation_profile.speed()).exp();
                 let center = previous + (target - previous) * blend;
-                if center.distance(target) > 0.4 { ctx.request_repaint(); }
+                if center.distance(target) > 0.4 {
+                    ctx.request_repaint();
+                }
                 ctx.data_mut(|d| d.insert_temp(id, center));
                 rect = Rect::from_center_size(center, rect.size());
-                let active = it.windows.iter().any(|w| w.hwnd == self.snapshot.foreground);
+                let active = it
+                    .windows
+                    .iter()
+                    .any(|w| w.hwnd == self.snapshot.foreground);
                 let focus = ctx.animate_bool(id.with("focus"), active);
                 if self.settings.animation_profile.expressive() {
-                    rect = Rect::from_center_size(rect.center(), rect.size() * (1.0 + 0.045 * focus));
+                    rect =
+                        Rect::from_center_size(rect.center(), rect.size() * (1.0 + 0.045 * focus));
                 }
             } else {
-                ctx.data_mut(|d| d.insert_temp(Id::new(("dock-icon-position", &it.key)), rect.center()));
+                ctx.data_mut(|d| {
+                    d.insert_temp(Id::new(("dock-icon-position", &it.key)), rect.center())
+                });
             }
             if dragging_me {
                 if let Some(pt) = pointer {
@@ -1671,7 +1679,11 @@ impl DockApp {
                 };
                 p.line_segment([c - d, c + d], Stroke::new(1.0_f32, border));
             }
-            if self.settings.notification_wiggle && self.animation_enabled() && self.settings.animation_profile.expressive() && !dragging_me {
+            if self.settings.notification_wiggle
+                && self.animation_enabled()
+                && self.settings.animation_profile.expressive()
+                && !dragging_me
+            {
                 if let Some(at) = badges.get(&it.key).and_then(|b| b.pulse) {
                     let t = at.elapsed().as_secs_f32();
                     if t < self.settings.notification_bounce_secs as f32 && t < 1.2 {
@@ -1703,7 +1715,10 @@ impl DockApp {
                     }
                 }
             }
-            if self.animation_enabled() && self.settings.animation_profile.expressive() && self.settings.minimize_feedback {
+            if self.animation_enabled()
+                && self.settings.animation_profile.expressive()
+                && self.settings.minimize_feedback
+            {
                 if let Some(at) = self.minimizing.get(&it.key) {
                     let t = (at.elapsed().as_secs_f32() / 0.35).clamp(0.0, 1.0);
                     if t < 1.0 {
@@ -1715,9 +1730,16 @@ impl DockApp {
                             DockEdge::Left => vec2(distance, 0.0),
                             DockEdge::Right => vec2(-distance, 0.0),
                         };
-                        let ghost = Rect::from_center_size(rect.center() + offset, rect.size() * (1.0 + (1.0 - eased) * 0.6));
+                        let ghost = Rect::from_center_size(
+                            rect.center() + offset,
+                            rect.size() * (1.0 + (1.0 - eased) * 0.6),
+                        );
                         p.rect_filled(ghost, 5.0, fg.gamma_multiply(0.13 * (1.0 - t)));
-                        p.rect_stroke(ghost, 5.0, Stroke::new(1.0, fg.gamma_multiply(0.45 * (1.0 - t))));
+                        p.rect_stroke(
+                            ghost,
+                            5.0,
+                            Stroke::new(1.0, fg.gamma_multiply(0.45 * (1.0 - t))),
+                        );
                     }
                 }
             }
@@ -1825,7 +1847,11 @@ impl DockApp {
             if !it.alive {
                 continue;
             }
-            let r = ui.interact(if dragging_me { l.rect } else { rect }, Id::new(("item", &it.key)), Sense::click_and_drag());
+            let r = ui.interact(
+                if dragging_me { l.rect } else { rect },
+                Id::new(("item", &it.key)),
+                Sense::click_and_drag(),
+            );
             if r.hovered()
                 && self.dragging.is_none()
                 && self.settings.show_tooltips
@@ -2513,7 +2539,14 @@ impl DockApp {
                 &self.folder_entries,
                 self.folder_error.as_deref(),
                 self.settings.folder_stack_list,
-                if self.animation_enabled() { (self.folder_animation_at.elapsed().as_secs_f32() * 5.0 * self.settings.animation_profile.speed()).clamp(0.0, 1.0) } else { 1.0 },
+                if self.animation_enabled() {
+                    (self.folder_animation_at.elapsed().as_secs_f32()
+                        * 5.0
+                        * self.settings.animation_profile.speed())
+                    .clamp(0.0, 1.0)
+                } else {
+                    1.0
+                },
                 &mut commands,
             ),
             Page::Notifications => {
@@ -3333,7 +3366,10 @@ impl DockApp {
                     for w in &it.windows {
                         shell::minimize(w.hwnd);
                     }
-                    if self.settings.minimize_feedback && self.animation_enabled() && self.settings.animation_profile.expressive() {
+                    if self.settings.minimize_feedback
+                        && self.animation_enabled()
+                        && self.settings.animation_profile.expressive()
+                    {
                         self.minimizing.insert(it.key.clone(), Instant::now());
                     }
                 }
@@ -3378,7 +3414,10 @@ impl DockApp {
                         let w = &it.windows[0];
                         if w.hwnd == self.snapshot.foreground && !w.minimized {
                             shell::minimize(w.hwnd);
-                            if self.settings.minimize_feedback && self.animation_enabled() && self.settings.animation_profile.expressive() {
+                            if self.settings.minimize_feedback
+                                && self.animation_enabled()
+                                && self.settings.animation_profile.expressive()
+                            {
                                 self.minimizing.insert(it.key.clone(), Instant::now());
                             }
                         } else {
@@ -4101,8 +4140,10 @@ impl eframe::App for DockApp {
 
     fn update(&mut self, ctx: &Context, _f: &mut eframe::Frame) {
         let now = Instant::now();
-        let dt = ((now - self.last_frame).as_secs_f32() * self.settings.animation_speed * self.settings.animation_profile.speed())
-            .clamp(0.001, 0.05);
+        let dt = ((now - self.last_frame).as_secs_f32()
+            * self.settings.animation_speed
+            * self.settings.animation_profile.speed())
+        .clamp(0.001, 0.05);
         self.last_frame = now;
         self.drain(ctx);
         self.drain_notifications(ctx);
@@ -4542,9 +4583,17 @@ impl eframe::App for DockApp {
                 .quick
                 .step(if self.quick_open { 1.0 } else { 0.0 }, dt, 360.0, 0.9);
             for it in &mut self.items {
-                moving |= it
-                    .presence
-                    .step(if it.alive { 1.0 } else { 0.0 }, dt, 230.0, if self.settings.animation_profile == crate::settings::AnimationProfile::Playful { 0.62 } else { 0.95 });
+                moving |= it.presence.step(
+                    if it.alive { 1.0 } else { 0.0 },
+                    dt,
+                    230.0,
+                    if self.settings.animation_profile == crate::settings::AnimationProfile::Playful
+                    {
+                        0.62
+                    } else {
+                        0.95
+                    },
+                );
             }
         } else {
             self.hover = Spring::at(0.0);

@@ -177,9 +177,16 @@ pub enum AnimationProfile {
 }
 impl AnimationProfile {
     pub fn speed(self) -> f32 {
-        match self { Self::Fast => 1.65, Self::Smooth => 1.0, Self::Playful => 0.85, Self::Minimal => 1.4 }
+        match self {
+            Self::Fast => 1.65,
+            Self::Smooth => 1.0,
+            Self::Playful => 0.85,
+            Self::Minimal => 1.4,
+        }
     }
-    pub fn expressive(self) -> bool { self != Self::Minimal }
+    pub fn expressive(self) -> bool {
+        self != Self::Minimal
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -785,9 +792,20 @@ impl Settings {
 mod tests {
     #[test]
     fn motion_and_layout_preferences_roundtrip() {
-        for profile in [super::AnimationProfile::Fast, super::AnimationProfile::Smooth, super::AnimationProfile::Playful, super::AnimationProfile::Minimal] {
-            let settings = super::Settings { animation_profile: profile, classic_settings_ui: true, notification_wiggle: false, ..Default::default() };
-            let decoded: super::Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+        for profile in [
+            super::AnimationProfile::Fast,
+            super::AnimationProfile::Smooth,
+            super::AnimationProfile::Playful,
+            super::AnimationProfile::Minimal,
+        ] {
+            let settings = super::Settings {
+                animation_profile: profile,
+                classic_settings_ui: true,
+                notification_wiggle: false,
+                ..Default::default()
+            };
+            let decoded: super::Settings =
+                toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
             assert_eq!(decoded, settings);
         }
     }
