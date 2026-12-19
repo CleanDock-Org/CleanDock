@@ -83,20 +83,22 @@ impl IconShape {
     }
 
     pub fn radius(self, size: f32) -> f32 {
-        size.max(0.0) * match self {
-            Self::Native | Self::Rounded => 0.24,
-            Self::Square => 0.0,
-            Self::Circle => 0.5,
-        }
+        size.max(0.0)
+            * match self {
+                Self::Native | Self::Rounded => 0.24,
+                Self::Square => 0.0,
+                Self::Circle => 0.5,
+            }
     }
 
     /// Keep every edge of the original logo visible, including in circles.
     pub fn artwork_inset(self, size: f32) -> f32 {
-        size.max(0.0) * match self {
-            Self::Native => 0.0,
-            Self::Square | Self::Rounded => 0.10,
-            Self::Circle => 0.16,
-        }
+        size.max(0.0)
+            * match self {
+                Self::Native => 0.0,
+                Self::Square | Self::Rounded => 0.10,
+                Self::Circle => 0.16,
+            }
     }
 }
 
@@ -766,7 +768,11 @@ path='C:\Example.exe'
 
     #[test]
     fn clock_and_widgets_preferences_round_trip() {
-        let s = Settings { clock_24h: true, show_widgets: false, ..Settings::default() };
+        let s = Settings {
+            clock_24h: true,
+            show_widgets: false,
+            ..Settings::default()
+        };
         let encoded = toml::to_string_pretty(&s).unwrap();
         let decoded: Settings = toml::from_str(&encoded).unwrap();
         assert!(decoded.clock_24h);

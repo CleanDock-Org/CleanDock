@@ -137,8 +137,7 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             // Never select native Start just because focus is changing, an
             // elevated app is foreground, or the custom launcher is closing.
             // Keep the low-level hook free of slow process/token queries.
-            let modified =
-                replacement && (held(VK_CONTROL) || held(VK_SHIFT) || held(VK_MENU));
+            let modified = replacement && (held(VK_CONTROL) || held(VK_SHIFT) || held(VK_MENU));
             if update_state(|s| s.down(key, replacement, modified, injected)) == Down::Hold {
                 return LRESULT(1);
             }
@@ -147,12 +146,7 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             // After a mode switch, finish consuming the owned key release
             // before letting the worker uninstall the hook.
             if !replacement && !update_state(|s| s.has_owned_input()) {
-                let _ = PostThreadMessageW(
-                    GetCurrentThreadId(),
-                    SYNC_HOOK,
-                    WPARAM(0),
-                    LPARAM(0),
-                );
+                let _ = PostThreadMessageW(GetCurrentThreadId(), SYNC_HOOK, WPARAM(0), LPARAM(0));
             }
             match decision {
                 Up::Pass => {}

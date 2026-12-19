@@ -486,7 +486,10 @@ mod tests {
         });
 
         let mut sub = bus.subscription_with_state();
-        assert!(matches!(sub.try_recv(), Some(Event::Brightness(0, Some(60)))));
+        assert!(matches!(
+            sub.try_recv(),
+            Some(Event::Brightness(0, Some(60)))
+        ));
         assert!(sub.try_recv().is_none());
 
         // A plain subscription starts empty.

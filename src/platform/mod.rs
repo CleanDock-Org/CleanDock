@@ -22,6 +22,7 @@ pub mod maintenance;
 pub mod media;
 pub mod menu;
 pub mod monitors;
+pub mod native_quick;
 pub mod net;
 pub mod power;
 pub mod preview;
@@ -30,9 +31,8 @@ pub mod shell;
 pub mod taskbar;
 pub mod taskbar_visibility;
 pub mod theme;
-pub mod wifi;
 pub mod widgets;
-pub mod native_quick;
+pub mod wifi;
 pub mod win_key;
 pub mod winwatch;
 

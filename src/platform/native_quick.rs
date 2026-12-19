@@ -3,7 +3,13 @@
 //! The native flyout may briefly appear; no automatic keystrokes beyond
 //! opening it, and no elevation. Unsupported/localized controls fail closed.
 use eframe::egui::Context;
-use std::{os::windows::process::CommandExt, path::PathBuf, process::{Command, Stdio}, sync::mpsc, time::{Duration, Instant}};
+use std::{
+    os::windows::process::CommandExt,
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
@@ -84,12 +90,19 @@ fn toggle(which: Switch) -> Result<bool, String> {
         Switch::NightLight => "Night light",
     };
     if !super::shell::shortcut(&[0x5b, 0x41]) {
-        return Err(format!("Could not open Windows Quick Settings for {title}."));
+        return Err(format!(
+            "Could not open Windows Quick Settings for {title}."
+        ));
     }
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let exe = PathBuf::from(root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let mut child = Command::new(exe)
-        .args(["-NoProfile", "-NonInteractive", "-Command", &SCRIPT.replace("CD_CONTROL_NAME", title)])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &SCRIPT.replace("CD_CONTROL_NAME", title),
+        ])
         .creation_flags(0x08000000)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -111,7 +124,9 @@ fn toggle(which: Switch) -> Result<bool, String> {
             }
         }
     }
-    let output = child.wait_with_output().map_err(|e| format!("Could not confirm {title}: {e}"))?;
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Could not confirm {title}: {e}"))?;
     if output.status.success() {
         match String::from_utf8_lossy(&output.stdout).trim() {
             "On" => return Ok(true),
@@ -128,7 +143,9 @@ pub fn spawn(ctx: Context) -> (mpsc::Sender<Switch>, mpsc::Receiver<Reply>) {
     std::thread::spawn(move || {
         while let Ok(which) = rx.recv() {
             let state = toggle(which);
-            if reply.send((which, state)).is_err() { break; }
+            if reply.send((which, state)).is_err() {
+                break;
+            }
             ctx.request_repaint();
         }
     });

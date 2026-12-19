@@ -3,8 +3,8 @@
 //! Never simulate brightness with an overlay or touch the wrong monitor.
 use crate::bus::Event;
 use std::{
-    ffi::c_void, os::windows::process::CommandExt, path::PathBuf, process::Command,
-    sync::mpsc, time::Duration,
+    ffi::c_void, os::windows::process::CommandExt, path::PathBuf, process::Command, sync::mpsc,
+    time::Duration,
 };
 use tokio::sync::broadcast::Sender;
 use windows::Win32::Graphics::Gdi::HMONITOR;
@@ -25,10 +25,23 @@ struct PhysicalMonitor {
 #[link(name = "Dxva2")]
 extern "system" {
     fn GetNumberOfPhysicalMonitorsFromHMONITOR(monitor: *mut c_void, count: *mut u32) -> i32;
-    fn GetPhysicalMonitorsFromHMONITOR(monitor: *mut c_void, count: u32, monitors: *mut PhysicalMonitor) -> i32;
+    fn GetPhysicalMonitorsFromHMONITOR(
+        monitor: *mut c_void,
+        count: u32,
+        monitors: *mut PhysicalMonitor,
+    ) -> i32;
     fn DestroyPhysicalMonitors(count: u32, monitors: *mut PhysicalMonitor) -> i32;
-    fn GetMonitorCapabilities(monitor: *mut c_void, capabilities: *mut u32, color_temperatures: *mut u32) -> i32;
-    fn GetMonitorBrightness(monitor: *mut c_void, minimum: *mut u32, current: *mut u32, maximum: *mut u32) -> i32;
+    fn GetMonitorCapabilities(
+        monitor: *mut c_void,
+        capabilities: *mut u32,
+        color_temperatures: *mut u32,
+    ) -> i32;
+    fn GetMonitorBrightness(
+        monitor: *mut c_void,
+        minimum: *mut u32,
+        current: *mut u32,
+        maximum: *mut u32,
+    ) -> i32;
     fn SetMonitorBrightness(monitor: *mut c_void, brightness: u32) -> i32;
 }
 const MC_CAPS_BRIGHTNESS: u32 = 0x2;
@@ -43,7 +56,10 @@ impl Physical {
             return None;
         }
         let mut handles = (0..count)
-            .map(|_| PhysicalMonitor { handle: std::ptr::null_mut(), description: [0; 128] })
+            .map(|_| PhysicalMonitor {
+                handle: std::ptr::null_mut(),
+                description: [0; 128],
+            })
             .collect::<Vec<_>>();
         if unsafe { GetPhysicalMonitorsFromHMONITOR(monitor.0, count, handles.as_mut_ptr()) } == 0 {
             return None;
@@ -53,11 +69,15 @@ impl Physical {
 }
 impl Drop for Physical {
     fn drop(&mut self) {
-        unsafe { DestroyPhysicalMonitors(self.0.len() as u32, self.0.as_mut_ptr()); }
+        unsafe {
+            DestroyPhysicalMonitors(self.0.len() as u32, self.0.as_mut_ptr());
+        }
     }
 }
 fn percent(min: u32, current: u32, max: u32) -> Option<u8> {
-    if max <= min { return None; }
+    if max <= min {
+        return None;
+    }
     let value = current.clamp(min, max) - min;
     Some(((u64::from(value) * 100 + u64::from(max - min) / 2) / u64::from(max - min)) as u8)
 }
@@ -78,14 +98,16 @@ fn ddc(monitor: HMONITOR, set: Option<u8>) -> Option<u8> {
         }
         let (mut min, mut current, mut max) = (0, 0, 0);
         if unsafe { GetMonitorBrightness(handle.handle, &mut min, &mut current, &mut max) } == 0
-            || max <= min {
+            || max <= min
+        {
             continue;
         }
         if let Some(value) = set {
             if unsafe { SetMonitorBrightness(handle.handle, raw(min, max, value)) } == 0 {
                 return None;
             }
-            if unsafe { GetMonitorBrightness(handle.handle, &mut min, &mut current, &mut max) } == 0 {
+            if unsafe { GetMonitorBrightness(handle.handle, &mut min, &mut current, &mut max) } == 0
+            {
                 return None;
             }
         }
@@ -100,7 +122,10 @@ fn powershell(script: &str) -> anyhow::Result<String> {
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .creation_flags(0x08000000)
         .output()?;
-    anyhow::ensure!(result.status.success(), "Windows WMI brightness unavailable");
+    anyhow::ensure!(
+        result.status.success(),
+        "Windows WMI brightness unavailable"
+    );
     Ok(String::from_utf8_lossy(&result.stdout).trim().into())
 }
 fn wmi_read() -> Option<u8> {
@@ -120,7 +145,9 @@ fn operate(index: usize, value: Option<u8>) -> Option<u8> {
     // On multiple monitors never apply an unqualified WMI change.
     if monitors.len() == 1 {
         if value.is_none() {
-            if let Some(n) = wmi_read() { return Some(n); }
+            if let Some(n) = wmi_read() {
+                return Some(n);
+            }
         } else if let Some(n) = value {
             // Verify the provider exists before attempting a WMI write.
             if wmi_read().is_some() && wmi_set(n).is_ok() {
@@ -142,7 +169,10 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<BrightnessCmd> {
                 while let Ok(next) = rx.recv_timeout(Duration::from_millis(100)) {
                     match next {
                         BrightnessCmd::Set(other, _) if index == other => cmd = next,
-                        other => { deferred = Some(other); break; }
+                        other => {
+                            deferred = Some(other);
+                            break;
+                        }
                     }
                 }
             }

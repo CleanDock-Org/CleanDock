@@ -487,12 +487,26 @@ fn glyph(p: &Painter, c: Pos2, icon: Icon, color: Color32) {
             }
         }
         Icon::Airplane => {
-            p.add(Shape::line(poly(&[
-                vec2(-10., -2.), vec2(-6., -2.), vec2(-8., -7.), vec2(-5., -7.),
-                vec2(0., -2.), vec2(7., -2.), vec2(10., 0.), vec2(7., 2.),
-                vec2(0., 2.), vec2(-5., 7.), vec2(-8., 7.), vec2(-6., 2.),
-                vec2(-10., 2.), vec2(-12., 0.), vec2(-10., -2.),
-            ]), s));
+            p.add(Shape::line(
+                poly(&[
+                    vec2(-10., -2.),
+                    vec2(-6., -2.),
+                    vec2(-8., -7.),
+                    vec2(-5., -7.),
+                    vec2(0., -2.),
+                    vec2(7., -2.),
+                    vec2(10., 0.),
+                    vec2(7., 2.),
+                    vec2(0., 2.),
+                    vec2(-5., 7.),
+                    vec2(-8., 7.),
+                    vec2(-6., 2.),
+                    vec2(-10., 2.),
+                    vec2(-12., 0.),
+                    vec2(-10., -2.),
+                ]),
+                s,
+            ));
         }
         Icon::Accessibility => {
             p.circle_filled(c + vec2(0.0, -8.0), 2.5, color);
@@ -752,7 +766,10 @@ impl MediaLayout {
         let play_only = rect.width() < 120.0;
         if play_only {
             return Some(Self {
-                artwork: None, title: None, artist: None, previous: None,
+                artwork: None,
+                title: None,
+                artist: None,
+                previous: None,
                 play_pause: Rect::from_center_size(rect.center(), vec2(button, button)),
                 next: None,
             });
@@ -763,22 +780,31 @@ impl MediaLayout {
         );
         let play_pause = next.translate(vec2(-button - 2.0, 0.0));
         let previous = play_pause.translate(vec2(-button - 2.0, 0.0));
-        let size = (rect.height() - 8.0).min(36.0)
+        let size = (rect.height() - 8.0)
+            .min(36.0)
             .min((previous.left() - rect.left() - 8.0).max(1.0));
-        let artwork = Rect::from_center_size(
-            pos2(rect.left() + 4.0 + size / 2.0, cy),
-            vec2(size, size),
-        );
+        let artwork =
+            Rect::from_center_size(pos2(rect.left() + 4.0 + size / 2.0, cy), vec2(size, size));
         let left = artwork.right() + 7.0;
         let right = previous.left() - 5.0;
         let metadata = rect.width() >= 220.0 && right - left >= 40.0;
         let lines = metadata && rect.height() >= 36.0;
-        let title = metadata.then(|| Rect::from_min_max(
-            pos2(left, cy - if lines { 14.0 } else { 8.0 }),
-            pos2(right, cy + if lines { 1.0 } else { 8.0 }),
-        ));
-        let artist = lines.then(|| Rect::from_min_max(pos2(left, cy + 2.0), pos2(right, cy + 15.0)));
-        Some(Self { artwork: Some(artwork), title, artist, previous: Some(previous), play_pause, next: Some(next) })
+        let title = metadata.then(|| {
+            Rect::from_min_max(
+                pos2(left, cy - if lines { 14.0 } else { 8.0 }),
+                pos2(right, cy + if lines { 1.0 } else { 8.0 }),
+            )
+        });
+        let artist =
+            lines.then(|| Rect::from_min_max(pos2(left, cy + 2.0), pos2(right, cy + 15.0)));
+        Some(Self {
+            artwork: Some(artwork),
+            title,
+            artist,
+            previous: Some(previous),
+            play_pause,
+            next: Some(next),
+        })
     }
 }
 
@@ -877,7 +903,11 @@ fn transport_button(
             palette.text,
         )
     };
-    let corner = if primary { rect.width().min(rect.height()) * 0.5 } else { 7.0 };
+    let corner = if primary {
+        rect.width().min(rect.height()) * 0.5
+    } else {
+        7.0
+    };
     if fill != Color32::TRANSPARENT {
         painter.rect_filled(rect, corner, fill);
     }
@@ -914,22 +944,43 @@ pub fn media_strip(
     painter.rect_filled(rect, radius, palette.tile);
     painter.rect_stroke(rect, radius, Stroke::new(1.0, palette.border));
 
-    let title = media.title.lines().next().filter(|s| !s.trim().is_empty()).unwrap_or("Now playing");
-    let artist = media.artist.lines().next().filter(|s| !s.trim().is_empty())
+    let title = media
+        .title
+        .lines()
+        .next()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Now playing");
+    let artist = media
+        .artist
+        .lines()
+        .next()
+        .filter(|s| !s.trim().is_empty())
         .unwrap_or(media.source_name.as_str());
     if let Some(area) = layout.artwork {
         painter.rect_filled(area, 6.0, palette.panel);
         if let Some(texture) = artwork {
             let [w, h] = texture.size();
             let scale = (area.width() / w.max(1) as f32).min(area.height() / h.max(1) as f32);
-            let image = Rect::from_center_size(area.center(), vec2(w as f32 * scale, h as f32 * scale));
-            painter.image(texture.id(), image, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+            let image =
+                Rect::from_center_size(area.center(), vec2(w as f32 * scale, h as f32 * scale));
+            painter.image(
+                texture.id(),
+                image,
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
         } else {
             let c = area.center();
             let k = area.width().min(area.height()) / 36.0;
             painter.circle_filled(c + vec2(-3., 6.) * k, 4.0 * k, palette.muted);
-            painter.line_segment([c + vec2(0., 6.) * k, c + vec2(0., -8.) * k], Stroke::new(2.3 * k, palette.muted));
-            painter.line_segment([c + vec2(0., -8.) * k, c + vec2(8., -5.) * k], Stroke::new(2.3 * k, palette.muted));
+            painter.line_segment(
+                [c + vec2(0., 6.) * k, c + vec2(0., -8.) * k],
+                Stroke::new(2.3 * k, palette.muted),
+            );
+            painter.line_segment(
+                [c + vec2(0., -8.) * k, c + vec2(8., -5.) * k],
+                Stroke::new(2.3 * k, palette.muted),
+            );
         }
     }
     if let Some(r) = layout.title {
@@ -940,19 +991,55 @@ pub fn media_strip(
     }
 
     let previous = layout.previous.is_some_and(|r| {
-        transport_button(&mut child, r, palette, Action::Previous, media.can_previous, false, "Previous track")
+        transport_button(
+            &mut child,
+            r,
+            palette,
+            Action::Previous,
+            media.can_previous,
+            false,
+            "Previous track",
+        )
     });
-    let toggle = if media.playing { Action::Pause } else { Action::Play };
-    let label = format!("{} · {}", if media.playing { "Pause" } else { "Play" }, title);
-    let play_pause = transport_button(&mut child, layout.play_pause, palette, toggle,
-        media.can_play_pause, true, &label);
+    let toggle = if media.playing {
+        Action::Pause
+    } else {
+        Action::Play
+    };
+    let label = format!(
+        "{} · {}",
+        if media.playing { "Pause" } else { "Play" },
+        title
+    );
+    let play_pause = transport_button(
+        &mut child,
+        layout.play_pause,
+        palette,
+        toggle,
+        media.can_play_pause,
+        true,
+        &label,
+    );
     let next = layout.next.is_some_and(|r| {
-        transport_button(&mut child, r, palette, Action::Next, media.can_next, false, "Next track")
+        transport_button(
+            &mut child,
+            r,
+            palette,
+            Action::Next,
+            media.can_next,
+            false,
+            "Next track",
+        )
     });
-    if previous { Some(Action::Previous) }
-    else if play_pause { Some(toggle) }
-    else if next { Some(Action::Next) }
-    else { None }
+    if previous {
+        Some(Action::Previous)
+    } else if play_pause {
+        Some(toggle)
+    } else if next {
+        Some(Action::Next)
+    } else {
+        None
+    }
 }
 
 /// Geometry of the control center, scaled down ("density") when the host
@@ -1219,30 +1306,63 @@ fn quick_tiles(
             let response = ui.interact(rect, Id::new(("native-toggle", t.id)), Sense::click());
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t.name));
             let busy = state.native_switches.pending.is_some();
-            let fill = if t.active { p.accent } else if response.hovered() { p.border } else { p.tile };
+            let fill = if t.active {
+                p.accent
+            } else if response.hovered() {
+                p.border
+            } else {
+                p.tile
+            };
             ui.painter().rect_filled(rect, 7.0, fill);
-            ui.painter().rect_stroke(rect, 7.0, Stroke::new(1.0, p.border));
-            if response.has_focus() { focus_ring(ui.painter(), rect, 7.0, p); }
-            glyph(ui.painter(), rect.center(), t.icon, if t.active { p.on_accent } else { p.text });
+            ui.painter()
+                .rect_stroke(rect, 7.0, Stroke::new(1.0, p.border));
+            if response.has_focus() {
+                focus_ring(ui.painter(), rect, 7.0, p);
+            }
+            glyph(
+                ui.painter(),
+                rect.center(),
+                t.icon,
+                if t.active { p.on_accent } else { p.text },
+            );
             if response.clicked() && !busy {
                 out.push(Command::ToggleNative(*which));
             }
             if response.secondary_clicked() && !busy {
-                out.push(Command::Uri(if *which == crate::platform::native_quick::Switch::Airplane { uri::AIRPLANE } else { uri::NIGHT_LIGHT }));
+                out.push(Command::Uri(
+                    if *which == crate::platform::native_quick::Switch::Airplane {
+                        uri::AIRPLANE
+                    } else {
+                        uri::NIGHT_LIGHT
+                    },
+                ));
             }
             let hint = if busy {
                 format!("{} · waiting for Windows", t.name)
             } else {
                 let last = match which {
-                    crate::platform::native_quick::Switch::Airplane => state.native_switches.airplane,
-                    crate::platform::native_quick::Switch::NightLight => state.native_switches.night_light,
+                    crate::platform::native_quick::Switch::Airplane => {
+                        state.native_switches.airplane
+                    }
+                    crate::platform::native_quick::Switch::NightLight => {
+                        state.native_switches.night_light
+                    }
                 };
-                let status = match last { Some(true) => "Last confirmed: on", Some(false) => "Last confirmed: off", None => "State not yet checked" };
-                format!("{} · click to toggle
+                let status = match last {
+                    Some(true) => "Last confirmed: on",
+                    Some(false) => "Last confirmed: off",
+                    None => "State not yet checked",
+                };
+                format!(
+                    "{} · click to toggle
 {status}
-Right-click for Windows settings", t.name)
+Right-click for Windows settings",
+                    t.name
+                )
             };
-            response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint);
+            response
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(hint);
         } else {
             tile(ui, l.tile_rect(col, row), p, t, out);
         }
@@ -1449,7 +1569,11 @@ fn render_release_notes(ui: &mut Ui, p: Palette, notes: &str) {
         if line.is_empty() {
             ui.add_space(3.0);
         } else if line.starts_with('#') {
-            ui.label(RichText::new(line.trim_start_matches('#').trim()).strong().color(p.text));
+            ui.label(
+                RichText::new(line.trim_start_matches('#').trim())
+                    .strong()
+                    .color(p.text),
+            );
         } else if let Some(bullet) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
             ui.label(RichText::new(format!("• {bullet}")).color(p.text));
         } else {
@@ -1465,7 +1589,11 @@ fn updates_ui(
     update: &UpdateStatus,
     out: &mut Vec<Command>,
 ) {
-    ui.label(RichText::new(format!("CleanDock {}", env!("CARGO_PKG_VERSION"))).size(14.0).color(p.muted));
+    ui.label(
+        RichText::new(format!("CleanDock {}", env!("CARGO_PKG_VERSION")))
+            .size(14.0)
+            .color(p.muted),
+    );
     Frame::none()
         .fill(p.panel)
         .stroke(Stroke::new(1.0, p.border))
@@ -1475,53 +1603,121 @@ fn updates_ui(
             ui.set_min_width(ui.available_width());
             match update {
                 UpdateStatus::Idle => {
-                    ui.label(RichText::new("Ready to check for updates").size(20.0).strong().color(p.text));
+                    ui.label(
+                        RichText::new("Ready to check for updates")
+                            .size(20.0)
+                            .strong()
+                            .color(p.text),
+                    );
                     msg(ui, p, "Check for the latest stable version of CleanDock.");
                 }
                 UpdateStatus::Unconfigured => {
-                    ui.label(RichText::new("Updates not configured").size(20.0).strong().color(p.text));
+                    ui.label(
+                        RichText::new("Updates not configured")
+                            .size(20.0)
+                            .strong()
+                            .color(p.text),
+                    );
                     msg(ui, p, "Set the GitHub repository when building CleanDock.");
                 }
                 UpdateStatus::Checking => {
                     ui.horizontal(|ui| {
                         ui.add(Spinner::new().size(26.0).color(p.accent));
-                        ui.label(RichText::new("Checking for updates…").size(20.0).strong().color(p.text));
+                        ui.label(
+                            RichText::new("Checking for updates…")
+                                .size(20.0)
+                                .strong()
+                                .color(p.text),
+                        );
                     });
                     msg(ui, p, "Looking for a newer stable release.");
                 }
                 UpdateStatus::Current => {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                        let green = if p.text == Color32::BLACK { Color32::from_rgb(26, 125, 68) } else { Color32::from_rgb(91, 210, 143) };
-                        ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(1.8, green));
-                        ui.painter().add(Shape::line(vec![r.center()+vec2(-5., 0.), r.center()+vec2(-1., 4.), r.center()+vec2(6., -4.)], Stroke::new(2.0, green)));
-                        ui.label(RichText::new("You're up to date").size(21.0).strong().color(p.text));
+                        let green = if p.text == Color32::BLACK {
+                            Color32::from_rgb(26, 125, 68)
+                        } else {
+                            Color32::from_rgb(91, 210, 143)
+                        };
+                        ui.painter()
+                            .circle_stroke(r.center(), 11.0, Stroke::new(1.8, green));
+                        ui.painter().add(Shape::line(
+                            vec![
+                                r.center() + vec2(-5., 0.),
+                                r.center() + vec2(-1., 4.),
+                                r.center() + vec2(6., -4.),
+                            ],
+                            Stroke::new(2.0, green),
+                        ));
+                        ui.label(
+                            RichText::new("You're up to date")
+                                .size(21.0)
+                                .strong()
+                                .color(p.text),
+                        );
                     });
                     msg(ui, p, "You have the latest stable release.");
                 }
                 UpdateStatus::Available(release) => {
-                    ui.label(RichText::new(format!("Version {} is available", release.version)).size(20.0).strong().color(p.accent));
-                    msg(ui, p, &format!("{:.1} MB · Windows installer", mb(release.setup_size)));
+                    ui.label(
+                        RichText::new(format!("Version {} is available", release.version))
+                            .size(20.0)
+                            .strong()
+                            .color(p.accent),
+                    );
+                    msg(
+                        ui,
+                        p,
+                        &format!("{:.1} MB · Windows installer", mb(release.setup_size)),
+                    );
                     if ui.button("Download & install").clicked() {
                         out.push(Command::InstallUpdate);
                     }
-                    msg(ui, p, "Your settings and pinned apps are kept when setup finishes.");
+                    msg(
+                        ui,
+                        p,
+                        "Your settings and pinned apps are kept when setup finishes.",
+                    );
                 }
-                UpdateStatus::Downloading { release, received, total } => {
-                    ui.label(RichText::new(format!("Downloading version {}", release.version)).strong().color(p.text));
+                UpdateStatus::Downloading {
+                    release,
+                    received,
+                    total,
+                } => {
+                    ui.label(
+                        RichText::new(format!("Downloading version {}", release.version))
+                            .strong()
+                            .color(p.text),
+                    );
                     ui.add(ProgressBar::new(update.progress().unwrap_or(0.0)).show_percentage());
-                    msg(ui, p, &format!("{:.1} / {:.1} MB", mb(*received), mb(*total)));
-                    if ui.button("Cancel download").clicked() { out.push(Command::CancelUpdate); }
+                    msg(
+                        ui,
+                        p,
+                        &format!("{:.1} / {:.1} MB", mb(*received), mb(*total)),
+                    );
+                    if ui.button("Cancel download").clicked() {
+                        out.push(Command::CancelUpdate);
+                    }
                 }
                 UpdateStatus::Cancelling => {
-                    ui.horizontal(|ui| { ui.spinner(); ui.label("Cancelling download…"); });
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Cancelling download…");
+                    });
                 }
                 UpdateStatus::InstallerOpen => {
                     ui.label("Installer open. Follow the setup instructions to finish.");
                 }
-                UpdateStatus::Finished(message) => { ui.label(message); }
+                UpdateStatus::Finished(message) => {
+                    ui.label(message);
+                }
                 UpdateStatus::Failed(message) => {
-                    ui.label(RichText::new("Couldn't check or install updates").strong().color(p.danger));
+                    ui.label(
+                        RichText::new("Couldn't check or install updates")
+                            .strong()
+                            .color(p.danger),
+                    );
                     ui.label(message);
                 }
             }
@@ -1534,10 +1730,18 @@ fn updates_ui(
     {
         out.push(Command::CheckUpdates);
     }
-    ui.checkbox(&mut settings.auto_check_updates, "Automatically check for updates");
+    ui.checkbox(
+        &mut settings.auto_check_updates,
+        "Automatically check for updates",
+    );
     ui.separator();
     if let Some(release) = update.release() {
-        ui.label(RichText::new(format!("What's new in {}", release.version)).size(17.0).strong().color(p.text));
+        ui.label(
+            RichText::new(format!("What's new in {}", release.version))
+                .size(17.0)
+                .strong()
+                .color(p.text),
+        );
         if release.notes.trim().is_empty() {
             msg(ui, p, "No release notes were provided.");
         } else {
@@ -1545,7 +1749,15 @@ fn updates_ui(
         }
         ui.separator();
     }
-    ui.label(RichText::new(format!("What's new in your installed version ({})", env!("CARGO_PKG_VERSION"))).size(17.0).strong().color(p.text));
+    ui.label(
+        RichText::new(format!(
+            "What's new in your installed version ({})",
+            env!("CARGO_PKG_VERSION")
+        ))
+        .size(17.0)
+        .strong()
+        .color(p.text),
+    );
     render_release_notes(ui, p, include_str!("../CHANGELOG.md"));
     ui.separator();
     if !REPO.is_empty() {
@@ -1607,9 +1819,16 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
         msg(ui, p, "Use CleanDock instead of the Windows taskbar.");
         ui.separator();
         ui.add_enabled_ui(next.mode == Mode::Replacement, |ui| {
-            ui.checkbox(&mut next.hide_native_taskbar, "Prevent native taskbar edge reveal");
+            ui.checkbox(
+                &mut next.hide_native_taskbar,
+                "Prevent native taskbar edge reveal",
+            );
             ui.checkbox(&mut next.reserve_space, "Reserve bottom strip");
-            msg(ui, p, "The Windows key toggles the CleanDock launcher in Replacement mode.");
+            msg(
+                ui,
+                p,
+                "The Windows key toggles the CleanDock launcher in Replacement mode.",
+            );
         });
         ui.horizontal_wrapped(|ui| {
             if ui.button("Windows taskbar settings").clicked() {
@@ -1625,7 +1844,11 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
         if ui.checkbox(&mut startup, "Launch when I sign in").changed() {
             out.push(Command::Startup(startup));
         }
-        msg(ui, p, "Start CleanDock automatically when you sign in to Windows.");
+        msg(
+            ui,
+            p,
+            "Start CleanDock automatically when you sign in to Windows.",
+        );
     });
     settings_card(ui, p, "Maintenance", |ui| {
         msg(ui, p, "CleanDock runs without administrator rights. Permissions are requested only when needed.");
@@ -1633,7 +1856,10 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
             if ui.button("Refresh system status").clicked() {
                 out.push(Command::Refresh);
             }
-            if ui.button(RichText::new("Quit CleanDock").color(p.danger)).clicked() {
+            if ui
+                .button(RichText::new("Quit CleanDock").color(p.danger))
+                .clicked()
+            {
                 out.push(Command::Quit);
             }
         });
@@ -1677,11 +1903,20 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
         ui.label("Corner roundness");
         ui.add(Slider::new(&mut next.dock_roundness, crate::settings::DOCK_ROUNDNESS).suffix("%"));
         // A small live sample illustrates the rounding, independent of icon size.
-        let (sample, _) = ui.allocate_exact_size(vec2(ui.available_width().min(300.0), 34.0), Sense::hover());
+        let (sample, _) =
+            ui.allocate_exact_size(vec2(ui.available_width().min(300.0), 34.0), Sense::hover());
         let radius = crate::geometry::dock_corner_radius(sample, next.dock_roundness);
         ui.painter().rect_filled(sample, radius, p.panel);
-        ui.painter().rect_stroke(sample, radius, Stroke::new(1.0, p.border));
-        text(ui.painter(), sample.center(), Align2::CENTER_CENTER, "Corner preview", 12.0, p.muted);
+        ui.painter()
+            .rect_stroke(sample, radius, Stroke::new(1.0, p.border));
+        text(
+            ui.painter(),
+            sample.center(),
+            Align2::CENTER_CENTER,
+            "Corner preview",
+            12.0,
+            p.muted,
+        );
     });
     settings_card(ui, p, "Dock & icons", |ui| {
         ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
@@ -1698,25 +1933,46 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
         });
         ui.separator();
         ui.label("Icon size");
-        ui.add(Slider::new(&mut next.icon_size, crate::settings::ICON_SIZE).integer().suffix(" px"));
+        ui.add(
+            Slider::new(&mut next.icon_size, crate::settings::ICON_SIZE)
+                .integer()
+                .suffix(" px"),
+        );
         next.ensure_dock_fit();
         ui.label("Dock height");
         let minimum_height = next.minimum_dock_height();
-        ui.add(Slider::new(&mut next.dock_size, minimum_height..=99.0).integer().suffix(" px"));
+        ui.add(
+            Slider::new(&mut next.dock_size, minimum_height..=99.0)
+                .integer()
+                .suffix(" px"),
+        );
         msg(ui, p, "The dock stays tall enough to fit its icons.");
         if ui.button("Fit dock to icons").clicked() {
             next.dock_size = 40.0_f32.max(minimum_height);
         }
         ui.label("Icon spacing");
-        ui.add(Slider::new(&mut next.icon_spacing, crate::settings::ICON_SPACING).integer().suffix(" px"));
+        ui.add(
+            Slider::new(&mut next.icon_spacing, crate::settings::ICON_SPACING)
+                .integer()
+                .suffix(" px"),
+        );
         ui.label("Hover magnification");
-        ui.add(Slider::new(&mut next.magnification, crate::settings::MAGNIFICATION).step_by(0.05).max_decimals(2).suffix("×"));
+        ui.add(
+            Slider::new(&mut next.magnification, crate::settings::MAGNIFICATION)
+                .step_by(0.05)
+                .max_decimals(2)
+                .suffix("×"),
+        );
     });
     settings_card(ui, p, "Motion & performance", |ui| {
         ui.checkbox(&mut next.animations, "Smooth animations");
         ui.checkbox(&mut next.compact_rendering, "Compact rendering")
             .on_hover_text("Reduces GPU work by rendering only the dock and open panel. Disable for full-monitor compatibility.");
-        msg(ui, p, "Compact rendering is recommended for lower GPU usage.");
+        msg(
+            ui,
+            p,
+            "Compact rendering is recommended for lower GPU usage.",
+        );
     });
     settings_card(ui, p, "Dock contents", |ui| {
         ui.checkbox(&mut next.show_running, "Show unpinned running apps");
@@ -1741,7 +1997,11 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
                 .show_ui(ui, |ui| {
                     for n in 0..monitors.max(1) {
                         let suffix = if n == 0 { " (primary)" } else { "" };
-                        ui.selectable_value(&mut next.monitor, n, format!("Display {}{suffix}", n + 1));
+                        ui.selectable_value(
+                            &mut next.monitor,
+                            n,
+                            format!("Display {}{suffix}", n + 1),
+                        );
                     }
                 });
         });
@@ -1814,14 +2074,26 @@ pub(crate) fn settings_window(
             }
             let buttons = [
                 ("close", "Close Settings", Color32::from_rgb(255, 95, 87)),
-                ("minimize", "Minimize Settings", Color32::from_rgb(254, 188, 46)),
-                ("maximize", if maximized { "Restore Settings" } else { "Maximize Settings" },
-                 Color32::from_rgb(40, 200, 64)),
+                (
+                    "minimize",
+                    "Minimize Settings",
+                    Color32::from_rgb(254, 188, 46),
+                ),
+                (
+                    "maximize",
+                    if maximized {
+                        "Restore Settings"
+                    } else {
+                        "Maximize Settings"
+                    },
+                    Color32::from_rgb(40, 200, 64),
+                ),
             ];
             for (index, (id, hint, color)) in buttons.into_iter().enumerate() {
                 let center = pos2(rect.left() + 20.0 + index as f32 * 23.0, rect.center().y);
                 let hit = Rect::from_center_size(center, vec2(22.0, 28.0));
-                let response = ui.interact(hit, Id::new(("settings-window-button", id)), Sense::click());
+                let response =
+                    ui.interact(hit, Id::new(("settings-window-button", id)), Sense::click());
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, hint));
                 let hovered = response.hovered();
                 let amount = if settings.animations {
@@ -1835,7 +2107,8 @@ pub(crate) fn settings_window(
                 // No caption glyphs, even on hover. Tooltips name each action.
                 ui.painter().circle_filled(center, radius, color);
                 if response.has_focus() {
-                    ui.painter().circle_stroke(center, radius + 2.5, Stroke::new(1.0, p.accent));
+                    ui.painter()
+                        .circle_stroke(center, radius + 2.5, Stroke::new(1.0, p.accent));
                 }
                 if response.clicked() {
                     match id {
@@ -1865,7 +2138,12 @@ pub(crate) fn settings_window(
         .frame(Frame::none().fill(sidebar).inner_margin(16.0))
         .show(ctx, |ui| {
             p.apply_settings(ui, light);
-            ui.label(RichText::new("Preferences").size(21.0).strong().color(p.text));
+            ui.label(
+                RichText::new("Preferences")
+                    .size(21.0)
+                    .strong()
+                    .color(p.text),
+            );
             ui.add_space(16.0);
             for t in SettingsTab::ALL {
                 let (rect, response) =
@@ -1912,8 +2190,12 @@ pub(crate) fn settings_window(
                     SettingsTab::Appearance => Icon::Sliders,
                     SettingsTab::Updates => Icon::Refresh,
                 };
-                glyph(ui.painter(), pos2(rect.left() + 24.0, rect.center().y), icon,
-                    if selected { p.accent } else { p.muted });
+                glyph(
+                    ui.painter(),
+                    pos2(rect.left() + 24.0, rect.center().y),
+                    icon,
+                    if selected { p.accent } else { p.muted },
+                );
                 text(
                     ui.painter(),
                     pos2(rect.left() + 46.0, rect.center().y),
@@ -1923,7 +2205,8 @@ pub(crate) fn settings_window(
                     p.text,
                 );
                 if response.has_focus() {
-                    ui.painter().rect_stroke(rect, 9.0, Stroke::new(1.0, p.accent));
+                    ui.painter()
+                        .rect_stroke(rect, 9.0, Stroke::new(1.0, p.accent));
                 }
                 ui.add_space(2.0);
             }
@@ -1970,13 +2253,15 @@ pub(crate) fn settings_window(
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.add_space(8.0 * (1.0 - progress).powi(2));
-                    ui.label(
-                        RichText::new(tab.label()).size(30.0).strong().color(p.text),
-                    );
+                    ui.label(RichText::new(tab.label()).size(30.0).strong().color(p.text));
                     let description = match *tab {
                         SettingsTab::System => "Configure Windows integration and startup.",
-                        SettingsTab::Appearance => "Personalize the look and behavior of your dock.",
-                        SettingsTab::Updates => "Manage your installed version and software updates.",
+                        SettingsTab::Appearance => {
+                            "Personalize the look and behavior of your dock."
+                        }
+                        SettingsTab::Updates => {
+                            "Manage your installed version and software updates."
+                        }
                     };
                     ui.label(RichText::new(description).size(13.0).color(p.muted));
                     ui.add_space(8.0);
@@ -2688,7 +2973,9 @@ fn launcher_row(
         let icon_rect =
             Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(24.0, 24.0));
         match e.kind {
-            EntryKind::App { .. } => app_icon(&row, p, icon_rect, e.name, e.target, icons, shape, out),
+            EntryKind::App { .. } => {
+                app_icon(&row, p, icon_rect, e.name, e.target, icons, shape, out)
+            }
             EntryKind::Folder => paint_file_icon(row.painter(), icon_rect, p, true),
             EntryKind::File => paint_file_icon(row.painter(), icon_rect, p, false),
         }
@@ -2807,18 +3094,32 @@ pub fn settings_app_icon(p: &Painter, rect: Rect, light: bool, shape: IconShape)
         let a = i as f32 * TAU / 10.0;
         let at = |angle: f32, r: f32| c + vec2(angle.cos(), angle.sin()) * r;
         p.add(Shape::convex_polygon(
-            vec![at(a - 0.23, root), at(a - 0.12, tip),
-                 at(a + 0.12, tip), at(a + 0.23, root)],
+            vec![
+                at(a - 0.23, root),
+                at(a - 0.12, tip),
+                at(a + 0.12, tip),
+                at(a + 0.23, root),
+            ],
             steel,
             Stroke::NONE,
         ));
     }
     p.circle_filled(c, size * 0.152, base);
-    p.circle_stroke(c, size * 0.163, Stroke::new((size * 0.025).max(0.65), highlight));
+    p.circle_stroke(
+        c,
+        size * 0.163,
+        Stroke::new((size * 0.025).max(0.65), highlight),
+    );
     p.circle_filled(c, size * 0.083, hub);
 }
 
-fn built_in_settings_row(ui: &mut Ui, p: Palette, light: bool, shape: IconShape, out: &mut Vec<Command>) {
+fn built_in_settings_row(
+    ui: &mut Ui,
+    p: Palette,
+    light: bool,
+    shape: IconShape,
+    out: &mut Vec<Command>,
+) {
     let Some(RowRects {
         row: r,
         label,
@@ -2986,14 +3287,17 @@ fn launcher_apps_section(
     let query_empty = v.query.is_empty();
     if query_empty {
         section(ui, p, "Pinned");
-        let columns = ((ui.available_width() + 6.0) / 75.0).floor().clamp(2.0, 6.0) as usize;
+        let columns = ((ui.available_width() + 6.0) / 75.0)
+            .floor()
+            .clamp(2.0, 6.0) as usize;
         let width = ((ui.available_width() - (columns - 1) as f32 * 6.0) / columns as f32).max(1.0);
         let count = settings.pinned.len() + 1;
         for base in (0..count).step_by(columns) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for index in base..(base + columns).min(count) {
-                    let (rect, response) = ui.allocate_exact_size(vec2(width, 73.0), Sense::click());
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(width, 73.0), Sense::click());
                     let painter = ui.painter();
                     if response.hovered() {
                         painter.rect_filled(rect, 9.0, p.tile);
@@ -3001,21 +3305,45 @@ fn launcher_apps_section(
                     if response.has_focus() {
                         focus_ring(painter, rect, 9.0, p);
                     }
-                    let image = Rect::from_center_size(pos2(rect.center().x, rect.top() + 23.0), vec2(33.0, 33.0));
-                    let label_rect = Rect::from_min_max(pos2(rect.left()+3.0, rect.top()+47.0), pos2(rect.right()-3.0, rect.bottom()-4.0));
+                    let image = Rect::from_center_size(
+                        pos2(rect.center().x, rect.top() + 23.0),
+                        vec2(33.0, 33.0),
+                    );
+                    let label_rect = Rect::from_min_max(
+                        pos2(rect.left() + 3.0, rect.top() + 47.0),
+                        pos2(rect.right() - 3.0, rect.bottom() - 4.0),
+                    );
                     if index == 0 {
                         settings_app_icon(painter, image, light, settings.icon_shape);
                         fitted(painter, label_rect, "Settings", 11.5, p.text);
-                        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "CleanDock Settings"));
-                        if response.clicked() { out.push(Command::Settings); }
+                        response.widget_info(|| {
+                            WidgetInfo::labeled(WidgetType::Button, true, "CleanDock Settings")
+                        });
+                        if response.clicked() {
+                            out.push(Command::Settings);
+                        }
                         response.on_hover_text("CleanDock Settings");
                     } else {
                         let pin = &settings.pinned[index - 1];
-                        app_icon(ui, p, image, &pin.name, &pin.path, icons, settings.icon_shape, out);
+                        app_icon(
+                            ui,
+                            p,
+                            image,
+                            &pin.name,
+                            &pin.path,
+                            icons,
+                            settings.icon_shape,
+                            out,
+                        );
                         fitted(painter, label_rect, &pin.name, 11.5, p.text);
-                        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, pin.name.as_str()));
+                        response.widget_info(|| {
+                            WidgetInfo::labeled(WidgetType::Button, true, pin.name.as_str())
+                        });
                         if response.clicked() {
-                            out.push(Command::Launch { target: pin.path.clone(), args: pin.args.clone() });
+                            out.push(Command::Launch {
+                                target: pin.path.clone(),
+                                args: pin.args.clone(),
+                            });
                         }
                         response.context_menu(|ui| {
                             if ui.button("Unpin").clicked() {
@@ -3512,7 +3840,10 @@ mod tests {
             layout.previous,
             Some(layout.play_pause),
             layout.next,
-        ].into_iter().flatten() {
+        ]
+        .into_iter()
+        .flatten()
+        {
             assert!(rect.contains_rect(r));
         }
         assert!(!layout.previous.unwrap().intersects(layout.play_pause));
@@ -3580,12 +3911,21 @@ mod tests {
                 let rect = Rect::from_min_size(Pos2::ZERO, vec2(reserved - 8.0, height));
                 let layout = MediaLayout::new(rect).unwrap();
                 let parts: Vec<Rect> = [
-                    layout.artwork, layout.title, layout.artist, layout.previous,
-                    Some(layout.play_pause), layout.next,
-                ].into_iter().flatten().collect();
+                    layout.artwork,
+                    layout.title,
+                    layout.artist,
+                    layout.previous,
+                    Some(layout.play_pause),
+                    layout.next,
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
                 for (i, r) in parts.iter().enumerate() {
                     assert!(r.is_positive() && rect.contains_rect(*r));
-                    for other in &parts[i + 1..] { assert!(!r.intersects(*other)); }
+                    for other in &parts[i + 1..] {
+                        assert!(!r.intersects(*other));
+                    }
                 }
             }
         }
@@ -3633,7 +3973,9 @@ mod tests {
             click(lay.tile_rect(0, row).center(), |events| {
                 simulate_quick(&ctx, events, &mut commands, false)
             });
-            assert!(matches!(commands.as_slice(), [Command::ToggleNative(found)] if *found == expected));
+            assert!(
+                matches!(commands.as_slice(), [Command::ToggleNative(found)] if *found == expected)
+            );
         }
     }
 
@@ -3782,8 +4124,17 @@ mod tests {
                                 ..Default::default()
                             },
                             |ctx| {
-                                settings_window(ctx, &settings, light, 2, false, None,
-                                    &UpdateStatus::Current, &mut tab, &mut commands);
+                                settings_window(
+                                    ctx,
+                                    &settings,
+                                    light,
+                                    2,
+                                    false,
+                                    None,
+                                    &UpdateStatus::Current,
+                                    &mut tab,
+                                    &mut commands,
+                                );
                             },
                         );
                     }
@@ -3900,7 +4251,13 @@ mod tests {
                     CentralPanel::default()
                         .frame(Frame::none())
                         .show(ctx, |ui| {
-                            built_in_settings_row(ui, Palette::new(false), false, IconShape::Native, &mut commands);
+                            built_in_settings_row(
+                                ui,
+                                Palette::new(false),
+                                false,
+                                IconShape::Native,
+                                &mut commands,
+                            );
                         });
                 },
             );
@@ -4397,11 +4754,7 @@ mod panel_regressions {
                 current: false,
             },
         ];
-        for page in [
-            Page::Sound,
-            Page::Accessibility,
-            Page::Display,
-        ] {
+        for page in [Page::Sound, Page::Accessibility, Page::Display] {
             let ctx = Context::default();
             let rect = Rect::from_min_size(pos2(10., 10.), vec2(WIDTH, DETAIL_HEIGHT));
             let mut commands = vec![];

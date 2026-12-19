@@ -213,7 +213,10 @@ impl Content {
     }
     fn matches_windows(&self, windows: &[AppWindow]) -> bool {
         self.windows.len() == windows.len()
-            && self.windows.iter().all(|old| windows.iter().any(|new| old == new))
+            && self
+                .windows
+                .iter()
+                .all(|old| windows.iter().any(|new| old == new))
     }
 
     fn needs_reflow(&self, bounds: RECT, count: usize, scale: f32) -> bool {
@@ -366,9 +369,13 @@ unsafe fn paint(hwnd: HWND, state: &State) {
                 let close_hit = Hit::Close(window.hwnd);
                 let close_hot = state.hovered.get() == Some(close_hit);
                 let hot = state.hovered.get() == Some(Hit::Window(window.hwnd)) || close_hot;
-                rounded_card(dc, r, (10.0 * c.layout.scale).round() as i32,
+                rounded_card(
+                    dc,
+                    r,
+                    (10.0 * c.layout.scale).round() as i32,
                     if hot { hover } else { card },
-                    if hot { color(87, 152, 225) } else { frame });
+                    if hot { color(87, 152, 225) } else { frame },
+                );
                 fill(dc, c.layout.images[i], image_bg);
                 let title = if window.minimized {
                     format!("{} (minimized)", window.title)
@@ -956,13 +963,22 @@ mod tests {
     fn stable_preview_does_not_need_to_reflow_or_reorder() {
         let bounds = rect(0, 0, 1920, 1080);
         let layout = Layout::new(bounds, rect(900, 1000, 960, 1074), 2, 1.0).unwrap();
-        let windows: Vec<_> = [100, 200].into_iter().map(|hwnd| AppWindow {
-            hwnd,
-            title: format!("Window {hwnd}"),
-            exe: "test.exe".into(),
-            minimized: false,
-        }).collect();
-        let c = Content { layout, windows: windows.clone(), available: vec![true, true], page: 0, light: false };
+        let windows: Vec<_> = [100, 200]
+            .into_iter()
+            .map(|hwnd| AppWindow {
+                hwnd,
+                title: format!("Window {hwnd}"),
+                exe: "test.exe".into(),
+                minimized: false,
+            })
+            .collect();
+        let c = Content {
+            layout,
+            windows: windows.clone(),
+            available: vec![true, true],
+            page: 0,
+            light: false,
+        };
         assert!(c.matches_windows(&windows));
         let mut reordered = windows.clone();
         reordered.reverse();

@@ -1,6 +1,9 @@
 //! Keep Windows Widgets accessible without injecting into Explorer or hosting
 //! other apps' widgets. TaskbarDa is a read-only Windows preference hint.
-use windows::{core::w, Win32::{Foundation::ERROR_SUCCESS, System::Registry::*}};
+use windows::{
+    core::w,
+    Win32::{Foundation::ERROR_SUCCESS, System::Registry::*},
+};
 
 pub fn enabled() -> bool {
     unsafe {

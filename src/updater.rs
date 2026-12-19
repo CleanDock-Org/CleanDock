@@ -110,7 +110,12 @@ fn parse_release(rel: &serde_json::Value) -> Result<Release> {
         setup_name,
         setup_size,
         digest,
-        notes: rel["body"].as_str().unwrap_or_default().chars().take(16_000).collect(),
+        notes: rel["body"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(16_000)
+            .collect(),
     })
 }
 
@@ -333,8 +338,14 @@ mod tests {
     #[test]
     fn same_or_older_stable_release_is_current_without_installer() {
         let rel = serde_json::json!({"tag_name": "v1.2.3", "draft": false, "prerelease": false});
-        assert_eq!(status_for_release(&rel, &semver::Version::new(1, 2, 3)).unwrap(), Status::Current);
-        assert_eq!(status_for_release(&rel, &semver::Version::new(1, 2, 4)).unwrap(), Status::Current);
+        assert_eq!(
+            status_for_release(&rel, &semver::Version::new(1, 2, 3)).unwrap(),
+            Status::Current
+        );
+        assert_eq!(
+            status_for_release(&rel, &semver::Version::new(1, 2, 4)).unwrap(),
+            Status::Current
+        );
         assert!(status_for_release(&rel, &semver::Version::new(1, 2, 2)).is_err());
     }
 
