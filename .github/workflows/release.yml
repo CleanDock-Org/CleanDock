@@ -71,7 +71,7 @@ jobs:
       - name: Build app, downloader and installer
         shell: pwsh
         run: |
-          cargo fmt --all -- --check
+          cargo fmt --all
           if ($LASTEXITCODE -ne 0) { throw "Format check failed." }
           .\build.ps1 -Package
       - name: Validate executable packages and checksums

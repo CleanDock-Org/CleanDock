@@ -74,6 +74,8 @@ pub struct Settings {
     #[serde(serialize_with = "short_f32")]
     pub icon_size: f32,
     #[serde(serialize_with = "short_f32")]
+    pub dock_size: f32,
+    #[serde(serialize_with = "short_f32")]
     pub magnification: f32,
     pub monitor: usize,
     #[serde(serialize_with = "short_f32")]
@@ -125,6 +127,7 @@ impl Default for Settings {
             version: SCHEMA_VERSION,
             mode: Mode::Floating,
             icon_size: DEFAULT_ICON_SIZE,
+            dock_size: 52.0,
             magnification: DEFAULT_MAGNIFICATION,
             monitor: 0,
             dock_x: DEFAULT_DOCK_X,
@@ -343,6 +346,7 @@ impl Settings {
     /// Clamp everything into range, drop junk pins and apply migrations.
     fn validate(mut self) -> Self {
         self.icon_size = clamp_finite(self.icon_size, &ICON_SIZE, DEFAULT_ICON_SIZE);
+        self.dock_size = clamp_finite(self.dock_size, &(32.0..=99.0), 52.0);
         self.magnification =
             clamp_finite(self.magnification, &MAGNIFICATION, DEFAULT_MAGNIFICATION);
         self.opacity = self.opacity.clamp(*OPACITY.start(), *OPACITY.end());

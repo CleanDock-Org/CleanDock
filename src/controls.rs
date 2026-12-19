@@ -1272,6 +1272,7 @@ fn reset_appearance(next: &mut Settings) {
     let d = Settings::default();
     next.theme = d.theme;
     next.icon_size = d.icon_size;
+    next.dock_size = d.dock_size;
     next.magnification = d.magnification;
     next.opacity = d.opacity;
     next.animations = d.animations;
@@ -1299,11 +1300,14 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
             });
     });
     ui.spacing_mut().slider_width = 155.0;
-    ui.add(
-        Slider::new(&mut next.icon_size, 28.0..=80.0)
-            .integer()
-            .text("Icon size"),
-    );
+    ui.label(RichText::new("Dock size").strong());
+    ui.add(Slider::new(&mut next.dock_size, 32.0..=99.0).integer().suffix(" px").text("Dock height"));
+    if ui.button("Compact dock (40 px)").clicked() {
+        next.dock_size = 40.0;
+    }
+    ui.label(RichText::new("Icon size").strong());
+    ui.add(Slider::new(&mut next.icon_size, 28.0..=80.0).integer().suffix(" px"));
+    ui.label("Dock size changes the background and spacing, not icon dimensions. Large icons can extend outside a compact dock.");
     ui.add(
         Slider::new(&mut next.magnification, 1.0..=1.8)
             .step_by(0.05)

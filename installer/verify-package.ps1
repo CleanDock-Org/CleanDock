@@ -9,6 +9,7 @@ if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
 $names = @(
     "CleanDock-Setup-$Version.exe",
     "CleanDock-Downloader.exe",
+    "CleanDock-Web-Installer.exe",
     "cleandock-v$Version-x86_64-pc-windows-msvc.zip"
 )
 $Directory = (Resolve-Path -LiteralPath $Directory).Path
@@ -57,7 +58,7 @@ foreach ($name in $names) {
 
 # Validate the portable executable and prevent unanticipated extra ZIP entries.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zipPath = Join-Path $Directory $names[2]
+$zipPath = Join-Path $Directory $names[3]
 $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
 $tmp = $null
 try {

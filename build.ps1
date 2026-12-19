@@ -55,6 +55,18 @@ if ($Package) {
     $portable = Join-Path $dist.FullName "cleandock-v$version-$target.zip"
     & $iscc "/DAppVersion=$version" "/DSourceExe=$exe" "/DRepo=$Repo" "installer\cleandock.iss"
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $setup)) { throw "Installer compilation failed" }
+    cargo build --locked --release --bin setup --target $target
+    if ($LASTEXITCODE -ne 0) { throw "Custom setup build failed" }
+    $engine = [IO.File]::ReadAllBytes($setup)
+    Copy-Item "target\$target\release\setup.exe" $setup -Force
+    $stream = [IO.File]::Open($setup, [IO.FileMode]::Append)
+    try {
+        $stream.Write($engine, 0, $engine.Length)
+        $length = [BitConverter]::GetBytes([UInt64]$engine.Length)
+        $stream.Write($length, 0, 8)
+        $marker = [Text.Encoding]::ASCII.GetBytes("CDSETUP1")
+        $stream.Write($marker, 0, 8)
+    } finally { $stream.Dispose() }
     Copy-Item "target\$target\release\downloader.exe" $downloader -Force
     Copy-Item "target\$target\release\web_installer.exe" $web_installer -Force
     Compress-Archive -LiteralPath $exe -DestinationPath $portable -Force

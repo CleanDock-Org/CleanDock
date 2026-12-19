@@ -605,12 +605,13 @@ impl DockApp {
         let start = self.item_offset.min(self.items.len().saturating_sub(cap));
         start..(start + cap).min(self.items.len())
     }
-    fn base(&self) -> f32 {
+    fn slot_size(&self) -> f32 {
         let n = (self.visible_range().len() + 1) as f32;
         let available = (self.max_width - self.status_w() - START_W - PAD * 2.0 - 32.0).max(24.0);
-        self.settings
-            .icon_size
-            .min((available / (n + 1.5) - GAP).max(16.0))
+        (self.settings.dock_size + 4.0).clamp(48.0, 80.0).min((available / (n + 1.5) - GAP).max(16.0))
+    }
+    fn base(&self) -> f32 {
+        self.settings.icon_size
     }
     fn magnification(&self) -> f32 {
         if self.settings.animations {
@@ -620,18 +621,18 @@ impl DockApp {
         }
     }
     fn head(&self) -> f32 {
-        self.base() * (self.magnification() - 1.0) + 42.0
+        self.base() * (self.magnification() - 1.0) + 42.0 + (self.base() + 9.0 - self.panel_h()).max(0.0)
     }
     fn panel_h(&self) -> f32 {
-        self.base().max(38.0) + 19.0
+        self.settings.dock_size
     }
     fn panel_w(&self) -> f32 {
-        let base = self.base();
+        let base = self.slot_size();
         let slots: f32 = self
             .visible_range()
             .map(|n| (base + GAP) * self.items[n].presence.v.clamp(0.0, 1.0))
             .sum();
-        let extra = base * (self.magnification() - 1.0) * 2.5;
+        let extra = base * 0.8 * 2.5;
         (PAD * 2.0 + START_W + base + GAP + slots + extra + 14.0 + self.status_w())
             .min(self.max_width)
     }
@@ -652,6 +653,7 @@ impl DockApp {
     fn layout(&self, screen: Rect, hover: f32, mx: f32) -> DockLayout {
         let base = self.base();
         let m = self.magnification();
+        let slot_size = self.slot_size();
         let panel_w = self.panel_w().min((screen.width() - 4.0).max(1.0));
         let panel_h = self.panel_h();
         let panel = crate::geometry::dock_rect(
@@ -671,7 +673,7 @@ impl DockApp {
         );
         let settings_app = Rect::from_center_size(
             pos2(
-                start.right() + 3. + base / 2.,
+                start.right() + 3. + slot_size / 2.,
                 panel.bottom() - 9. - base / 2.,
             ),
             vec2(base, base),
@@ -680,16 +682,16 @@ impl DockApp {
         let sigma = base * 1.35;
         let slot_total: f32 = range
             .clone()
-            .map(|i| (base + GAP) * self.items[i].presence.v.clamp(0.0, 1.0))
+            .map(|i| (slot_size + GAP) * self.items[i].presence.v.clamp(0.0, 1.0))
             .sum();
-        let bounds_left = settings_app.right() + GAP;
+        let bounds_left = start.right() + 3.0 + slot_size + GAP;
         let bounds_right = status.left() - 9.0;
         let midpoint = (bounds_left + bounds_right) / 2.0;
         let mut x = midpoint - slot_total / 2.0;
         let mut slots = Vec::new();
         for i in range.clone() {
             let presence = self.items[i].presence.v.clamp(0.0, 1.0);
-            let slot = (base + GAP) * presence;
+            let slot = (slot_size + GAP) * presence;
             let center = x + slot / 2.0;
             let strength = (m - 1.0) * hover.clamp(0.0, 1.0);
             let sc = if strength > 0.0001 {
@@ -2404,7 +2406,7 @@ impl eframe::App for DockApp {
         self.update_native_surface(ctx, &lay, area, ppp, viewport);
         self.draw_settings_window(ctx);
         if moving {
-            ctx.request_repaint();
+            ctx.request_repaint_after(Duration::from_millis(16));
         } else {
             ctx.request_repaint_after(Duration::from_millis(if self.save_at.is_some() {
                 450

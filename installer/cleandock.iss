@@ -60,6 +60,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\cleandock.exe"; Description: "Launch CleanDock"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\cleandock.exe"; Flags: nowait skipifnotsilent
 
 [Code]
 var
@@ -106,9 +107,9 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    if not WizardIsTaskSelected('autostart') then
+    if not WizardSilent and not WizardIsTaskSelected('autostart') then
       RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'CleanDock');
-    if not WizardIsTaskSelected('desktopicon') then
+    if not WizardSilent and not WizardIsTaskSelected('desktopicon') then
       DeleteFile(ExpandConstant('{autodesktop}\CleanDock.lnk'));
   end;
 end;
