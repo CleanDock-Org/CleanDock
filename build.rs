@@ -35,7 +35,15 @@ fn main() {
     }
     let icon = if Path::new("installer/cleandock.ico").exists() {
         "installer/cleandock.ico"
-    } else { "Installer/cleandock.ico" };
-    assert!(Path::new(icon).exists(), "Missing {icon}: the Windows build embeds it as the app icon.");
-    winresource::WindowsResource::new().set_icon(icon).compile().expect("Failed to embed CleanDock icon");
+    } else {
+        "Installer/cleandock.ico"
+    };
+    assert!(
+        Path::new(icon).exists(),
+        "Missing {icon}: the Windows build embeds it as the app icon."
+    );
+    winresource::WindowsResource::new()
+        .set_icon(icon)
+        .compile()
+        .expect("Failed to embed CleanDock icon");
 }

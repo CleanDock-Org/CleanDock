@@ -28,7 +28,11 @@ enum Category {
 }
 impl Category {
     const ALL: [Self; 5] = [
-        Self::Features, Self::Improvements, Self::Fixes, Self::KnownIssues, Self::Other,
+        Self::Features,
+        Self::Improvements,
+        Self::Fixes,
+        Self::KnownIssues,
+        Self::Other,
     ];
     fn label(self) -> &'static str {
         match self {
@@ -43,12 +47,18 @@ impl Category {
         match self {
             Self::Features => p.accent,
             Self::Improvements => {
-                if p.panel.r() > 128 { Color32::from_rgb(29, 117, 91) }
-                else { Color32::from_rgb(104, 201, 163) }
+                if p.panel.r() > 128 {
+                    Color32::from_rgb(29, 117, 91)
+                } else {
+                    Color32::from_rgb(104, 201, 163)
+                }
             }
             Self::Fixes => {
-                if p.panel.r() > 128 { Color32::from_rgb(105, 76, 175) }
-                else { Color32::from_rgb(182, 160, 244) }
+                if p.panel.r() > 128 {
+                    Color32::from_rgb(105, 76, 175)
+                } else {
+                    Color32::from_rgb(182, 160, 244)
+                }
             }
             Self::KnownIssues => p.danger,
             Self::Other => p.muted,
@@ -58,11 +68,22 @@ impl Category {
 
 fn section_category(title: &str) -> Category {
     let lower = title.to_lowercase();
-    if lower.contains("known issue") || lower.contains("limitation") || lower.contains("compatibility issue") {
+    if lower.contains("known issue")
+        || lower.contains("limitation")
+        || lower.contains("compatibility issue")
+    {
         Category::KnownIssues
-    } else if lower.contains("fix") || lower.contains("bug") || lower.contains("stability") || lower.contains("security") {
+    } else if lower.contains("fix")
+        || lower.contains("bug")
+        || lower.contains("stability")
+        || lower.contains("security")
+    {
         Category::Fixes
-    } else if lower.contains("improvement") || lower.contains("enhancement") || lower.contains("changed") || lower.contains("performance") {
+    } else if lower.contains("improvement")
+        || lower.contains("enhancement")
+        || lower.contains("changed")
+        || lower.contains("performance")
+    {
         Category::Improvements
     } else if lower.contains("feature") || lower.contains("added") || lower.starts_with("new") {
         Category::Features
@@ -77,12 +98,37 @@ fn entry_category(section: Category, text: &str) -> Category {
     if matches!(section, Category::KnownIssues | Category::Fixes) {
         return section;
     }
-    let lower = text.trim_start_matches(|c: char| matches!(c, '*' | '_' | '`')).to_lowercase();
-    if ["added ", "introduced ", "new ", "enabled ", "implemented "].iter().any(|&s| lower.starts_with(s)) {
+    let lower = text
+        .trim_start_matches(|c: char| matches!(c, '*' | '_' | '`'))
+        .to_lowercase();
+    if ["added ", "introduced ", "new ", "enabled ", "implemented "]
+        .iter()
+        .any(|&s| lower.starts_with(s))
+    {
         Category::Features
-    } else if ["fixed ", "resolved ", "corrected ", "addressed ", "prevented "].iter().any(|&s| lower.starts_with(s)) {
+    } else if [
+        "fixed ",
+        "resolved ",
+        "corrected ",
+        "addressed ",
+        "prevented ",
+    ]
+    .iter()
+    .any(|&s| lower.starts_with(s))
+    {
         Category::Fixes
-    } else if ["improved ", "updated ", "redesigned ", "refined ", "optimized ", "enhanced ", "strengthened "].iter().any(|&s| lower.starts_with(s)) {
+    } else if [
+        "improved ",
+        "updated ",
+        "redesigned ",
+        "refined ",
+        "optimized ",
+        "enhanced ",
+        "strengthened ",
+    ]
+    .iter()
+    .any(|&s| lower.starts_with(s))
+    {
         Category::Improvements
     } else {
         section
@@ -140,19 +186,30 @@ fn heading(line: &str) -> Option<(usize, &str)> {
 }
 fn fence(line: &str) -> Option<&'static str> {
     let s = line.trim_start();
-    if s.starts_with("```") { Some("```") }
-    else if s.starts_with("~~~") { Some("~~~") }
-    else { None }
+    if s.starts_with("```") {
+        Some("```")
+    } else if s.starts_with("~~~") {
+        Some("~~~")
+    } else {
+        None
+    }
 }
 fn list_line(line: &str) -> (NoteKind, &str) {
     let s = line.trim();
-    if let Some(text) = s.strip_prefix("- ").or_else(|| s.strip_prefix("* ")).or_else(|| s.strip_prefix("+ ")) {
+    if let Some(text) = s
+        .strip_prefix("- ")
+        .or_else(|| s.strip_prefix("* "))
+        .or_else(|| s.strip_prefix("+ "))
+    {
         return (NoteKind::Bullet, text);
     }
     let count = s.bytes().take_while(|b| b.is_ascii_digit()).count();
     if count > 0 && count <= 6 {
         if s[count..].starts_with(". ") || s[count..].starts_with(") ") {
-            return (NoteKind::Numbered(format!("{}.", &s[..count])), &s[count + 2..]);
+            return (
+                NoteKind::Numbered(format!("{}.", &s[..count])),
+                &s[count + 2..],
+            );
         }
     }
     if let Some(text) = s.strip_prefix("> ") {
@@ -167,15 +224,23 @@ fn parse_sections(raw: &str) -> Vec<Section> {
     for line in raw.lines().take(MAX_NOTE_LINES) {
         if let Some(marker) = fence(line) {
             match fenced {
-                None => { fenced = Some(marker); continue; }
+                None => {
+                    fenced = Some(marker);
+                    continue;
+                }
                 Some(open) if open == marker && line.trim() == marker => {
-                    fenced = None; continue;
+                    fenced = None;
+                    continue;
                 }
                 _ => {}
             }
         }
         if fenced.is_some() {
-            current.lines.push(NoteLine { kind: NoteKind::Code, text: line.to_owned(), category: current.category });
+            current.lines.push(NoteLine {
+                kind: NoteKind::Code,
+                text: line.to_owned(),
+                category: current.category,
+            });
             continue;
         }
         if let Some((_, title)) = heading(line) {
@@ -204,8 +269,12 @@ fn parse_sections(raw: &str) -> Vec<Section> {
 fn date_only(raw: &str) -> Option<String> {
     let d = raw.get(..10)?;
     let b = d.as_bytes();
-    if b[4] != b'-' || b[7] != b'-' ||
-        !b.iter().enumerate().all(|(i, &c)| i == 4 || i == 7 || c.is_ascii_digit())
+    if b[4] != b'-'
+        || b[7] != b'-'
+        || !b
+            .iter()
+            .enumerate()
+            .all(|(i, &c)| i == 4 || i == 7 || c.is_ascii_digit())
     {
         return None;
     }
@@ -229,19 +298,31 @@ fn stable_version(tag: &str) -> Option<semver::Version> {
 /// `# v1.2.3`, or `## Version 1.2.3`. Ordinary section headings aren't versions.
 fn version_heading(line: &str) -> Option<(String, Option<String>)> {
     let (level, title) = heading(line)?;
-    if level > 2 { return None; }
-    let title = title.strip_prefix("Version ").or_else(|| title.strip_prefix("version ")).unwrap_or(title);
+    if level > 2 {
+        return None;
+    }
+    let title = title
+        .strip_prefix("Version ")
+        .or_else(|| title.strip_prefix("version "))
+        .unwrap_or(title);
     let mut words = title.split_whitespace();
     let first = words.next()?.trim_matches(|c| c == '[' || c == ']');
     let version = stable_version(first)?.to_string();
-    let date = words.find_map(|w| date_only(w.trim_matches(|c| c == '(' || c == ')' || c == '[' || c == ']')));
+    let date = words
+        .find_map(|w| date_only(w.trim_matches(|c| c == '(' || c == ')' || c == '[' || c == ']')));
     Some((version, date))
 }
 fn document(version: &str, date: Option<String>, notes: &str) -> Arc<Document> {
     let raw: String = notes.chars().take(MAX_NOTE_CHARS).collect();
     let limited = raw.len() < notes.len() || raw.lines().count() > MAX_NOTE_LINES;
     let sections = parse_sections(&raw);
-    Arc::new(Document { version: version.to_owned(), date, raw, sections, limited })
+    Arc::new(Document {
+        version: version.to_owned(),
+        date,
+        raw,
+        sections,
+        limited,
+    })
 }
 /// Unversioned bundled changelogs describe the installed version. If the
 /// author supplies historical version headings, preserve the separate entries.
@@ -304,11 +385,16 @@ fn parse_history(json: &serde_json::Value) -> Vec<Arc<Document>> {
     let mut seen = HashSet::new();
     if let Some(items) = json.as_array() {
         for item in items.iter().take(HISTORY_LIMIT) {
-            if item["draft"].as_bool() != Some(false) || item["prerelease"].as_bool() != Some(false) {
+            if item["draft"].as_bool() != Some(false) || item["prerelease"].as_bool() != Some(false)
+            {
                 continue;
             }
-            let Some(v) = item["tag_name"].as_str().and_then(stable_version) else { continue; };
-            if !seen.insert(v.clone()) { continue; }
+            let Some(v) = item["tag_name"].as_str().and_then(stable_version) else {
+                continue;
+            };
+            if !seen.insert(v.clone()) {
+                continue;
+            }
             let date = item["published_at"].as_str().and_then(date_only);
             let notes = item["body"].as_str().unwrap_or_default();
             rows.push((v.clone(), document(&v.to_string(), date, notes)));
@@ -319,7 +405,9 @@ fn parse_history(json: &serde_json::Value) -> Vec<Arc<Document>> {
 }
 
 fn fetch_history() -> Result<Vec<Arc<Document>>, String> {
-    if REPO.is_empty() { return Err("No GitHub repository is configured.".into()); }
+    if REPO.is_empty() {
+        return Err("No GitHub repository is configured.".into());
+    }
     // REPO is compile-time validated by update_state. No user-provided URLs,
     // no redirects, no credentials, bounded response and short timeout.
     let client = reqwest::blocking::Client::builder()
@@ -328,21 +416,33 @@ fn fetch_history() -> Result<Vec<Arc<Document>>, String> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
-        .build().map_err(|_| "Could not initialize release history.".to_owned())?;
-    let response = client.get(format!("https://api.github.com/repos/{REPO}/releases?per_page={HISTORY_LIMIT}"))
-        .send().map_err(|_| "Couldn't reach GitHub. Check your connection and retry.".to_owned())?;
+        .build()
+        .map_err(|_| "Could not initialize release history.".to_owned())?;
+    let response = client
+        .get(format!(
+            "https://api.github.com/repos/{REPO}/releases?per_page={HISTORY_LIMIT}"
+        ))
+        .send()
+        .map_err(|_| "Couldn't reach GitHub. Check your connection and retry.".to_owned())?;
     if !response.status().is_success() {
-        return Err(format!("GitHub returned HTTP {}. Try again later.", response.status().as_u16()));
+        return Err(format!(
+            "GitHub returned HTTP {}. Try again later.",
+            response.status().as_u16()
+        ));
     }
     let mut bytes = Vec::new();
-    response.take(MAX_RESPONSE + 1).read_to_end(&mut bytes)
+    response
+        .take(MAX_RESPONSE + 1)
+        .read_to_end(&mut bytes)
         .map_err(|_| "Couldn't read the release history.".to_owned())?;
     if bytes.len() as u64 > MAX_RESPONSE {
         return Err("Release history exceeded the safe size limit.".into());
     }
     let json: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|_| "GitHub returned invalid release history.".to_owned())?;
-    if !json.is_array() { return Err("GitHub returned unexpected release metadata.".into()); }
+    if !json.is_array() {
+        return Err("GitHub returned unexpected release metadata.".into());
+    }
     Ok(parse_history(&json))
 }
 
@@ -351,20 +451,29 @@ fn start_history(history: &HistoryHandle, ctx: &Context) {
     // time; results are never supplied to updater::check or installation.
     {
         let mut state = history.lock().unwrap_or_else(|p| p.into_inner());
-        if matches!(&*state, History::Loading) { return; }
+        if matches!(&*state, History::Loading) {
+            return;
+        }
         *state = History::Loading;
     }
     let shared = Arc::clone(history);
     let ctx = ctx.clone();
-    if std::thread::Builder::new().name("cleandock-release-history".into()).spawn(move || {
-        let outcome = match fetch_history() {
-            Ok(rows) => History::Ready(Arc::new(rows)),
-            Err(message) => History::Failed(message),
-        };
-        set_history(&shared, outcome);
-        ctx.request_repaint();
-    }).is_err() {
-        set_history(history, History::Failed("Couldn't start the history request.".into()));
+    if std::thread::Builder::new()
+        .name("cleandock-release-history".into())
+        .spawn(move || {
+            let outcome = match fetch_history() {
+                Ok(rows) => History::Ready(Arc::new(rows)),
+                Err(message) => History::Failed(message),
+            };
+            set_history(&shared, outcome);
+            ctx.request_repaint();
+        })
+        .is_err()
+    {
+        set_history(
+            history,
+            History::Failed("Couldn't start the history request.".into()),
+        );
     }
 }
 
@@ -390,10 +499,14 @@ struct BrowserState {
 impl Default for BrowserState {
     fn default() -> Self {
         Self {
-            source: Source::Installed, query: String::new(), category: None,
-            collapsed: BTreeSet::new(), selected_history: None,
+            source: Source::Installed,
+            query: String::new(),
+            category: None,
+            collapsed: BTreeSet::new(),
+            selected_history: None,
             local: Arc::new(bundled_documents(BUNDLED, INSTALLED)),
-            available: None, history: Arc::new(Mutex::new(History::Idle)),
+            available: None,
+            history: Arc::new(Mutex::new(History::Idle)),
             copied_until: -1.0,
         }
     }
@@ -404,20 +517,40 @@ impl BrowserState {
     }
 }
 
-fn matches_line(section: &Section, line: &NoteLine, filter: Option<Category>, terms: &[String]) -> bool {
-    if filter.is_some_and(|c| c != line.category) { return false; }
-    if terms.is_empty() { return true; }
+fn matches_line(
+    section: &Section,
+    line: &NoteLine,
+    filter: Option<Category>,
+    terms: &[String],
+) -> bool {
+    if filter.is_some_and(|c| c != line.category) {
+        return false;
+    }
+    if terms.is_empty() {
+        return true;
+    }
     let haystack = format!("{} {}", section.title, line.text).to_lowercase();
     terms.iter().all(|t| haystack.contains(t))
 }
 fn search_terms(query: &str) -> Vec<String> {
-    query.split_whitespace().take(12).map(str::to_lowercase).collect()
+    query
+        .split_whitespace()
+        .take(12)
+        .map(str::to_lowercase)
+        .collect()
 }
 
 // A small, inert Markdown subset. No HTML evaluation, network requests,
 // images, executable links, or raw clipboard operations during rendering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Inline { Plain, Strong, Emphasis, Code, Strike, Link }
+enum Inline {
+    Plain,
+    Strong,
+    Emphasis,
+    Code,
+    Strike,
+    Link,
+}
 fn inline_parts(text: &str) -> Vec<(Inline, String)> {
     let mut result = Vec::new();
     let mut rest = text;
@@ -433,10 +566,16 @@ fn inline_parts(text: &str) -> Vec<(Inline, String)> {
                 }
             }
         }
-        if matched { continue; }
+        if matched {
+            continue;
+        }
         for (marker, style) in [
-            ("**", Inline::Strong), ("__", Inline::Strong), ("~~", Inline::Strike),
-            ("`", Inline::Code), ("*", Inline::Emphasis), ("_", Inline::Emphasis),
+            ("**", Inline::Strong),
+            ("__", Inline::Strong),
+            ("~~", Inline::Strike),
+            ("`", Inline::Code),
+            ("*", Inline::Emphasis),
+            ("_", Inline::Emphasis),
         ] {
             if let Some(after) = rest.strip_prefix(marker) {
                 if let Some((inside, tail)) = after.split_once(marker) {
@@ -449,20 +588,29 @@ fn inline_parts(text: &str) -> Vec<(Inline, String)> {
                 }
             }
         }
-        if matched { continue; }
+        if matched {
+            continue;
+        }
         let first_len = rest.chars().next().map(char::len_utf8).unwrap_or(0);
-        let end = rest[first_len..].char_indices()
+        let end = rest[first_len..]
+            .char_indices()
             .find(|(_, c)| matches!(*c, '!' | '[' | '*' | '_' | '~' | '`'))
             .map_or(rest.len(), |(i, _)| first_len + i);
         result.push((Inline::Plain, rest[..end].to_owned()));
         rest = &rest[end..];
     }
-    if !rest.is_empty() { result.push((Inline::Plain, rest.to_owned())); }
+    if !rest.is_empty() {
+        result.push((Inline::Plain, rest.to_owned()));
+    }
     result
 }
 fn note_job(text: &str, p: Palette, code: bool) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
-    let parts = if code { vec![(Inline::Code, text.to_owned())] } else { inline_parts(text) };
+    let parts = if code {
+        vec![(Inline::Code, text.to_owned())]
+    } else {
+        inline_parts(text)
+    };
     for (kind, part) in parts {
         let mut format = egui::text::TextFormat {
             font_id: FontId::proportional(13.5),
@@ -471,11 +619,18 @@ fn note_job(text: &str, p: Palette, code: bool) -> egui::text::LayoutJob {
         };
         match kind {
             Inline::Plain => {}
-            Inline::Strong => { format.font_id = FontId::proportional(14.5); }
+            Inline::Strong => {
+                format.font_id = FontId::proportional(14.5);
+            }
             Inline::Emphasis => format.italics = true,
-            Inline::Code => { format.font_id = FontId::monospace(13.0); format.background = p.panel; }
+            Inline::Code => {
+                format.font_id = FontId::monospace(13.0);
+                format.background = p.panel;
+            }
             Inline::Strike => format.strikethrough = Stroke::new(1.0_f32, p.muted),
-            Inline::Link => { format.color = p.muted; }
+            Inline::Link => {
+                format.color = p.muted;
+            }
         }
         job.append(&part, 0.0, format);
     }
@@ -507,101 +662,142 @@ fn category_icon(ui: &mut Ui, p: Palette, section: &Section) {
     let c = r.center();
     let color = category.color(p);
     let painter = ui.painter();
-    painter.rect_filled(r, 7., Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 35));
+    painter.rect_filled(
+        r,
+        7.,
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 35),
+    );
     let stroke = Stroke::new(1.7_f32, color);
-    let segment = |a: Vec2, b: Vec2| { painter.line_segment([c+a,c+b], stroke); };
+    let segment = |a: Vec2, b: Vec2| {
+        painter.line_segment([c + a, c + b], stroke);
+    };
     // Thematic sections get a recognizable glyph even when their entries
     // span several filter categories (e.g. Control Center or Notifications).
     if category == Category::Other {
         if title.contains("notification") {
-            segment(vec2(-6.,4.),vec2(6.,4.));
-            segment(vec2(-6.,4.),vec2(-4.,-1.));
-            segment(vec2(6.,4.),vec2(4.,-1.));
-            painter.add(Shape::line(vec![c+vec2(-4.,-1.),c+vec2(-3.,-5.),c+vec2(0.,-6.),c+vec2(3.,-5.),c+vec2(4.,-1.)],stroke));
-            painter.circle_filled(c+vec2(0.,6.),1.2,color);
+            segment(vec2(-6., 4.), vec2(6., 4.));
+            segment(vec2(-6., 4.), vec2(-4., -1.));
+            segment(vec2(6., 4.), vec2(4., -1.));
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(-4., -1.),
+                    c + vec2(-3., -5.),
+                    c + vec2(0., -6.),
+                    c + vec2(3., -5.),
+                    c + vec2(4., -1.),
+                ],
+                stroke,
+            ));
+            painter.circle_filled(c + vec2(0., 6.), 1.2, color);
             return;
         }
-        if title.contains("taskbar") || title.contains("dock positioning") || title.contains("window") {
-            painter.rect_stroke(Rect::from_center_size(c,vec2(15.,12.)),2.,stroke);
-            segment(vec2(-6.,3.),vec2(6.,3.));
+        if title.contains("taskbar")
+            || title.contains("dock positioning")
+            || title.contains("window")
+        {
+            painter.rect_stroke(Rect::from_center_size(c, vec2(15., 12.)), 2., stroke);
+            segment(vec2(-6., 3.), vec2(6., 3.));
             return;
         }
         if title.contains("settings") || title.contains("control center") {
-            for (y,x) in [(-5.,-2.),(0.,3.),(5.,-1.)] {
-                segment(vec2(-7.,y),vec2(7.,y));
-                painter.circle_filled(c+vec2(x,y),2.2,color);
+            for (y, x) in [(-5., -2.), (0., 3.), (5., -1.)] {
+                segment(vec2(-7., y), vec2(7., y));
+                painter.circle_filled(c + vec2(x, y), 2.2, color);
             }
             return;
         }
         if title.contains("update") || title.contains("version") {
-            segment(vec2(0.,-6.),vec2(0.,5.));
-            segment(vec2(-4.,1.),vec2(0.,5.));
-            segment(vec2(4.,1.),vec2(0.,5.));
-            segment(vec2(-6.,7.),vec2(6.,7.));
+            segment(vec2(0., -6.), vec2(0., 5.));
+            segment(vec2(-4., 1.), vec2(0., 5.));
+            segment(vec2(4., 1.), vec2(0., 5.));
+            segment(vec2(-6., 7.), vec2(6., 7.));
             return;
         }
     }
     match category {
         Category::Features => {
-            segment(vec2(-6.,0.),vec2(6.,0.));
-            segment(vec2(0.,-6.),vec2(0.,6.));
+            segment(vec2(-6., 0.), vec2(6., 0.));
+            segment(vec2(0., -6.), vec2(0., 6.));
         }
         Category::Improvements => {
-            for (y,x) in [(-4.,-2.),(4.,2.)] {
-                segment(vec2(-7.,y),vec2(7.,y));
-                painter.circle_filled(c+vec2(x,y),2.7,color);
+            for (y, x) in [(-4., -2.), (4., 2.)] {
+                segment(vec2(-7., y), vec2(7., y));
+                painter.circle_filled(c + vec2(x, y), 2.7, color);
             }
         }
         Category::Fixes => {
-            segment(vec2(-6.,0.),vec2(-2.,4.));
-            segment(vec2(-2.,4.),vec2(6.,-5.));
+            segment(vec2(-6., 0.), vec2(-2., 4.));
+            segment(vec2(-2., 4.), vec2(6., -5.));
         }
         Category::KnownIssues => {
-            segment(vec2(0.,-7.),vec2(-7.,6.));
-            segment(vec2(-7.,6.),vec2(7.,6.));
-            segment(vec2(7.,6.),vec2(0.,-7.));
-            segment(vec2(0.,-3.),vec2(0.,1.));
-            painter.circle_filled(c+vec2(0.,3.5),0.8,color);
+            segment(vec2(0., -7.), vec2(-7., 6.));
+            segment(vec2(-7., 6.), vec2(7., 6.));
+            segment(vec2(7., 6.), vec2(0., -7.));
+            segment(vec2(0., -3.), vec2(0., 1.));
+            painter.circle_filled(c + vec2(0., 3.5), 0.8, color);
         }
         Category::Other => {
-            for y in [-5.,0.,5.] { segment(vec2(-6.,y),vec2(6.,y)); }
+            for y in [-5., 0., 5.] {
+                segment(vec2(-6., y), vec2(6., y));
+            }
         }
     }
 }
 
-fn history_documents(local: &[Arc<Document>], remote: Option<&[Arc<Document>]>) -> Vec<Arc<Document>> {
+fn history_documents(
+    local: &[Arc<Document>],
+    remote: Option<&[Arc<Document>]>,
+) -> Vec<Arc<Document>> {
     let mut rows = Vec::new();
     let mut seen = HashSet::new();
     // Remote publication data wins for the history view; bundled notes stay
     // authoritative in the installed tab and remain available offline.
     for doc in remote.unwrap_or(&[]).iter().chain(local.iter()) {
-        if seen.insert(doc.version.clone()) { rows.push(Arc::clone(doc)); }
+        if seen.insert(doc.version.clone()) {
+            rows.push(Arc::clone(doc));
+        }
     }
-    rows.sort_by(|a,b| stable_version(&b.version).cmp(&stable_version(&a.version)));
+    rows.sort_by(|a, b| stable_version(&b.version).cmp(&stable_version(&a.version)));
     rows
 }
 fn find_date<'a>(doc: &'a Document, history: &'a History) -> Option<&'a str> {
     if let History::Ready(rows) = history {
-        if let Some(date) = rows.iter().find(|r| r.version == doc.version).and_then(|r| r.date.as_deref()) {
+        if let Some(date) = rows
+            .iter()
+            .find(|r| r.version == doc.version)
+            .and_then(|r| r.date.as_deref())
+        {
             return Some(date);
         }
     }
     doc.date.as_deref()
 }
 
-fn history_picker(ui: &mut Ui, p: Palette, state: &mut BrowserState, history: &History) -> Option<Arc<Document>> {
-    ui.horizontal_wrapped(|ui| {
-        match history {
-            History::Loading => { ui.spinner(); ui.label("Loading GitHub history…"); }
-            History::Idle => {
-                if ui.add_enabled(!REPO.is_empty(), Button::new("Load GitHub history")).clicked() {
-                    start_history(&state.history, ui.ctx());
-                }
+fn history_picker(
+    ui: &mut Ui,
+    p: Palette,
+    state: &mut BrowserState,
+    history: &History,
+) -> Option<Arc<Document>> {
+    ui.horizontal_wrapped(|ui| match history {
+        History::Loading => {
+            ui.spinner();
+            ui.label("Loading GitHub history…");
+        }
+        History::Idle => {
+            if ui
+                .add_enabled(!REPO.is_empty(), Button::new("Load GitHub history"))
+                .clicked()
+            {
+                start_history(&state.history, ui.ctx());
             }
-            History::Ready(_) | History::Failed(_) => {
-                if ui.add_enabled(!REPO.is_empty(), Button::new("Refresh history")).clicked() {
-                    start_history(&state.history, ui.ctx());
-                }
+        }
+        History::Ready(_) | History::Failed(_) => {
+            if ui
+                .add_enabled(!REPO.is_empty(), Button::new("Refresh history"))
+                .clicked()
+            {
+                start_history(&state.history, ui.ctx());
             }
         }
     });
@@ -611,113 +807,234 @@ fn history_picker(ui: &mut Ui, p: Palette, state: &mut BrowserState, history: &H
     if matches!(history, History::Idle) {
         ui.add(Label::new(RichText::new("Bundled versions are available offline. Load up to 12 recent GitHub release entries to see published dates.").small().color(p.muted)).wrap());
     }
-    let remote = if let History::Ready(rows) = history { Some(rows.as_slice()) } else { None };
+    let remote = if let History::Ready(rows) = history {
+        Some(rows.as_slice())
+    } else {
+        None
+    };
     let docs = history_documents(&state.local, remote);
     if docs.is_empty() {
         ui.label(RichText::new("No release history is available.").color(p.muted));
         return None;
     }
-    if !docs.iter().any(|doc| state.selected_history.as_deref() == Some(doc.version.as_str())) {
+    if !docs
+        .iter()
+        .any(|doc| state.selected_history.as_deref() == Some(doc.version.as_str()))
+    {
         state.selected_history = Some(docs[0].version.clone());
     }
     let selected = state.selected_history.as_deref().unwrap_or_default();
     ComboBox::from_id_salt("release-history-picker")
-        .selected_text(docs.iter().find(|d| d.version == selected).map(|d| {
-            if let Some(date) = d.date.as_deref() { format!("{} · {date}", d.version) } else { d.version.clone() }
-        }).unwrap_or_default())
+        .selected_text(
+            docs.iter()
+                .find(|d| d.version == selected)
+                .map(|d| {
+                    if let Some(date) = d.date.as_deref() {
+                        format!("{} · {date}", d.version)
+                    } else {
+                        d.version.clone()
+                    }
+                })
+                .unwrap_or_default(),
+        )
         .width(ui.available_width().min(320.0))
         .show_ui(ui, |ui| {
             for doc in &docs {
                 let title = if let Some(date) = doc.date.as_deref() {
                     format!("{} · {date}", doc.version)
-                } else { doc.version.clone() };
-                ui.selectable_value(&mut state.selected_history, Some(doc.version.clone()), title);
+                } else {
+                    doc.version.clone()
+                };
+                ui.selectable_value(
+                    &mut state.selected_history,
+                    Some(doc.version.clone()),
+                    title,
+                );
             }
         });
-    docs.into_iter().find(|d| state.selected_history.as_deref() == Some(d.version.as_str()))
+    docs.into_iter()
+        .find(|d| state.selected_history.as_deref() == Some(d.version.as_str()))
 }
 
-fn render_document(ui: &mut Ui, p: Palette, state: &mut BrowserState, doc: &Document, history: &History) {
-    Frame::none().fill(p.tile).stroke(Stroke::new(1.0_f32,p.border)).rounding(12.).inner_margin(14.).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("Version {}", doc.version)).size(21.).strong().color(p.text));
-            let source = match state.source { Source::Installed => "Installed", Source::Available => "Available update", Source::History => "Release history" };
-            ui.label(RichText::new(source).small().color(p.accent));
-        });
-        if let Some(date) = find_date(doc, history) {
-            ui.label(RichText::new(format!("Published {date}")).small().color(p.muted));
-        } else {
+fn render_document(
+    ui: &mut Ui,
+    p: Palette,
+    state: &mut BrowserState,
+    doc: &Document,
+    history: &History,
+) {
+    Frame::none()
+        .fill(p.tile)
+        .stroke(Stroke::new(1.0_f32, p.border))
+        .rounding(12.)
+        .inner_margin(14.)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Publication date unavailable").small().color(p.muted));
-                match history {
-                    History::Idle | History::Failed(_) if !REPO.is_empty() => {
-                        if ui.small_button(if matches!(history, History::Failed(_)) { "Retry dates" } else { "Load release dates" }).clicked() {
-                            start_history(&state.history, ui.ctx());
+                ui.label(
+                    RichText::new(format!("Version {}", doc.version))
+                        .size(21.)
+                        .strong()
+                        .color(p.text),
+                );
+                let source = match state.source {
+                    Source::Installed => "Installed",
+                    Source::Available => "Available update",
+                    Source::History => "Release history",
+                };
+                ui.label(RichText::new(source).small().color(p.accent));
+            });
+            if let Some(date) = find_date(doc, history) {
+                ui.label(
+                    RichText::new(format!("Published {date}"))
+                        .small()
+                        .color(p.muted),
+                );
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Publication date unavailable")
+                            .small()
+                            .color(p.muted),
+                    );
+                    match history {
+                        History::Idle | History::Failed(_) if !REPO.is_empty() => {
+                            if ui
+                                .small_button(if matches!(history, History::Failed(_)) {
+                                    "Retry dates"
+                                } else {
+                                    "Load release dates"
+                                })
+                                .clicked()
+                            {
+                                start_history(&state.history, ui.ctx());
+                            }
                         }
+                        History::Loading => {
+                            ui.spinner();
+                        }
+                        _ => {}
                     }
-                    History::Loading => { ui.spinner(); }
-                    _ => {}
+                });
+            }
+            let count: usize = doc.sections.iter().map(|s| s.lines.len()).sum();
+            ui.label(
+                RichText::new(format!(
+                    "{} sections · {} entries",
+                    doc.sections.len(),
+                    count
+                ))
+                .small()
+                .color(p.muted),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(!doc.raw.is_empty(), Button::new("Copy Markdown"))
+                    .clicked()
+                {
+                    ui.output_mut(|o| o.copied_text = doc.raw.clone());
+                    state.copied_until = ui.input(|i| i.time) + 2.0;
+                    ui.ctx().request_repaint_after(Duration::from_secs(2));
+                }
+                if ui.input(|i| i.time) < state.copied_until {
+                    ui.label(RichText::new("Copied").small().color(p.accent));
                 }
             });
-        }
-        let count: usize = doc.sections.iter().map(|s| s.lines.len()).sum();
-        ui.label(RichText::new(format!("{} sections · {} entries", doc.sections.len(), count)).small().color(p.muted));
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(!doc.raw.is_empty(), Button::new("Copy Markdown")).clicked() {
-                ui.output_mut(|o| o.copied_text = doc.raw.clone());
-                state.copied_until = ui.input(|i| i.time) + 2.0;
-                ui.ctx().request_repaint_after(Duration::from_secs(2));
-            }
-            if ui.input(|i| i.time) < state.copied_until {
-                ui.label(RichText::new("Copied").small().color(p.accent));
-            }
         });
-    });
     if doc.limited {
-        ui.add(Label::new(RichText::new("Notes were limited to a safe display size.").small().color(p.muted)).wrap());
+        ui.add(
+            Label::new(
+                RichText::new("Notes were limited to a safe display size.")
+                    .small()
+                    .color(p.muted),
+            )
+            .wrap(),
+        );
     }
     if doc.sections.is_empty() {
         ui.label(RichText::new("No release notes were provided.").color(p.muted));
         return;
     }
     ui.add_space(2.);
-    let response = ui.add(TextEdit::singleline(&mut state.query).hint_text("Search release notes").char_limit(200).desired_width(ui.available_width()));
+    let response = ui.add(
+        TextEdit::singleline(&mut state.query)
+            .hint_text("Search release notes")
+            .char_limit(200)
+            .desired_width(ui.available_width()),
+    );
     let mut filter_changed = response.changed();
     ui.horizontal_wrapped(|ui| {
-        if ui.selectable_label(state.category.is_none(), "All").clicked() {
-            state.category = None; filter_changed = true;
+        if ui
+            .selectable_label(state.category.is_none(), "All")
+            .clicked()
+        {
+            state.category = None;
+            filter_changed = true;
         }
         for category in Category::ALL {
-            if ui.selectable_label(state.category == Some(category), category.label()).clicked() {
-                state.category = Some(category); filter_changed = true;
+            if ui
+                .selectable_label(state.category == Some(category), category.label())
+                .clicked()
+            {
+                state.category = Some(category);
+                filter_changed = true;
             }
         }
     });
     let terms = search_terms(&state.query);
     let mut visible = Vec::new();
     for (index, section) in doc.sections.iter().enumerate() {
-        let lines: Vec<_> = section.lines.iter().filter(|line| matches_line(section, line, state.category, &terms)).collect();
-        if !lines.is_empty() { visible.push((index, section, lines)); }
+        let lines: Vec<_> = section
+            .lines
+            .iter()
+            .filter(|line| matches_line(section, line, state.category, &terms))
+            .collect();
+        if !lines.is_empty() {
+            visible.push((index, section, lines));
+        }
     }
-    let matching: usize = visible.iter().map(|(_,_,lines)| lines.len()).sum();
+    let matching: usize = visible.iter().map(|(_, _, lines)| lines.len()).sum();
     if filter_changed {
         // Make matching results visible immediately; manual collapse still works
         // after filtering. Do not change the other versions' collapse state.
-        for (index,_,_) in &visible { let key = state.key(&doc.version,*index); state.collapsed.remove(&key); }
+        for (index, _, _) in &visible {
+            let key = state.key(&doc.version, *index);
+            state.collapsed.remove(&key);
+        }
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(format!("{matching} matching entries")).small().color(p.muted));
-        if ui.add_enabled(!visible.is_empty(), Button::new("Expand all")).clicked() {
-            for (index,_,_) in &visible { let key = state.key(&doc.version,*index); state.collapsed.remove(&key); }
+        ui.label(
+            RichText::new(format!("{matching} matching entries"))
+                .small()
+                .color(p.muted),
+        );
+        if ui
+            .add_enabled(!visible.is_empty(), Button::new("Expand all"))
+            .clicked()
+        {
+            for (index, _, _) in &visible {
+                let key = state.key(&doc.version, *index);
+                state.collapsed.remove(&key);
+            }
         }
-        if ui.add_enabled(!visible.is_empty(), Button::new("Collapse all")).clicked() {
-            for (index,_,_) in &visible { let key = state.key(&doc.version,*index); state.collapsed.insert(key); }
+        if ui
+            .add_enabled(!visible.is_empty(), Button::new("Collapse all"))
+            .clicked()
+        {
+            for (index, _, _) in &visible {
+                let key = state.key(&doc.version, *index);
+                state.collapsed.insert(key);
+            }
         }
-        if (!state.query.is_empty() || state.category.is_some()) && ui.small_button("Clear filters").clicked() {
+        if (!state.query.is_empty() || state.category.is_some())
+            && ui.small_button("Clear filters").clicked()
+        {
             state.query.clear();
             state.category = None;
-            for index in 0..doc.sections.len() { let key = state.key(&doc.version,index); state.collapsed.remove(&key); }
+            for index in 0..doc.sections.len() {
+                let key = state.key(&doc.version, index);
+                state.collapsed.remove(&key);
+            }
             ui.ctx().request_repaint();
         }
     });
@@ -725,59 +1042,107 @@ fn render_document(ui: &mut Ui, p: Palette, state: &mut BrowserState, doc: &Docu
         ui.label(RichText::new("No notes match your search or category.").color(p.muted));
         return;
     }
-    for (index,section,lines) in visible {
-        let key = state.key(&doc.version,index);
+    for (index, section, lines) in visible {
+        let key = state.key(&doc.version, index);
         let mut open = !state.collapsed.contains(&key);
-        Frame::none().fill(p.tile).stroke(Stroke::new(1.0_f32,p.border)).rounding(12.).inner_margin(12.).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                category_icon(ui, p, section);
-                ui.add(Label::new(RichText::new(&section.title).size(15.5).strong().color(p.text)).wrap());
-                ui.label(RichText::new(format!("{}", lines.len())).small().color(p.muted));
-                if ui.small_button(if open { "Collapse" } else { "Expand" }).clicked() {
-                    open = !open;
-                    if open { state.collapsed.remove(&key); }
-                    else { state.collapsed.insert(key.clone()); }
+        Frame::none()
+            .fill(p.tile)
+            .stroke(Stroke::new(1.0_f32, p.border))
+            .rounding(12.)
+            .inner_margin(12.)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    category_icon(ui, p, section);
+                    ui.add(
+                        Label::new(
+                            RichText::new(&section.title)
+                                .size(15.5)
+                                .strong()
+                                .color(p.text),
+                        )
+                        .wrap(),
+                    );
+                    ui.label(
+                        RichText::new(format!("{}", lines.len()))
+                            .small()
+                            .color(p.muted),
+                    );
+                    if ui
+                        .small_button(if open { "Collapse" } else { "Expand" })
+                        .clicked()
+                    {
+                        open = !open;
+                        if open {
+                            state.collapsed.remove(&key);
+                        } else {
+                            state.collapsed.insert(key.clone());
+                        }
+                    }
+                });
+                if open {
+                    ui.separator();
+                    ui.spacing_mut().item_spacing.y = 7.;
+                    for line in lines {
+                        note_row(ui, p, line);
+                    }
                 }
             });
-            if open {
-                ui.separator();
-                ui.spacing_mut().item_spacing.y = 7.;
-                for line in lines { note_row(ui, p, line); }
-            }
-        });
         ui.add_space(3.);
     }
 }
 
 pub(super) fn show(ui: &mut Ui, p: Palette, update: &UpdateStatus) {
     let id = ui.make_persistent_id("release-notes-browser-v1");
-    let mut state = ui.ctx().data_mut(|d| d.get_temp::<BrowserState>(id).unwrap_or_default());
+    let mut state = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<BrowserState>(id).unwrap_or_default());
     let history = history_snapshot(&state.history);
     // Keep separate versions in memory. A status transition must never present
     // notes from an old available update as the new release.
     if let Some(release) = update.release() {
-        if state.available.as_ref().is_none_or(|d| d.version != release.version || d.raw != release.notes) {
+        if state
+            .available
+            .as_ref()
+            .is_none_or(|d| d.version != release.version || d.raw != release.notes)
+        {
             state.available = Some(document(&release.version, None, &release.notes));
         }
     } else {
         state.available = None;
-        if state.source == Source::Available { state.source = Source::Installed; }
+        if state.source == Source::Available {
+            state.source = Source::Installed;
+        }
     }
     ui.push_id(id, |ui| {
         ui.add_space(8.);
         ui.label(RichText::new("What's new").size(20.).strong().color(p.text));
         ui.horizontal_wrapped(|ui| {
-            if ui.selectable_label(state.source == Source::Installed, "Installed").clicked() {
-                state.source = Source::Installed; state.copied_until = -1.0;
+            if ui
+                .selectable_label(state.source == Source::Installed, "Installed")
+                .clicked()
+            {
+                state.source = Source::Installed;
+                state.copied_until = -1.0;
             }
             if let Some(doc) = state.available.as_ref() {
-                if ui.selectable_label(state.source == Source::Available, format!("Available {}", doc.version)).clicked() {
-                    state.source = Source::Available; state.copied_until = -1.0;
+                if ui
+                    .selectable_label(
+                        state.source == Source::Available,
+                        format!("Available {}", doc.version),
+                    )
+                    .clicked()
+                {
+                    state.source = Source::Available;
+                    state.copied_until = -1.0;
                 }
             }
-            if ui.selectable_label(state.source == Source::History, "History").clicked() {
-                state.source = Source::History; state.copied_until = -1.0;
+            if ui
+                .selectable_label(state.source == Source::History, "History")
+                .clicked()
+            {
+                state.source = Source::History;
+                state.copied_until = -1.0;
             }
         });
         let doc = match state.source {
@@ -793,7 +1158,9 @@ pub(super) fn show(ui: &mut Ui, p: Palette, update: &UpdateStatus) {
     });
     // UI-only state, never persisted as a Windows or CleanDock setting.
     // Keep the session map bounded even with repeatedly refreshed histories.
-    if state.collapsed.len() > 4096 { state.collapsed.clear(); }
+    if state.collapsed.len() > 4096 {
+        state.collapsed.clear();
+    }
     ui.ctx().data_mut(|d| d.insert_temp(id, state));
 }
 
@@ -809,8 +1176,18 @@ mod tests {
         assert_eq!(notes[0].category, Category::Features);
         assert_eq!(notes[1].category, Category::Improvements);
         assert_eq!(notes[2].category, Category::Fixes);
-        assert!(matches_line(&doc.sections[0], &notes[0], Some(Category::Features), &search_terms("bluETOOTH improvements")));
-        assert!(!matches_line(&doc.sections[0], &notes[0], Some(Category::Fixes), &[]));
+        assert!(matches_line(
+            &doc.sections[0],
+            &notes[0],
+            Some(Category::Features),
+            &search_terms("bluETOOTH improvements")
+        ));
+        assert!(!matches_line(
+            &doc.sections[0],
+            &notes[0],
+            Some(Category::Fixes),
+            &[]
+        ));
         assert_eq!(doc.sections[1].lines[0].category, Category::KnownIssues);
     }
 
@@ -818,7 +1195,10 @@ mod tests {
     fn versioned_and_unversioned_bundles_stay_separate() {
         let old = bundled_documents("## Improvements\n- Added a feature", "1.2.3");
         assert_eq!(old[0].version, "1.2.3");
-        let docs = bundled_documents("# Changelog\n## [1.2.3] - 2026-12-19\n### Added\n- One\n## 1.2.2\n### Fixes\n- Two", "1.2.3");
+        let docs = bundled_documents(
+            "# Changelog\n## [1.2.3] - 2026-12-19\n### Added\n- One\n## 1.2.2\n### Fixes\n- Two",
+            "1.2.3",
+        );
         assert_eq!(docs.len(), 2);
         assert_eq!(docs[0].date.as_deref(), Some("2026-12-19"));
         assert_eq!(docs[1].version, "1.2.2");
@@ -847,8 +1227,12 @@ mod tests {
     #[test]
     fn markdown_is_inert_and_unicode_is_safe() {
         let parts = inline_parts("**new** *style* `value` [label](https://example.test) héllo");
-        assert!(parts.iter().any(|(style, text)| *style == Inline::Strong && text == "new"));
-        assert!(parts.iter().any(|(style, text)| *style == Inline::Link && text == "label (https://example.test)"));
+        assert!(parts
+            .iter()
+            .any(|(style, text)| *style == Inline::Strong && text == "new"));
+        assert!(parts
+            .iter()
+            .any(|(style, text)| *style == Inline::Link && text == "label (https://example.test)"));
         assert!(parts.iter().any(|(_, text)| text.contains("héllo")));
         let notes = parse_sections("## Example\n```text\n## Not a heading\n```\n1. Numbered");
         assert_eq!(notes.len(), 1);
@@ -860,16 +1244,24 @@ mod tests {
     fn no_requests_or_clipboard_writes_on_render() {
         let ctx = Context::default();
         for light in [true, false] {
-            let output = ctx.run(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.,560.))), ..Default::default() }, |ctx| {
-                CentralPanel::default().show(ctx, |ui| {
-                    ScrollArea::vertical().show(ui, |ui| {
-                        let id = ui.make_persistent_id("release-notes-browser-v1");
-                        show(ui, Palette::new(light), &UpdateStatus::Current);
-                        let state = ctx.data_mut(|d| d.get_temp::<BrowserState>(id)).expect("browser view state");
-                        assert!(matches!(history_snapshot(&state.history), History::Idle));
+            let output = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420., 560.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        ScrollArea::vertical().show(ui, |ui| {
+                            let id = ui.make_persistent_id("release-notes-browser-v1");
+                            show(ui, Palette::new(light), &UpdateStatus::Current);
+                            let state = ctx
+                                .data_mut(|d| d.get_temp::<BrowserState>(id))
+                                .expect("browser view state");
+                            assert!(matches!(history_snapshot(&state.history), History::Idle));
+                        });
                     });
-                });
-            });
+                },
+            );
             assert!(output.platform_output.copied_text.is_empty());
         }
     }

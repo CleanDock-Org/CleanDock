@@ -326,8 +326,10 @@ unsafe fn application_id(pid: u32) -> Option<String> {
     let mut length = buffer.len() as u32;
     let result = GetApplicationUserModelId(process, &mut length, PWSTR(buffer.as_mut_ptr()));
     let _ = CloseHandle(process);
-    if result != 0 || length < 2 || length as usize > buffer.len() { return None; }
-    let value = String::from_utf16_lossy(&buffer[..length as usize-1]).to_lowercase();
+    if result != 0 || length < 2 || length as usize > buffer.len() {
+        return None;
+    }
+    let value = String::from_utf16_lossy(&buffer[..length as usize - 1]).to_lowercase();
     (!value.is_empty()).then_some(value)
 }
 
@@ -379,14 +381,22 @@ unsafe fn resolve_application_pid(hwnd: HWND, frame_pid: u32) -> u32 {
 /// the dock window list. No process memory or window contents are read.
 pub(super) fn attention_key(hwnd: HWND) -> Option<String> {
     unsafe {
-        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() { return None; }
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+            return None;
+        }
         let root = GetAncestor(hwnd, GA_ROOT);
         let hwnd = if root.0.is_null() { hwnd } else { root };
         let class = window_class(hwnd);
-        if is_shell_class(&class) { return None; }
+        if is_shell_class(&class) {
+            return None;
+        }
         let mut pid = process_id(hwnd);
-        if class == "ApplicationFrameWindow" { pid = resolve_application_pid(hwnd, pid); }
-        if pid == 0 || pid == std::process::id() { return None; }
+        if class == "ApplicationFrameWindow" {
+            pid = resolve_application_pid(hwnd, pid);
+        }
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
         executable_path(pid).map(|path| key_of(&path))
     }
 }
@@ -552,7 +562,11 @@ unsafe extern "system" fn enum_window_callback(hwnd: HWND, parameter: LPARAM) ->
 
     let minimized = IsIconic(hwnd).as_bool();
 
-    let app_id = context.process_app_ids.entry(pid).or_insert_with(|| application_id(pid)).clone();
+    let app_id = context
+        .process_app_ids
+        .entry(pid)
+        .or_insert_with(|| application_id(pid))
+        .clone();
     context.windows.push(AppWindow {
         hwnd: handle,
         title,

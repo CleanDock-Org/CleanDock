@@ -16,8 +16,7 @@
 //! Nothing here parses localized `schtasks` text; only exit codes are trusted.
 use anyhow::{bail, ensure, Context, Result};
 use std::{
-    fs,
-    io,
+    fs, io,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -543,7 +542,10 @@ mod tests {
 
     #[test]
     fn xml_escape_covers_all_special_characters() {
-        assert_eq!(xml_escape(r#"<a & "b" 'c'>"#), "&lt;a &amp; &quot;b&quot; &apos;c&apos;&gt;");
+        assert_eq!(
+            xml_escape(r#"<a & "b" 'c'>"#),
+            "&lt;a &amp; &quot;b&quot; &apos;c&apos;&gt;"
+        );
     }
 
     #[test]
@@ -569,7 +571,10 @@ mod tests {
 
     #[test]
     fn marker_round_trips_and_accepts_the_old_format() {
-        let text = format_marker("CleanDock-Logon-S-1-5-21-42", Path::new(r"C:\Apps\cleandock.exe"));
+        let text = format_marker(
+            "CleanDock-Logon-S-1-5-21-42",
+            Path::new(r"C:\Apps\cleandock.exe"),
+        );
         assert_eq!(
             parse_marker(&text),
             Some(Marker {
@@ -579,18 +584,25 @@ mod tests {
         );
         assert_eq!(
             parse_marker("CleanDock-Logon-S-1-5-21-42"),
-            Some(Marker { task: "CleanDock-Logon-S-1-5-21-42".into(), exe: None })
+            Some(Marker {
+                task: "CleanDock-Logon-S-1-5-21-42".into(),
+                exe: None
+            })
         );
         assert_eq!(parse_marker("  \n"), None);
     }
 
     #[test]
     fn only_real_cargo_output_counts_as_a_build_folder() {
-        assert!(is_cargo_output(Path::new(r"C:\src\cleandock\target\debug\cleandock.exe")));
+        assert!(is_cargo_output(Path::new(
+            r"C:\src\cleandock\target\debug\cleandock.exe"
+        )));
         assert!(is_cargo_output(Path::new(
             r"C:\src\cleandock\target\x86_64-pc-windows-msvc\release\cleandock.exe"
         )));
-        assert!(!is_cargo_output(Path::new(r"C:\Program Files\CleanDock\cleandock.exe")));
+        assert!(!is_cargo_output(Path::new(
+            r"C:\Program Files\CleanDock\cleandock.exe"
+        )));
         // A folder merely named "release" outside a cargo target dir is an install.
         assert!(!is_cargo_output(Path::new(r"D:\release\cleandock.exe")));
     }
@@ -609,8 +621,14 @@ mod tests {
 
     #[test]
     fn path_comparison_ignores_case() {
-        assert!(same_path(Path::new(r"C:\Apps\CleanDock.exe"), Path::new(r"c:\apps\cleandock.exe")));
-        assert!(!same_path(Path::new(r"C:\A\x.exe"), Path::new(r"C:\B\x.exe")));
+        assert!(same_path(
+            Path::new(r"C:\Apps\CleanDock.exe"),
+            Path::new(r"c:\apps\cleandock.exe")
+        ));
+        assert!(!same_path(
+            Path::new(r"C:\A\x.exe"),
+            Path::new(r"C:\B\x.exe")
+        ));
     }
 
     #[test]

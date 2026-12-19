@@ -111,10 +111,21 @@ pub enum DockStyle {
     Glass,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub enum IndicatorStyle { #[default] Automatic, Dots, Bars, Glow, None }
+pub enum IndicatorStyle {
+    #[default]
+    Automatic,
+    Dots,
+    Bars,
+    Glow,
+    None,
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct DisplayProfile { pub device: String, pub edge: DockEdge, pub x: f32, pub y: f32 }
-
+pub struct DisplayProfile {
+    pub device: String,
+    pub edge: DockEdge,
+    pub x: f32,
+    pub y: f32,
+}
 
 /// Physical monitor edge for the dock; positions along that edge remain draggable.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -128,11 +139,23 @@ pub enum DockEdge {
 impl DockEdge {
     pub const ALL: [Self; 4] = [Self::Top, Self::Bottom, Self::Left, Self::Right];
     pub fn label(self) -> &'static str {
-        match self { Self::Top => "Top", Self::Bottom => "Bottom", Self::Left => "Left", Self::Right => "Right" }
+        match self {
+            Self::Top => "Top",
+            Self::Bottom => "Bottom",
+            Self::Left => "Left",
+            Self::Right => "Right",
+        }
     }
-    pub fn vertical(self) -> bool { matches!(self, Self::Left | Self::Right) }
+    pub fn vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
     pub fn anchor(self, along: f32) -> (f32, f32) {
-        match self { Self::Top => (along, 0.0), Self::Bottom => (along, 1.0), Self::Left => (0.0, along), Self::Right => (1.0, along) }
+        match self {
+            Self::Top => (along, 0.0),
+            Self::Bottom => (along, 1.0),
+            Self::Left => (0.0, along),
+            Self::Right => (1.0, along),
+        }
     }
 }
 
@@ -518,12 +541,15 @@ fn salvage(user: toml::Table) -> (Settings, Vec<String>) {
 
 impl Settings {
     pub fn effective_glass(&self) -> bool {
-        self.dock_style == DockStyle::Glass || (self.dock_style == DockStyle::Modern && self.liquid_glass)
+        self.dock_style == DockStyle::Glass
+            || (self.dock_style == DockStyle::Modern && self.liquid_glass)
     }
     pub fn effective_roundness(&self) -> u8 {
         match self.dock_style {
-            DockStyle::Classic => 12, DockStyle::Retro => 5,
-            DockStyle::Glass => 100, DockStyle::Modern => self.dock_roundness,
+            DockStyle::Classic => 12,
+            DockStyle::Retro => 5,
+            DockStyle::Glass => 100,
+            DockStyle::Modern => self.dock_roundness,
         }
     }
 
@@ -562,8 +588,12 @@ impl Settings {
         self.reveal_delay_ms = self.reveal_delay_ms.clamp(0, 1500);
         self.notification_bounce_secs = self.notification_bounce_secs.clamp(1, 15);
         self.recent_apps.truncate(12);
-        self.display_profiles.retain(|p|!p.device.is_empty() && p.x.is_finite() && p.y.is_finite());
-        for p in &mut self.display_profiles {p.x=p.x.clamp(0.,1.);p.y=p.y.clamp(0.,1.);}
+        self.display_profiles
+            .retain(|p| !p.device.is_empty() && p.x.is_finite() && p.y.is_finite());
+        for p in &mut self.display_profiles {
+            p.x = p.x.clamp(0., 1.);
+            p.y = p.y.clamp(0., 1.);
+        }
         self.display_profiles.truncate(32);
         self.muted_apps.truncate(512);
         self.magnification =
@@ -603,7 +633,11 @@ impl Settings {
             self.reserve_space = false;
         }
         if self.version < 4 {
-            self.dock_edge = if self.dock_y < 0.5 { DockEdge::Top } else { DockEdge::Bottom };
+            self.dock_edge = if self.dock_y < 0.5 {
+                DockEdge::Top
+            } else {
+                DockEdge::Bottom
+            };
         }
         if self.version < 5 {
             // The previous AppBar default reserved the entire edge. Migrate
@@ -611,7 +645,9 @@ impl Settings {
             self.avoid_window_overlap = false;
             self.intelligent_hide = true;
         }
-        if self.intelligent_hide { self.avoid_window_overlap = false; }
+        if self.intelligent_hide {
+            self.avoid_window_overlap = false;
+        }
         self.version = SCHEMA_VERSION;
     }
 
@@ -681,7 +717,8 @@ impl Settings {
 
     pub fn import_profile(&self) -> Result<Self> {
         let p = dir().join("CleanDock-profile.toml");
-        let text = fs::read_to_string(&p).context("Place CleanDock-profile.toml in the settings directory first")?;
+        let text = fs::read_to_string(&p)
+            .context("Place CleanDock-profile.toml in the settings directory first")?;
         let mut next = toml::from_str::<Self>(&text)?.validate();
         // Import appearance/preferences, never opt the user into replacement.
         next.mode = self.mode;
@@ -834,7 +871,12 @@ path='C:\Example.exe'
         assert!(Settings::default().intelligent_hide);
         for edge in DockEdge::ALL {
             let (dock_x, dock_y) = edge.anchor(0.5);
-            let original = Settings { dock_edge: edge, dock_x, dock_y, ..Settings::default() };
+            let original = Settings {
+                dock_edge: edge,
+                dock_x,
+                dock_y,
+                ..Settings::default()
+            };
             let restored: Settings = toml::from_str(&toml::to_string(&original).unwrap()).unwrap();
             assert_eq!(restored.validate().dock_edge, edge);
         }

@@ -40,27 +40,40 @@ pub fn position_for_center(screen: Rect, size: Vec2, center: eframe::egui::Pos2)
     (x, y)
 }
 pub fn transpose_rect(rect: Rect) -> Rect {
-    Rect::from_min_max(pos2(rect.top(), rect.left()), pos2(rect.bottom(), rect.right()))
+    Rect::from_min_max(
+        pos2(rect.top(), rect.left()),
+        pos2(rect.bottom(), rect.right()),
+    )
 }
 
 pub fn nearest_edge(screen: Rect, p: eframe::egui::Pos2) -> crate::settings::DockEdge {
     use crate::settings::DockEdge::*;
-    [(Top, (p.y-screen.top()).abs()), (Bottom, (screen.bottom()-p.y).abs()),
-     (Left, (p.x-screen.left()).abs()), (Right, (screen.right()-p.x).abs())]
-        .into_iter().min_by(|a,b| a.1.total_cmp(&b.1)).map(|a| a.0).unwrap_or(Bottom)
+    [
+        (Top, (p.y - screen.top()).abs()),
+        (Bottom, (screen.bottom() - p.y).abs()),
+        (Left, (p.x - screen.left()).abs()),
+        (Right, (screen.right() - p.x).abs()),
+    ]
+    .into_iter()
+    .min_by(|a, b| a.1.total_cmp(&b.1))
+    .map(|a| a.0)
+    .unwrap_or(Bottom)
 }
 
 pub fn side_popup(screen: Rect, anchor: Rect, left_dock: bool, width: f32, height: f32) -> Rect {
-    let top = (anchor.center().y - height / 2.0).clamp(screen.top()+4.0, (screen.bottom()-height-4.0).max(screen.top()+4.0));
-    let h = height.min((screen.bottom()-top-4.0).max(1.0));
+    let top = (anchor.center().y - height / 2.0).clamp(
+        screen.top() + 4.0,
+        (screen.bottom() - height - 4.0).max(screen.top() + 4.0),
+    );
+    let h = height.min((screen.bottom() - top - 4.0).max(1.0));
     let (left, right) = if left_dock {
-        let l = (anchor.right()+12.0).min(screen.right()-5.0);
-        (l, (l+width).min(screen.right()-4.0))
+        let l = (anchor.right() + 12.0).min(screen.right() - 5.0);
+        (l, (l + width).min(screen.right() - 4.0))
     } else {
-        let r = (anchor.left()-12.0).max(screen.left()+5.0);
-        ((r-width).max(screen.left()+4.0), r)
+        let r = (anchor.left() - 12.0).max(screen.left() + 5.0);
+        ((r - width).max(screen.left() + 4.0), r)
     };
-    Rect::from_min_max(pos2(left,top),pos2(right,top+h))
+    Rect::from_min_max(pos2(left, top), pos2(right, top + h))
 }
 
 /// Place a fixed-size flyout above or below a frozen dock anchor, fitting it
@@ -288,13 +301,19 @@ mod position_tests {
         let screen = Rect::from_min_size(pos2(-1920., 0.), vec2(1920., 1080.));
         for edge in DockEdge::ALL {
             let (x, y) = edge.anchor(0.5);
-            let size = if edge.vertical() { vec2(80., 500.) } else { vec2(500., 80.) };
+            let size = if edge.vertical() {
+                vec2(80., 500.)
+            } else {
+                vec2(500., 80.)
+            };
             let dock = dock_rect(screen, size, x, y);
             assert_eq!(nearest_edge(screen, dock.center()), edge);
             assert!(screen.contains_rect(dock));
             let popup = if edge.vertical() {
                 side_popup(screen, dock, edge == DockEdge::Left, 418., 400.)
-            } else { dock_popup(screen, dock, None, 418., 400.) };
+            } else {
+                dock_popup(screen, dock, None, 418., 400.)
+            };
             assert!(screen.contains_rect(popup) && !dock.intersects(popup));
             assert_eq!(transpose_rect(transpose_rect(dock)), dock);
         }

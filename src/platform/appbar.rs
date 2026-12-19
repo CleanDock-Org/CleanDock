@@ -180,17 +180,25 @@ fn apply(h: HWND) -> bool {
     };
     let mut a = data(h);
     a.uEdge = match edge {
-        DockEdge::Top => ABE_TOP, DockEdge::Bottom => ABE_BOTTOM,
-        DockEdge::Left => ABE_LEFT, DockEdge::Right => ABE_RIGHT,
+        DockEdge::Top => ABE_TOP,
+        DockEdge::Bottom => ABE_BOTTOM,
+        DockEdge::Left => ABE_LEFT,
+        DockEdge::Right => ABE_RIGHT,
     };
     a.rc = monitor;
     fit_strip(&mut a.rc, thickness, edge);
     unsafe {
         SHAppBarMessage(ABM_QUERYPOS, &mut a);
         fit_strip(&mut a.rc, thickness, edge);
-        if a.rc.left < monitor.left || a.rc.top < monitor.top ||
-           a.rc.right > monitor.right || a.rc.bottom > monitor.bottom ||
-           a.rc.left >= a.rc.right || a.rc.top >= a.rc.bottom { return false; }
+        if a.rc.left < monitor.left
+            || a.rc.top < monitor.top
+            || a.rc.right > monitor.right
+            || a.rc.bottom > monitor.bottom
+            || a.rc.left >= a.rc.right
+            || a.rc.top >= a.rc.bottom
+        {
+            return false;
+        }
 
         if state().applied == Some(edges(&a.rc)) {
             return true;
@@ -203,9 +211,15 @@ fn apply(h: HWND) -> bool {
         if !is_current(h) {
             return false;
         }
-        if a.rc.left < monitor.left || a.rc.top < monitor.top
-            || a.rc.right > monitor.right || a.rc.bottom > monitor.bottom
-            || a.rc.left >= a.rc.right || a.rc.top >= a.rc.bottom { return false; }
+        if a.rc.left < monitor.left
+            || a.rc.top < monitor.top
+            || a.rc.right > monitor.right
+            || a.rc.bottom > monitor.bottom
+            || a.rc.left >= a.rc.right
+            || a.rc.top >= a.rc.bottom
+        {
+            return false;
+        }
         let r = edges(&a.rc);
         let positioned = SetWindowPos(
             h,
@@ -215,8 +229,11 @@ fn apply(h: HWND) -> bool {
             r.2 - r.0,
             r.3 - r.1,
             SWP_NOACTIVATE | SWP_NOZORDER,
-        ).is_ok();
-        if positioned { state().applied = Some(r); }
+        )
+        .is_ok();
+        if positioned {
+            state().applied = Some(r);
+        }
         positioned
     }
 }
@@ -225,9 +242,17 @@ fn apply(h: HWND) -> bool {
 /// Returns `false` if no host is registered or the shell rejected the request.
 pub fn reserve_edge(monitor: RECT, thickness: i32, edge: DockEdge) -> bool {
     let h = REG.load(Ordering::Acquire);
-    if h == 0 { return false; }
-    let extent = if edge.vertical() { monitor.right - monitor.left } else { monitor.bottom - monitor.top };
-    if thickness <= 0 || thickness >= extent / 2 { return false; }
+    if h == 0 {
+        return false;
+    }
+    let extent = if edge.vertical() {
+        monitor.right - monitor.left
+    } else {
+        monitor.bottom - monitor.top
+    };
+    if thickness <= 0 || thickness >= extent / 2 {
+        return false;
+    }
     state().desired = Some((monitor, thickness, edge));
     apply(HWND(h as *mut _))
 }
@@ -235,7 +260,12 @@ pub fn reserve_edge(monitor: RECT, thickness: i32, edge: DockEdge) -> bool {
 /// Shell-negotiated physical strip. Use its outer edge to avoid native appbars.
 pub fn reserved_rect() -> Option<RECT> {
     let (left, top, right, bottom) = state().applied?;
-    Some(RECT { left, top, right, bottom })
+    Some(RECT {
+        left,
+        top,
+        right,
+        bottom,
+    })
 }
 
 /// Releases the reservation and tears down the host window.
@@ -256,15 +286,24 @@ pub fn unregister() {
     *state() = State::default();
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn appbar_strip_stays_on_requested_monitor_and_edge() {
         let displays = [
-            RECT { left: -2560, top: -200, right: 0, bottom: 1240 },
-            RECT { left: 0, top: 0, right: 1920, bottom: 1080 },
+            RECT {
+                left: -2560,
+                top: -200,
+                right: 0,
+                bottom: 1240,
+            },
+            RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            },
         ];
         for monitor in displays {
             for edge in DockEdge::ALL {
@@ -273,10 +312,22 @@ mod tests {
                 assert!(strip.left >= monitor.left && strip.right <= monitor.right);
                 assert!(strip.top >= monitor.top && strip.bottom <= monitor.bottom);
                 match edge {
-                    DockEdge::Left => { assert_eq!(strip.left, monitor.left); assert_eq!(strip.right-strip.left,91); }
-                    DockEdge::Right => { assert_eq!(strip.right, monitor.right); assert_eq!(strip.right-strip.left,91); }
-                    DockEdge::Top => { assert_eq!(strip.top, monitor.top); assert_eq!(strip.bottom-strip.top,91); }
-                    DockEdge::Bottom => { assert_eq!(strip.bottom, monitor.bottom); assert_eq!(strip.bottom-strip.top,91); }
+                    DockEdge::Left => {
+                        assert_eq!(strip.left, monitor.left);
+                        assert_eq!(strip.right - strip.left, 91);
+                    }
+                    DockEdge::Right => {
+                        assert_eq!(strip.right, monitor.right);
+                        assert_eq!(strip.right - strip.left, 91);
+                    }
+                    DockEdge::Top => {
+                        assert_eq!(strip.top, monitor.top);
+                        assert_eq!(strip.bottom - strip.top, 91);
+                    }
+                    DockEdge::Bottom => {
+                        assert_eq!(strip.bottom, monitor.bottom);
+                        assert_eq!(strip.bottom - strip.top, 91);
+                    }
                 }
             }
         }
