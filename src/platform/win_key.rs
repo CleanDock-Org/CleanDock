@@ -155,9 +155,7 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if data.flags.contains(LLKHF_INJECTED) {
         // Do not recursively handle our replay or take ownership of other
         // accessibility/remapping software's injected input.
-        if data.dwExtraInfo != EXTRA_INFO {
-            update_state(|s| s.replayed(false));
-        }
+        // Injected input must not cancel a physical standalone Windows tap.
         return CallNextHookEx(None, code, w, l);
     }
     let vk = VIRTUAL_KEY(data.vkCode as u16);
@@ -212,9 +210,6 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if sent == 2 {
                 return LRESULT(1);
             }
-        } else {
-            // A release from a key held before Win is not a standalone tap.
-            update_state(|s| s.replayed(false));
         }
     }
     CallNextHookEx(None, code, w, l)

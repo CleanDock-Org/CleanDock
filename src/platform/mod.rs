@@ -20,6 +20,7 @@ pub mod icons;
 pub mod launcher;
 pub mod maintenance;
 pub mod menu;
+pub mod media;
 pub mod monitors;
 pub mod net;
 pub mod power;

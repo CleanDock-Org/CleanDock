@@ -139,7 +139,9 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<()> {
             }
             entries.sort_by_key(|e| e.name.to_lowercase());
             let mut seen = std::collections::HashSet::new();
-            entries.retain(|e| seen.insert((crate::types::key_of(&e.target), e.args.clone())));
+            entries.retain(|e| {
+                seen.insert((crate::types::key_of(&e.target), e.args.clone()))
+            });
             let _ = bus.send(Event::Launcher(entries));
         }
         if initialized {

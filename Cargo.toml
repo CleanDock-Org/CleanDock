@@ -1,6 +1,6 @@
 [package]
 name = "cleandock"
-version = "0.5.6"
+version = "0.5.4"
 edition = "2021"
 default-run = "cleandock"
 
@@ -57,6 +57,7 @@ features = [
   "System_Power",
   "Devices_Bluetooth",
   "Devices_Enumeration",
+  "Media_Control",
   "Foundation",
   "Foundation_Collections",
 ]

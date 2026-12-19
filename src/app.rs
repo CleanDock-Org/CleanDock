@@ -189,6 +189,9 @@ pub struct DockApp {
     hover: Spring,
     quick: Spring,
     quick_open: bool,
+    media_tx: mpsc::Sender<platform::media::Command>,
+    media_rx: mpsc::Receiver<Option<platform::media::NowPlaying>>,
+    media: Option<platform::media::NowPlaying>,
     settings_open: bool,
     settings_focus: bool,
     settings_tab: controls::SettingsTab,
@@ -252,6 +255,7 @@ impl DockApp {
             RawWindowHandle::Win32(h) => HWND(h.hwnd.get() as *mut c_void),
             _ => return Err("not a Win32 window".into()),
         };
+        let (media_tx, media_rx) = platform::media::spawn();
         appearance::style_window(hwnd);
         platform::clickaway::set_dock(hwnd);
         // Wake the UI whenever any subsystem publishes; egui otherwise sleeps (zero idle CPU).
@@ -323,6 +327,9 @@ impl DockApp {
             hover: Spring::at(0.0),
             quick: Spring::at(0.0),
             quick_open: false,
+            media_tx,
+            media_rx,
+            media: None,
             settings_open: false,
             settings_focus: false,
             settings_tab: controls::SettingsTab::default(),
@@ -622,11 +629,7 @@ impl DockApp {
     }
     fn head(&self) -> f32 {
         self.base() * (self.magnification() - 1.0)
-            + if self.items.iter().any(|item| item.windows.len() > 1) {
-                126.0
-            } else {
-                42.0
-            }
+            + if self.items.iter().any(|item| item.windows.len() > 1) { 126.0 } else { 42.0 }
             + (self.base() + 9.0 - self.panel_h()).max(0.0)
     }
     fn panel_h(&self) -> f32 {
@@ -662,7 +665,7 @@ impl DockApp {
     }
     fn flyout_h(&self) -> f32 {
         match self.page {
-            Page::Quick => controls::QUICK_HEIGHT,
+            Page::Quick => controls::QUICK_HEIGHT + if self.media.is_some() { 112.0 } else { 0.0 },
             Page::Preferences => controls::SETTINGS_HEIGHT,
             Page::Launcher => controls::LAUNCHER_HEIGHT,
             _ => controls::DETAIL_HEIGHT,
@@ -1181,7 +1184,27 @@ impl DockApp {
         )
     }
     fn draw_quick(&mut self, ui: &mut Ui, lay: &DockLayout, actions: &mut Vec<Action>) {
-        let rect = self.quick_rect(lay);
+        let mut rect = self.quick_rect(lay);
+        if self.page == Page::Quick && rect.height() > 230.0 {
+            if let Some(media) = &self.media {
+                let card = Rect::from_min_size(rect.min, vec2(rect.width(), 104.0));
+                let fg = if self.light { Color32::BLACK } else { Color32::WHITE };
+                let bg = if self.light { Color32::from_gray(245) } else { Color32::from_rgb(32, 36, 44) };
+                ui.painter().rect_filled(card, 12.0, bg);
+                let mut media_ui = ui.new_child(UiBuilder::new().max_rect(card.shrink(10.0)).layout(Layout::top_down(Align::Min)));
+                media_ui.set_clip_rect(card);
+                media_ui.visuals_mut().override_text_color = Some(fg);
+                media_ui.label(RichText::new(media.title.chars().take(65).collect::<String>()).strong());
+                media_ui.label(media.artist.chars().take(65).collect::<String>());
+                media_ui.horizontal(|ui| {
+                    use platform::media::Command;
+                    for (label, command) in [("Previous", Command::Previous), (if media.playing { "Pause" } else { "Play" }, Command::Toggle), ("Next", Command::Next)] {
+                        if ui.button(label).clicked() { let _ = self.media_tx.send(command); }
+                    }
+                });
+                rect.min.y += 112.0;
+            }
+        }
         if rect.height() < 100.0 || rect.width() < 200.0 {
             return;
         }
@@ -2180,6 +2203,7 @@ impl eframe::App for DockApp {
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = now;
         self.drain(ctx);
+        while let Ok(media) = self.media_rx.try_recv() { self.media = media; }
         if platform::maintenance::requested() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
