@@ -264,14 +264,8 @@ fn with_shutdown_privilege(f: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Re
     impl Drop for Restore<'_> {
         fn drop(&mut self) {
             unsafe {
-                let _ = AdjustTokenPrivileges(
-                    self.token.0,
-                    false,
-                    Some(&self.previous),
-                    0,
-                    None,
-                    None,
-                );
+                let _ =
+                    AdjustTokenPrivileges(self.token.0, false, Some(&self.previous), 0, None, None);
             }
         }
     }

@@ -1,21 +1,47 @@
-param([Parameter(Position=0)][string]$Version = 'patch')
+param(
+    [Parameter(Position=0)][string]$Version = 'patch',
+    [switch]$DryRun,
+    [switch]$RunTests
+)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+
 function Invoke-GitChecked {
     & git @args
     if ($LASTEXITCODE -ne 0) { throw "git failed: $args" }
+}
+function Invoke-CargoChecked {
+    & cargo @args
+    if ($LASTEXITCODE -ne 0) { throw "cargo failed: $args" }
+}
+
+# ── Preflight ────────────────────────────────────────────────────────────────
+foreach ($tool in 'git', 'cargo') {
+    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool was not found on PATH." }
 }
 $branch = Invoke-GitChecked branch --show-current
 if ($branch -ne 'main') { throw 'Run releases from main.' }
 Invoke-GitChecked fetch origin main --tags
 Invoke-GitChecked merge-base --is-ancestor origin/main HEAD
+
+# Fail early on stray files, before anything is modified. The release helper and
+# .gitignore are staged by this script, so they are allowed to be untracked.
+$helpers = @('release.ps1', '.gitignore')
+$stray = @(Invoke-GitChecked ls-files --others --exclude-standard | Where-Object { $helpers -notcontains $_ })
+if ($stray.Count -gt 0) {
+    throw "Untracked files remain:`n  $($stray -join "`n  ")`nStage intended source files or ignore them, then retry."
+}
+
+# ── Work out the next version ────────────────────────────────────────────────
+$manifestPath = Join-Path $PSScriptRoot 'Cargo.toml'
+$lockPath = Join-Path $PSScriptRoot 'Cargo.lock'
 $pattern = '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"'
-$manifest = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Cargo.toml'))
+$manifest = [IO.File]::ReadAllText($manifestPath)
 $m = [regex]::Match($manifest, $pattern)
 if (-not $m.Success) { throw 'Stable Cargo version not found.' }
 $base = [version]$m.Groups[1].Value
-foreach ($tag in (Invoke-GitChecked tag --list 'v*')) {
-    if ($tag -match '^v(\d+\.\d+\.\d+)$') {
+foreach ($existing in (Invoke-GitChecked tag --list 'v*')) {
+    if ($existing -match '^v(\d+\.\d+\.\d+)$') {
         $candidate = [version]$Matches[1]
         if ($candidate -gt $base) { $base = $candidate }
     }
@@ -31,25 +57,59 @@ switch ($Version) {
 }
 if ([version]$next -le $base) { throw "Version must be greater than $base." }
 $tag = "v$next"
+
+if ($DryRun) {
+    Write-Host "Dry run: would release CleanDock $tag (current highest version is $base). Nothing was changed." -ForegroundColor Yellow
+    exit 0
+}
+
 Write-Host "Preparing CleanDock $tag" -ForegroundColor Cyan
-$path = Join-Path $PSScriptRoot 'Cargo.toml'
-$updated = ([regex]::new($pattern)).Replace($manifest, "version = `"$next`"", 1)
-[IO.File]::WriteAllText($path, $updated, [Text.UTF8Encoding]::new($false))
-# Refresh only the local package version in the lockfile using Cargo.
-& cargo metadata --format-version 1 --no-deps | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed.' }
-& cargo check --target x86_64-pc-windows-msvc
-if ($LASTEXITCODE -ne 0) { throw 'Cargo check failed. No release pushed.' }
-& cargo fmt --all
-if ($LASTEXITCODE -ne 0) { throw 'Formatting failed.' }
-# Stage tracked changes and the release helper; new source files must be staged by the developer.
-Invoke-GitChecked add -u
-Invoke-GitChecked add -- release.ps1 .gitignore
-Invoke-GitChecked status --short
-$untracked = @(Invoke-GitChecked ls-files --others --exclude-standard)
-if ($untracked.Count -gt 0) { throw 'Untracked files remain. Stage intended source files or ignore them, then retry with the desired version.' }
-Invoke-GitChecked commit -m "Release $tag"
-Invoke-GitChecked tag -a $tag -m "CleanDock $tag"
-Invoke-GitChecked push --atomic origin 'HEAD:refs/heads/main' "refs/tags/$tag"
+
+# Remember the originals so a failed run can be rolled back cleanly. Without this,
+# a failed run leaves Cargo.toml bumped, and the next run would skip a version.
+$originalManifest = [IO.File]::ReadAllBytes($manifestPath)
+$originalLock = if (Test-Path $lockPath) { [IO.File]::ReadAllBytes($lockPath) } else { $null }
+$tagged = $false
+$committed = $false
+
+try {
+    $updated = ([regex]::new($pattern)).Replace($manifest, "version = `"$next`"", 1)
+    [IO.File]::WriteAllText($manifestPath, $updated, [Text.UTF8Encoding]::new($false))
+    $verify = [regex]::Match([IO.File]::ReadAllText($manifestPath), $pattern)
+    if (-not $verify.Success -or $verify.Groups[1].Value -ne $next) { throw 'Cargo.toml version update did not apply.' }
+
+    # Refresh only the local package version in the lockfile using Cargo.
+    Invoke-CargoChecked metadata --format-version 1 --no-deps | Out-Null
+    Invoke-CargoChecked check --target x86_64-pc-windows-msvc
+    if ($RunTests) { Invoke-CargoChecked test }
+    Invoke-CargoChecked fmt --all
+
+    # Stage tracked changes and the release helper; new source files must be staged by the developer.
+    Invoke-GitChecked add -u
+    $toAdd = @($helpers | Where-Object { Test-Path (Join-Path $PSScriptRoot $_) })
+    if ($toAdd.Count -gt 0) { Invoke-GitChecked add -- @toAdd }
+    Invoke-GitChecked status --short
+    $untracked = @(Invoke-GitChecked ls-files --others --exclude-standard)
+    if ($untracked.Count -gt 0) { throw 'Untracked files remain. Stage intended source files or ignore them, then retry with the desired version.' }
+
+    Invoke-GitChecked commit -m "Release $tag"
+    $committed = $true
+    Invoke-GitChecked tag -a $tag -m "CleanDock $tag"
+    $tagged = $true
+    Invoke-GitChecked push --atomic origin 'HEAD:refs/heads/main' "refs/tags/$tag"
+}
+catch {
+    $reason = $_.Exception.Message
+    $ErrorActionPreference = 'Continue'
+    Write-Host "Release failed: $reason" -ForegroundColor Red
+    if ($tagged)    { & git tag -d $tag | Out-Null }
+    if ($committed) { & git reset --soft 'HEAD~1' | Out-Null }
+    [IO.File]::WriteAllBytes($manifestPath, $originalManifest)
+    if ($null -ne $originalLock) { [IO.File]::WriteAllBytes($lockPath, $originalLock) }
+    & git reset -q HEAD -- Cargo.toml Cargo.lock 2>$null | Out-Null
+    Write-Host "Rolled back the version bump. Nothing was pushed." -ForegroundColor Yellow
+    exit 1
+}
+
 Write-Host "Pushed $tag. GitHub Actions will build and publish the release." -ForegroundColor Green
 Write-Host 'https://github.com/Aidenthebest6789/CleanDock/actions'

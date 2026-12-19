@@ -584,7 +584,10 @@ impl Glyph {
     }
 
     fn destructive(self) -> bool {
-        matches!(self, Self::Close | Self::Power | Self::Restart | Self::SignOut)
+        matches!(
+            self,
+            Self::Close | Self::Power | Self::Restart | Self::SignOut
+        )
     }
 }
 
@@ -662,9 +665,9 @@ mod modern {
     }
     impl Drop for Brush {
         fn drop(&mut self) {
-            if !self.0.0.is_null() {
+            if !self.0 .0.is_null() {
                 unsafe {
-                    let _ = DeleteObject(HGDIOBJ(self.0.0));
+                    let _ = DeleteObject(HGDIOBJ(self.0 .0));
                 }
             }
         }
@@ -681,15 +684,15 @@ mod modern {
 
     unsafe fn fill(dc: HDC, r: RECT, c: COLORREF) {
         let brush = Brush::new(c);
-        if !brush.0.0.is_null() {
+        if !brush.0 .0.is_null() {
             FillRect(dc, &r, brush.0);
         }
     }
 
     unsafe fn rounded(dc: HDC, r: RECT, radius: i32, c: COLORREF) {
         let brush = Brush::new(c);
-        if !brush.0.0.is_null() {
-            let old_brush = SelectObject(dc, HGDIOBJ(brush.0.0));
+        if !brush.0 .0.is_null() {
+            let old_brush = SelectObject(dc, HGDIOBJ(brush.0 .0));
             let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
             let _ = RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
             SelectObject(dc, old_pen);
@@ -746,27 +749,60 @@ mod modern {
         fill(dc, r, style.background());
         if glyph == Glyph::Separator {
             let y = (r.top + r.bottom) / 2;
-            fill(dc, RECT {
-                left: r.left + px(12.0), right: r.right - px(12.0),
-                top: y, bottom: y + px(1.0).max(1),
-            }, style.divider());
+            fill(
+                dc,
+                RECT {
+                    left: r.left + px(12.0),
+                    right: r.right - px(12.0),
+                    top: y,
+                    bottom: y + px(1.0).max(1),
+                },
+                style.divider(),
+            );
             return;
         }
         if item.itemState.0 & ODS_SELECTED.0 != 0 {
-            rounded(dc, RECT {
-                left: r.left + px(4.0), right: r.right - px(4.0),
-                top: r.top + px(2.0), bottom: r.bottom - px(2.0),
-            }, px(12.0), style.selection());
+            rounded(
+                dc,
+                RECT {
+                    left: r.left + px(4.0),
+                    right: r.right - px(4.0),
+                    top: r.top + px(2.0),
+                    bottom: r.bottom - px(2.0),
+                },
+                px(12.0),
+                style.selection(),
+            );
         }
         let fg = style.text(glyph);
-        text(dc, glyph.code(), RECT {
-            left: r.left + px(9.0), right: r.left + px(35.0),
-            top: r.top, bottom: r.bottom,
-        }, fg, "Segoe MDL2 Assets", px(16.0), DT_CENTER);
-        text(dc, label, RECT {
-            left: r.left + px(42.0), right: r.right - px(12.0),
-            top: r.top, bottom: r.bottom,
-        }, fg, "Segoe UI", px(14.0), DT_LEFT);
+        text(
+            dc,
+            glyph.code(),
+            RECT {
+                left: r.left + px(9.0),
+                right: r.left + px(35.0),
+                top: r.top,
+                bottom: r.bottom,
+            },
+            fg,
+            "Segoe MDL2 Assets",
+            px(16.0),
+            DT_CENTER,
+        );
+        text(
+            dc,
+            label,
+            RECT {
+                left: r.left + px(42.0),
+                right: r.right - px(12.0),
+                top: r.top,
+                bottom: r.bottom,
+            },
+            fg,
+            "Segoe UI",
+            px(14.0),
+            DT_LEFT,
+        );
     }
 
     unsafe extern "system" fn proc(
@@ -835,7 +871,7 @@ mod modern {
         unsafe {
             let brush = Brush::new(style.background());
             let menu = OwnedMenu::new()?;
-            if brush.0.0.is_null() {
+            if brush.0 .0.is_null() {
                 return None;
             }
             let info = MENUINFO {
@@ -873,10 +909,10 @@ mod modern {
             let mut pt = POINT::default();
             GetCursorPos(&mut pt).ok()?;
             let _ = SetForegroundWindow(owner);
-            let flags = TPM_BOTTOMALIGN | TPM_CENTERALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_WORKAREA;
-            let id = TrackPopupMenuEx(
-                menu.0, flags.0, pt.x, pt.y - style.px(8.0), owner, None,
-            ).0 as usize;
+            let flags =
+                TPM_BOTTOMALIGN | TPM_CENTERALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_WORKAREA;
+            let id = TrackPopupMenuEx(menu.0, flags.0, pt.x, pt.y - style.px(8.0), owner, None).0
+                as usize;
             let _ = PostMessageW(owner, WM_NULL, WPARAM(0), LPARAM(0));
             drop(menu);
             drop(subclass);
