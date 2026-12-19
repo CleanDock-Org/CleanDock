@@ -42,11 +42,14 @@ use windows::{
         NetworkManagement::{
             IpHelper::{
                 CancelMibChangeNotify2, NotifyIpInterfaceChange, NotifyNetworkConnectivityHintChange,
-                MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, NL_NETWORK_CONNECTIVITY_HINT,
+                MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
             },
             WiFi::*,
         },
-        Networking::{NetworkListManager::*, WinSock::ADDRESS_FAMILY},
+        Networking::{
+            NetworkListManager::*,
+            WinSock::{ADDRESS_FAMILY, NL_NETWORK_CONNECTIVITY_HINT},
+        },
         System::Com::*,
     },
 };
