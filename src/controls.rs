@@ -2827,7 +2827,10 @@ fn app_icon(
         let window = r.shrink(4.0);
         painter.rect_stroke(window, 2.0, Stroke::new(1.4_f32, p.muted));
         painter.line_segment(
-            [window.left_top() + vec2(0.0, 5.0), window.right_top() + vec2(0.0, 5.0)],
+            [
+                window.left_top() + vec2(0.0, 5.0),
+                window.right_top() + vec2(0.0, 5.0),
+            ],
             Stroke::new(1.2_f32, p.muted),
         );
         out.push(Command::RequestIcon(target.to_owned()));

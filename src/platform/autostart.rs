@@ -26,8 +26,15 @@ fn legacy_enabled() -> bool {
     unsafe {
         let mut size = 0u32;
         RegGetValueW(
-            HKEY_CURRENT_USER, KEY, NAME, RRF_RT_REG_SZ, None, None, Some(&mut size),
-        ) == ERROR_SUCCESS && size > 2
+            HKEY_CURRENT_USER,
+            KEY,
+            NAME,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut size),
+        ) == ERROR_SUCCESS
+            && size > 2
     }
 }
 
@@ -42,7 +49,10 @@ fn remove_legacy() -> Result<()> {
         if opened == ERROR_FILE_NOT_FOUND {
             return Ok(());
         }
-        ensure!(opened == ERROR_SUCCESS, "Could not open Windows startup registry");
+        ensure!(
+            opened == ERROR_SUCCESS,
+            "Could not open Windows startup registry"
+        );
         let deleted = RegDeleteValueW(k, NAME);
         let _ = RegCloseKey(k);
         ensure!(
@@ -61,13 +71,21 @@ fn system_command(name: &str) -> Result<Command> {
 }
 
 fn sid() -> Result<String> {
-    let out = system_command("whoami.exe")?.args(["/user", "/fo", "csv", "/nh"]).output()?;
-    ensure!(out.status.success(), "Could not identify the current Windows user");
+    let out = system_command("whoami.exe")?
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "Could not identify the current Windows user"
+    );
     String::from_utf8_lossy(&out.stdout)
         .split('"')
-        .find(|s| s.starts_with("S-1-") && s[4..].split('-').all(|part| {
-            !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
-        }))
+        .find(|s| {
+            s.starts_with("S-1-")
+                && s[4..]
+                    .split('-')
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        })
         .map(str::to_owned)
         .context("Windows did not report a user SID")
 }
@@ -81,14 +99,19 @@ fn scheduler(args: &[&str]) -> Result<Output> {
 }
 
 fn xml_escape(value: &str) -> String {
-    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-        .replace('"', "&quot;").replace('\'', "&apos;")
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 fn task_xml(sid: &str, exe: &Path) -> String {
     let command = xml_escape(&exe.to_string_lossy());
     let directory = xml_escape(&exe.parent().unwrap_or(exe).to_string_lossy());
-    format!(r#"<?xml version="1.0" encoding="UTF-16"?>
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>Start CleanDock when this user signs in.</Description></RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{sid}</UserId></LogonTrigger></Triggers>
@@ -103,7 +126,8 @@ fn task_xml(sid: &str, exe: &Path) -> String {
     <Priority>5</Priority>
   </Settings>
   <Actions Context="User"><Exec><Command>{command}</Command><Arguments>--startup</Arguments><WorkingDirectory>{directory}</WorkingDirectory></Exec></Actions>
-</Task>"#)
+</Task>"#
+    )
 }
 
 fn register() -> Result<()> {
@@ -116,7 +140,10 @@ fn register() -> Result<()> {
         name.eq_ignore_ascii_case("debug") || name.eq_ignore_ascii_case("release")
     }) {
         if let Some(local) = dirs::data_local_dir() {
-            let installed = local.join("Programs").join("CleanDock").join("cleandock.exe");
+            let installed = local
+                .join("Programs")
+                .join("CleanDock")
+                .join("cleandock.exe");
             if installed.is_file() {
                 exe = installed;
             }
@@ -126,17 +153,25 @@ fn register() -> Result<()> {
     fs::create_dir_all(&dir)?;
     // UTF-16 with BOM is accepted by schtasks for non-ASCII Windows paths.
     let path = dir.join(format!("startup-{}.xml", std::process::id()));
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
     let result = (|| -> Result<()> {
         file.write_all(&[0xff, 0xfe])?;
-        let bytes: Vec<u8> = task_xml(&sid, &exe).encode_utf16()
-            .flat_map(u16::to_le_bytes).collect();
+        let bytes: Vec<u8> = task_xml(&sid, &exe)
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
         file.write_all(&bytes)?;
         drop(file);
         let path = path.to_str().context("Invalid startup XML path")?;
         let out = scheduler(&["/Create", "/TN", &task, "/XML", path, "/F"])?;
-        ensure!(out.status.success(), "Task Scheduler rejected registration: {}",
-            String::from_utf8_lossy(&out.stderr).trim());
+        ensure!(
+            out.status.success(),
+            "Task Scheduler rejected registration: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
         // Record the task only after Windows accepted it. Remove the old Run
         // entry last; a failed migration must not silently disable startup.
         if let Err(e) = fs::write(marker(), &task) {
@@ -157,7 +192,10 @@ fn unregister() -> Result<()> {
             // A task manually removed outside CleanDock is already absent.
             // Do not clear the marker if the existing task cannot be removed.
             let query = scheduler(&["/Query", "/TN", &task])?;
-            ensure!(!query.status.success(), "Windows could not remove the logon task");
+            ensure!(
+                !query.status.success(),
+                "Windows could not remove the logon task"
+            );
         }
         fs::remove_file(marker())?;
     }
@@ -166,7 +204,11 @@ fn unregister() -> Result<()> {
 
 pub fn set(on: bool) -> Result<()> {
     let _guard = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
-    if on { register() } else { unregister() }
+    if on {
+        register()
+    } else {
+        unregister()
+    }
 }
 
 /// Run migration off the UI thread. Fresh installations are registered by

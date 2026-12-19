@@ -69,8 +69,7 @@ pub(super) fn media_source_name(id: &str) -> Option<String> {
                 Ok(item) => item,
                 Err(_) => return None,
             };
-        item
-            .GetDisplayName(SIGDN_NORMALDISPLAY)
+        item.GetDisplayName(SIGDN_NORMALDISPLAY)
             .ok()
             .and_then(|name| {
                 let result = name.to_string().ok();
@@ -88,7 +87,8 @@ fn load(path: &Path, px: i32) -> Option<(usize, usize, Vec<u8>)> {
                 Ok(factory) => factory,
                 Err(_) => {
                     let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
-                    SHParseDisplayName(PCWSTR(w.as_ptr()), None::<&IBindCtx>, &mut pidl, 0, None).ok()?;
+                    SHParseDisplayName(PCWSTR(w.as_ptr()), None::<&IBindCtx>, &mut pidl, 0, None)
+                        .ok()?;
                     let factory: windows::core::Result<IShellItemImageFactory> =
                         SHCreateItemFromIDList(pidl);
                     CoTaskMemFree(Some(pidl as *const _));

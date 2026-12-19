@@ -32,15 +32,15 @@ use std::{
 use windows::{
     core::{Interface, Result, RuntimeType},
     Foundation::{AsyncOperationCompletedHandler, IAsyncInfo, IAsyncOperation, TypedEventHandler},
+    Graphics::Imaging::{
+        BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, BitmapTransform, ColorManagementMode,
+        ExifOrientationMode,
+    },
     Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session,
         GlobalSystemMediaTransportControlsSessionManager as Manager,
         GlobalSystemMediaTransportControlsSessionMediaProperties as Properties,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
-    },
-    Graphics::Imaging::{
-        BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, BitmapTransform,
-        ColorManagementMode, ExifOrientationMode,
     },
     Storage::Streams::IRandomAccessStream,
     Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
@@ -437,7 +437,8 @@ impl Worker {
             if self.identities.len() >= MAX_CACHED_IDENTITIES {
                 self.identities.clear();
             }
-            self.identities.insert(id.to_owned(), Identity::resolve(id.to_owned()));
+            self.identities
+                .insert(id.to_owned(), Identity::resolve(id.to_owned()));
         }
         self.identities[id].clone()
     }

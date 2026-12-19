@@ -981,13 +981,8 @@ mod tests {
     #[test]
     fn close_buttons_target_only_their_own_window_at_every_scale_and_page() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
-            let layout = Layout::new(
-                rect(0, 0, 1920, 1080),
-                rect(900, 960, 970, 1040),
-                12,
-                scale,
-            )
-            .unwrap();
+            let layout =
+                Layout::new(rect(0, 0, 1920, 1080), rect(900, 960, 970, 1040), 12, scale).unwrap();
             let windows = (1..=12)
                 .map(|hwnd| AppWindow {
                     hwnd,

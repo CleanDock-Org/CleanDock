@@ -9,7 +9,7 @@ use tokio::sync::broadcast::Sender;
 use windows::{
     core::{w, PCWSTR, PWSTR},
     Win32::{
-        Foundation::{HANDLE, ERROR_SUCCESS, ERROR_NO_MORE_ITEMS},
+        Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, HANDLE},
         System::{Com::*, Registry::*},
         UI::Shell::{Common::ITEMIDLIST, *},
         UI::WindowsAndMessaging::SW_SHOWNORMAL,
@@ -151,18 +151,27 @@ unsafe fn registered_apps(entries: &mut Vec<LauncherEntry>) {
                 let mut value = vec![0u16; 32768];
                 let mut bytes = (value.len() * 2) as u32;
                 if RegGetValueW(
-                    key, PCWSTR(subkey.as_ptr()), PCWSTR::null(),
+                    key,
+                    PCWSTR(subkey.as_ptr()),
+                    PCWSTR::null(),
                     RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
-                    None, Some(value.as_mut_ptr().cast()), Some(&mut bytes),
-                ) != ERROR_SUCCESS {
+                    None,
+                    Some(value.as_mut_ptr().cast()),
+                    Some(&mut bytes),
+                ) != ERROR_SUCCESS
+                {
                     continue;
                 }
                 let target = String::from_utf16_lossy(&value[..(bytes / 2) as usize]);
                 let target = PathBuf::from(target.trim_matches('\0').trim().trim_matches('"'));
                 if !target.is_absolute()
-                    || !target.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                    || !target
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
                     || !target.is_file()
-                    || entries.iter().any(|e| crate::types::key_of(&e.target) == crate::types::key_of(&target))
+                    || entries
+                        .iter()
+                        .any(|e| crate::types::key_of(&e.target) == crate::types::key_of(&target))
                 {
                     continue;
                 }
@@ -233,7 +242,10 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<()> {
                 }
             }
             registered_apps(&mut entries);
-            if !entries.iter().any(|e| e.name.eq_ignore_ascii_case("File Explorer")) {
+            if !entries
+                .iter()
+                .any(|e| e.name.eq_ignore_ascii_case("File Explorer"))
+            {
                 if let Some(root) = std::env::var_os("SystemRoot") {
                     let target = PathBuf::from(root).join("explorer.exe");
                     if target.is_file() {
@@ -246,7 +258,10 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<()> {
                 }
             }
             for system in system_entries() {
-                if let Some(existing) = entries.iter_mut().find(|e| e.name.eq_ignore_ascii_case(&system.name)) {
+                if let Some(existing) = entries
+                    .iter_mut()
+                    .find(|e| e.name.eq_ignore_ascii_case(&system.name))
+                {
                     if system.name == "Recycle Bin" {
                         *existing = system;
                     }
@@ -328,7 +343,13 @@ mod tests {
     #[test]
     fn packaged_apps_use_shell_parsing_names() {
         let id = "Vendor.Product_abc!App";
-        assert_eq!(parsing_name(Path::new(id)), wide(format!("shell:AppsFolder\\{id}")));
-        assert_eq!(parsing_name(Path::new("shell:RecycleBinFolder")), wide("shell:RecycleBinFolder"));
+        assert_eq!(
+            parsing_name(Path::new(id)),
+            wide(format!("shell:AppsFolder\\{id}"))
+        );
+        assert_eq!(
+            parsing_name(Path::new("shell:RecycleBinFolder")),
+            wide("shell:RecycleBinFolder")
+        );
     }
 }
