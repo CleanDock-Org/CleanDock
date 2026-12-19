@@ -24,6 +24,7 @@ pub mod menu;
 pub mod monitors;
 pub mod native_quick;
 pub mod net;
+pub mod notifications;
 pub mod power;
 pub mod preview;
 pub mod radios;
@@ -124,3 +125,4 @@ pub fn single_instance() -> bool {
         }
     }
 }
+pub mod dock_extras;

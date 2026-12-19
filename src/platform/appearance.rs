@@ -171,3 +171,164 @@ pub fn restore_foreground(dock: HWND, previous: isize) {
         }
     }
 }
+
+/// Read only the foreground application's visible bounds. Never resize or
+/// relocate another process's windows, and ignore the desktop and shell bars.
+pub fn foreground_bounds(own: HWND) -> Option<(RECT, bool)> {
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.0.is_null() || h == own || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || native_start_surface(h) {
+            return None;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == std::process::id() { return None; }
+        let mut class = [0u16; 128];
+        let len = GetClassNameW(h, &mut class).max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..len]);
+        if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") { return None; }
+        let mut r = RECT::default();
+        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut r as *mut RECT).cast(), std::mem::size_of::<RECT>() as u32).is_err() {
+            GetWindowRect(h, &mut r).ok()?;
+        }
+        (r.right > r.left && r.bottom > r.top).then(|| (r, IsZoomed(h).as_bool()))
+    }
+}
+
+// A narrow, separate non-activating native surface for Control Center only.
+// DWM system backdrop (Desktop Acrylic) is documented on Win11 22H2+.
+// Keeping it separate avoids applying DWM frame changes to the transparent
+// eframe renderer or the shell. Older builds and failed HRESULTs use tint.
+#[derive(Default)]
+pub struct AcrylicBackdrop {
+    hwnd: Option<HWND>,
+    active: bool,
+    unsupported: bool,
+    last: Option<(i32,i32,i32,i32,i32,bool)>,
+}
+
+unsafe extern "system" fn acrylic_wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        _ => DefWindowProcW(h,m,w,l),
+    }
+}
+
+impl AcrylicBackdrop {
+    pub fn active(&self) -> bool { self.active }
+
+    fn create() -> Option<HWND> {
+        use windows::{
+            core::w,
+            Win32::{
+                Graphics::Dwm::*,
+                System::LibraryLoader::GetModuleHandleW,
+                UI::Controls::MARGINS,
+            },
+        };
+        static CLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        unsafe {
+            if !DwmIsCompositionEnabled().ok()?.as_bool() { return None; }
+            let module = GetModuleHandleW(None).ok()?;
+            let instance = HINSTANCE(module.0);
+            let class = w!("CleanDock.ControlCenterAcrylic");
+            if !*CLASS.get_or_init(|| {
+                let wc = WNDCLASSW {
+                    hInstance: instance,
+                    lpszClassName: class,
+                    lpfnWndProc: Some(acrylic_wndproc),
+                    hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+                    ..Default::default()
+                };
+                RegisterClassW(&wc) != 0
+            }) { return None; }
+
+            // No owner: an owned window would always be above the dock.
+            // Begin hidden and disabled; never subscribe to input.
+            let h = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST,
+                class,w!("CleanDock Control Center backdrop"),WS_POPUP | WS_DISABLED,
+                0,0,1,1,None,None,instance,None
+            ).ok()?;
+            let margins = MARGINS{cxLeftWidth:-1,cxRightWidth:-1,cyTopHeight:-1,cyBottomHeight:-1};
+            let kind = DWMSBT_TRANSIENTWINDOW;
+            let accepted = DwmSetWindowAttribute(h,DWMWA_SYSTEMBACKDROP_TYPE,
+                (&kind as *const DWM_SYSTEMBACKDROP_TYPE).cast(),
+                std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32).is_ok()
+                && DwmExtendFrameIntoClientArea(h,&margins).is_ok();
+            if !accepted {
+                let _=DestroyWindow(h);
+                return None;
+            }
+            Some(h)
+        }
+    }
+
+    /// Show behind the existing native renderer, restricted to exactly the
+    /// popup bounds and matching the visual corner radius.
+    pub fn show(&mut self, dock: HWND, x:i32,y:i32,w:i32,h:i32,diameter:i32,light:bool) -> bool {
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute,DWMWA_USE_IMMERSIVE_DARK_MODE};
+        if self.unsupported || w<1 || h<1 {
+            self.hide();
+            return false;
+        }
+        if self.hwnd.is_none() {
+            self.hwnd=Self::create();
+            if self.hwnd.is_none() {
+                self.unsupported=true;
+                return false;
+            }
+        }
+        let Some(backdrop)=self.hwnd else {return false;};
+        let signature=(x,y,w,h,diameter,light);
+        // Never compete for z-order with another window. If the small surface
+        // is not immediately behind our renderer, fall back to tint.
+        if self.active && self.last==Some(signature) {
+            if unsafe {GetWindow(dock,GW_HWNDNEXT)}.ok()==Some(backdrop) {return true;}
+            self.hide();
+            self.unsupported=true;
+            return false;
+        }
+        // Hide before changing region/position so no old strip remains.
+        self.hide();
+        let dark = BOOL::from(!light);
+        let accepted=unsafe {
+            DwmSetWindowAttribute(backdrop,DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&dark as *const BOOL).cast(), std::mem::size_of::<BOOL>() as u32).is_ok()
+        };
+        let rounded=HitRegion{bounds:(0,0,w,h),diameter:diameter.clamp(0,w.min(h))};
+        if !accepted || !set_hit_regions(backdrop,&[rounded]) ||
+            unsafe {SetWindowPos(backdrop,dock,x,y,w,h,SWP_NOACTIVATE | SWP_SHOWWINDOW)}.is_err()
+            || unsafe {GetWindow(dock,GW_HWNDNEXT)}.ok()!=Some(backdrop) {
+            self.hide();
+            self.unsupported=true;
+            return false;
+        }
+        self.active=true;
+        self.last=Some(signature);
+        true
+    }
+
+    pub fn hide(&mut self) {
+        if let Some(h)=self.hwnd {
+            // Hide also on error paths even if the active flag was never set.
+            if self.active || unsafe {IsWindowVisible(h).as_bool()} {
+                unsafe { let _=ShowWindow(h,SW_HIDE); }
+            }
+        }
+        self.active=false;
+        self.last=None;
+    }
+}
+
+impl Drop for AcrylicBackdrop {
+    fn drop(&mut self) {
+        self.hide();
+        if let Some(h)=self.hwnd.take() {
+            unsafe {let _=DestroyWindow(h);}
+        }
+    }
+}

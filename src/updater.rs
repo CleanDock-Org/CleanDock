@@ -128,6 +128,8 @@ fn latest_metadata() -> Result<serde_json::Value> {
 }
 
 /// The compiled repository is supplied by release CI or the local build script.
+// Used by the separately compiled downloader binary; the dock uses check().
+#[allow(dead_code)]
 pub fn latest() -> Result<Release> {
     parse_release(&latest_metadata()?)
 }

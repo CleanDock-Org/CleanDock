@@ -57,11 +57,21 @@ struct Layout {
     scale: f32,
 }
 impl Layout {
+    #[cfg(test)]
     fn new(bounds: RECT, anchor: RECT, count: usize, scale: f32) -> Option<Self> {
+        Self::for_edge(bounds, anchor, count, scale, crate::settings::DockEdge::Bottom)
+    }
+
+    fn for_edge(bounds: RECT, anchor: RECT, count: usize, scale: f32, edge: crate::settings::DockEdge) -> Option<Self> {
+        use crate::settings::DockEdge;
         let px = |n: f32| (n * scale).round().max(1.) as i32;
         let margin = px(8.);
         let gap = px(10.);
-        let usable_w = width(bounds) - 2 * margin;
+        let usable_w = match edge {
+            DockEdge::Left => bounds.right - anchor.right - margin - gap,
+            DockEdge::Right => anchor.left - bounds.left - margin - gap,
+            _ => width(bounds) - 2 * margin,
+        };
         let usable_h = height(bounds) - 2 * margin;
         if count == 0 || usable_w < px(120.) || usable_h < px(80.) {
             return None;
@@ -77,7 +87,7 @@ impl Layout {
         let below = bounds.bottom - anchor.bottom - margin - gap;
         let wanted = px(196.) + pad * 2 + footer;
         let use_above = above >= wanted || above >= below;
-        let available = if use_above { above } else { below };
+        let available = if edge.vertical() { usable_h } else if use_above { above } else { below };
         let card_h = (available - pad * 2 - footer).min(px(196.));
         let title_h = px(34.);
         if card_h < title_h + px(24.) {
@@ -85,12 +95,15 @@ impl Layout {
         }
         let w = pad * 2 + per_page as i32 * card_w + (per_page as i32 - 1) * gap;
         let h = pad * 2 + card_h + footer;
-        let x = ((anchor.left + anchor.right - w) / 2)
-            .clamp(bounds.left + margin, bounds.right - margin - w);
-        let y = if use_above {
-            anchor.top - gap - h
-        } else {
-            anchor.bottom + gap
+        let (x, y) = match edge {
+            DockEdge::Left | DockEdge::Right => (
+                if edge == DockEdge::Left { anchor.right + gap } else { anchor.left - gap - w },
+                ((anchor.top + anchor.bottom - h) / 2).clamp(bounds.top + margin, bounds.bottom - margin - h),
+            ),
+            _ => (
+                ((anchor.left + anchor.right - w) / 2).clamp(bounds.left + margin, bounds.right - margin - w),
+                if use_above { anchor.top - gap - h } else { anchor.bottom + gap },
+            ),
         };
         let mut cards = Vec::with_capacity(per_page);
         let mut images = Vec::with_capacity(per_page);
@@ -529,6 +542,7 @@ pub struct Target<'a> {
     pub windows: &'a [AppWindow],
     pub icon: RECT,
     pub anchor: RECT,
+    pub edge: crate::settings::DockEdge,
 }
 
 pub struct Preview {
@@ -736,7 +750,7 @@ impl Preview {
                     return true;
                 }
                 self.hide();
-                let opened = Layout::new(bounds, target.anchor, target.windows.len(), scale)
+                let opened = Layout::for_edge(bounds, target.anchor, target.windows.len(), scale, target.edge)
                     .is_some_and(|layout| {
                         self.show(dock, target.key, target.windows.to_vec(), layout, 0, light)
                     });
@@ -814,7 +828,7 @@ impl Preview {
                         )
                     };
                     if reflow {
-                        let Some(next) = Layout::new(bounds, target.anchor, windows.len(), scale)
+                        let Some(next) = Layout::for_edge(bounds, target.anchor, windows.len(), scale, target.edge)
                         else {
                             self.hide();
                             return false;
@@ -876,7 +890,7 @@ impl Preview {
             .as_ref()
             .is_some_and(|(_, started)| now.duration_since(*started) >= HOVER_DELAY)
         {
-            let opened = Layout::new(bounds, target.anchor, target.windows.len(), scale)
+            let opened = Layout::for_edge(bounds, target.anchor, target.windows.len(), scale, target.edge)
                 .is_some_and(|layout| {
                     self.show(dock, target.key, target.windows.to_vec(), layout, 0, light)
                 });
@@ -921,6 +935,19 @@ mod tests {
     }
 
     #[test]
+    fn vertical_dock_previews_open_inward() {
+        use crate::settings::DockEdge;
+        let screen = rect(-1920, 0, 0, 1080);
+        for (edge, anchor) in [(DockEdge::Left, rect(-1914, 500, -1830, 580)),
+                               (DockEdge::Right, rect(-90, 500, -6, 580))] {
+            let l = Layout::for_edge(screen, anchor, 6, 1.25, edge).unwrap();
+            assert!(l.popup.left >= screen.left && l.popup.right <= screen.right);
+            assert!(l.popup.top >= screen.top && l.popup.bottom <= screen.bottom);
+            assert!(l.popup.left > anchor.right || l.popup.right < anchor.left);
+        }
+    }
+
+    #[test]
     fn many_windows_are_paginated_with_distinct_click_targets() {
         let layout = Layout::new(rect(0, 0, 800, 600), rect(400, 520, 470, 580), 11, 1.).unwrap();
         assert!(layout.pages > 1);
@@ -930,6 +957,7 @@ mod tests {
                 hwnd: n,
                 title: format!("Window {n}"),
                 exe: "test.exe".into(),
+                app_id: None,
                 minimized: false,
             })
             .collect();
@@ -969,6 +997,7 @@ mod tests {
                 hwnd,
                 title: format!("Window {hwnd}"),
                 exe: "test.exe".into(),
+                app_id: None,
                 minimized: false,
             })
             .collect();
@@ -1001,6 +1030,7 @@ mod tests {
                 hwnd,
                 title: format!("Window {hwnd}"),
                 exe: "test.exe".into(),
+                app_id: None,
                 minimized: hwnd == 200,
             })
             .collect();
@@ -1041,6 +1071,7 @@ mod tests {
                     hwnd,
                     title: format!("Window {hwnd}"),
                     exe: "test.exe".into(),
+                app_id: None,
                     minimized: hwnd % 2 == 0,
                 })
                 .collect::<Vec<_>>();

@@ -5,6 +5,7 @@ compile_error!("CleanDock targets Windows only (build with --target x86_64-pc-wi
 mod app;
 mod bus;
 mod controls;
+mod dock_features;
 mod file_search;
 mod geometry;
 mod platform;
@@ -91,7 +92,9 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     platform::maintenance::register()?;
-    let recovery = platform::taskbar::recover(); // undo a previous crash that left the taskbar hidden
+    let logon_start = has_flag("--startup");
+    let deferred_recovery = logon_start && platform::taskbar::shell_handle().is_none();
+    let recovery = if deferred_recovery { Ok(()) } else { platform::taskbar::recover() }; // undo previous crash
     if let Err(e) = &recovery {
         tracing::warn!("Taskbar recovery incomplete: {e}");
     }
@@ -120,10 +123,21 @@ fn main() -> anyhow::Result<()> {
     // Receivers must exist before any worker can publish its initial state.
     let rx = bus.subscribe();
 
-    let settings = Settings::load();
-    persist(&settings);
-    // Don't delay the first dock frame waiting for Explorer. The UI retries
-    // replacement when the taskbar becomes available, preserving saved mode.
+    let safe_mode=has_flag("--safe-mode");
+    let mut settings = Settings::load();
+    if safe_mode {
+        settings.mode=settings::Mode::Floating;
+        settings.avoid_window_overlap=false; settings.intelligent_hide=false; settings.fullscreen_hide=false;
+        settings.animations=false; settings.auto_check_updates=false; settings.show_notification_badges=false;
+        settings.show_recent_apps=false; settings.show_minimized_windows=false; settings.show_recycle_bin=false;
+        settings.folder_stacks=false; settings.spring_loaded_folders=false; settings.show_media=false;
+        settings.compact_rendering=false;
+    }
+    // Saving can flush to disk; defer it off the logon critical path.
+    // Existing files are written by the app on changes and clean exit.
+    if !logon_start && !safe_mode { persist(&settings); }
+    // Start the catalogue and system workers while Explorer initializes.
+    // No fixed post-logon delay, nor any administrator-only startup action.
     let migration_tx = bus.sender();
     let _ = std::thread::Builder::new()
         .name("cleandock-startup-migration".into())
@@ -159,6 +173,14 @@ fn main() -> anyhow::Result<()> {
     let launcher_tx = platform::launcher::spawn(tx.clone());
     let file_search_tx = platform::file_search::spawn(tx.clone());
 
+    if logon_start {
+        platform::autostart::wait_for_explorer();
+        if deferred_recovery && platform::taskbar::shell_handle().is_some() {
+            if let Err(e) = platform::taskbar::recover() {
+                let _ = tx.send(Event::Notice(format!("Taskbar recovery incomplete: {e}")));
+            }
+        }
+    }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_decorations(false)
@@ -179,6 +201,7 @@ fn main() -> anyhow::Result<()> {
                 bus,
                 rx,
                 settings,
+                safe_mode,
                 icon_tx,
                 audio_tx,
                 radio_tx,

@@ -557,5 +557,3 @@ git commit -m "Improve CleanDock and update release notes"
 **CleanDock — a cleaner Windows desktop.**
 
 [Official website](https://cleandock-web.web.app) · [Download](https://github.com/Aidenthebest6789/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/Aidenthebest6789/CleanDock)
-
-</div>

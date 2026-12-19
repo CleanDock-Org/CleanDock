@@ -82,3 +82,16 @@ Save your previous Windows taskbar auto-hide preference before testing.
 - [ ] Open and close the pinned gear, find CleanDock Settings in launcher search, and press Enter. Verify the tile remains pinned after resetting appearance, moving the dock and upgrading from earlier preferences.
 - [ ] Verify the Windows logo opens the custom launcher and Windows-key replacement follows the existing opt-in setting. 
 - [ ] Test missing stable public release and inaccessible repository; verify the update screen gives an actionable message and does not falsely claim the app is up to date.
+## Smart dock & desktop features (schema 5)
+- Start with existing schema-4 config (including old edge reservation). Verify smart hide is default and the maximized app reaches the screen edge without a CleanDock-sized band.
+- On all four dock edges and on displays with differing DPI, maximize an app, move the cursor to the dock footprint at the edge, wait for reveal, then leave. Confirm the empty dock region does not intercept clicks. A fullscreen app should hide the dock; opening the custom launcher explicitly should reveal it.
+- Enable full-edge reservation separately, then move through the four edges and two monitors. Verify the previous edge is released. Disable reservation: all CleanDock-reserved space must disappear immediately.
+- Drag a folder onto the dock and open both stack layouts. Open a subfolder, then return to its parent. Test unavailable folders and an empty folder. File dragging must not silently move or delete files.
+- Enable recent apps and minimized windows; verify unique entries, activation, and disabling the features removes the extra entries. Test multiple-window picker and double-click minimize.
+- Open Recycle Bin. Cancel the Windows empty-bin confirmation; only confirm if using disposable test files.
+- Type `2*(3+4)` and `1 in to cm` in launcher. Check copy, quick commands and recent shortcuts.
+- Generate actual Windows notification toasts and app attention requests. Verify count vs ! indicators, red badge animation, click count, clear, per-app mute, quiet mode and in-session history.
+- Toggle all appearance features, reduced motion and battery saver. Test dock on legacy and glass styles.
+- Export and import settings; verify replacement mode is not enabled by the import. Switch monitors and verify remembered positions.
+- Test Ctrl+Alt+Shift+D (if available) in replacement mode; native taskbar and work area should restore immediately. Exit and launch with `cargo run -- --safe-mode`; changes in that session should not persist.
+- Exit and restart Explorer, then verify replacement mode recovery and startup. Recheck with default taskbar configured in auto-hide.

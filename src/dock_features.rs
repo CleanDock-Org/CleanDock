@@ -1,0 +1,164 @@
+//! Pure dock behavior helpers. No global window manipulation.
+use crate::settings::DockEdge;
+use eframe::egui::{Pos2, Rect};
+use std::time::{Duration, Instant};
+
+/// Smart concealment uses the actual dock footprint, not the full display edge.
+/// A revealed dock stays up while the pointer is inside it or an explicit
+/// launcher/popup is active. Fullscreen windows win unless the user opens a panel.
+#[derive(Default)]
+pub struct Visibility {
+    pub hidden: bool,
+    reveal_since: Option<Instant>,
+    hide_since: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+pub struct VisibilityInput {
+    pub overlap: bool,
+    pub fullscreen: bool,
+    pub at_edge: bool,
+    pub inside: bool,
+    pub hold_open: bool,
+    pub reveal_delay: Duration,
+    pub hide_delay: Duration,
+}
+impl Visibility {
+    pub fn update(&mut self, i: VisibilityInput, now: Instant) -> bool {
+        let old = self.hidden;
+        if i.hold_open || (!i.overlap && !i.fullscreen) {
+            self.hidden = false;
+            self.reveal_since = None;
+            self.hide_since = None;
+        } else if i.fullscreen {
+            self.hidden = true;
+            self.reveal_since = None;
+            self.hide_since = None;
+        } else if self.hidden {
+            self.hide_since = None;
+            if i.at_edge {
+                let since = *self.reveal_since.get_or_insert(now);
+                if now.saturating_duration_since(since) >= i.reveal_delay {
+                    self.hidden = false;
+                    self.reveal_since = None;
+                }
+            } else {
+                self.reveal_since = None;
+            }
+        } else {
+            self.reveal_since = None;
+            if i.inside || i.at_edge {
+                self.hide_since = None;
+            } else {
+                let since = *self.hide_since.get_or_insert(now);
+                if now.saturating_duration_since(since) >= i.hide_delay {
+                    self.hidden = true;
+                    self.hide_since = None;
+                }
+            }
+        }
+        old != self.hidden
+    }
+}
+
+pub fn reveal_edge(screen: Rect, dock: Rect, edge: DockEdge, cursor: Pos2) -> bool {
+    if !screen.expand(1.0).contains(cursor) { return false; }
+    match edge {
+        DockEdge::Bottom => cursor.y >= screen.bottom()-3. && cursor.x >= dock.left()-12. && cursor.x <= dock.right()+12.,
+        DockEdge::Top => cursor.y <= screen.top()+3. && cursor.x >= dock.left()-12. && cursor.x <= dock.right()+12.,
+        DockEdge::Left => cursor.x <= screen.left()+3. && cursor.y >= dock.top()-12. && cursor.y <= dock.bottom()+12.,
+        DockEdge::Right => cursor.x >= screen.right()-3. && cursor.y >= dock.top()-12. && cursor.y <= dock.bottom()+12.,
+    }
+}
+
+// Bounded arithmetic parser for launcher search; no scripting or evaluation of
+// executable code. A conversion must use explicit supported unit names.
+pub fn quick_result(query: &str) -> Option<String> {
+    let query = query.trim();
+    if query.len() > 128 || query.is_empty() { return None; }
+    let parts: Vec<_> = query.split_whitespace().collect();
+    if parts.len() == 4 && matches!(parts[2].to_ascii_lowercase().as_str(), "to" | "in") {
+        let value: f64 = parts[0].parse().ok()?;
+        let from = parts[1].to_ascii_lowercase();
+        let to = parts[3].to_ascii_lowercase();
+        let (value, dim) = match from.as_str() {
+            "mm" => (value/1000.,0), "cm" => (value/100.,0), "m" => (value,0),
+            "km" => (value*1000.,0), "in" => (value*0.0254,0), "ft" => (value*0.3048,0),
+            "mi" => (value*1609.344,0), "kg" => (value,1), "g" => (value/1000.,1),
+            "lb" => (value*0.45359237,1), "oz" => (value*0.028349523125,1),
+            "c" | "°c" => (value,2), "f" | "°f" => ((value-32.)*5./9.,2),
+            _ => return None,
+        };
+        let (n, dest) = match to.as_str() {
+            "mm" => (value*1000.,0), "cm" => (value*100.,0), "m" => (value,0),
+            "km" => (value/1000.,0), "in" => (value/0.0254,0), "ft" => (value/0.3048,0),
+            "mi" => (value/1609.344,0), "kg" => (value,1), "g" => (value*1000.,1),
+            "lb" => (value/0.45359237,1), "oz" => (value/0.028349523125,1),
+            "c" | "°c" => (value,2), "f" | "°f" => (value*9./5.+32.,2),
+            _ => return None,
+        };
+        return (dim == dest && n.is_finite()).then(|| format!("{} {}", format_number(n), parts[3]));
+    }
+    if !query.bytes().any(|c| b"+-*/()".contains(&c)) { return None; }
+    let mut p = Parser { bytes: query.as_bytes(), pos: 0 };
+    let n = p.expression(0)?;
+    p.space();
+    (p.pos == p.bytes.len() && n.is_finite()).then(|| format_number(n))
+}
+fn format_number(n: f64) -> String {
+    let s = format!("{n:.8}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+struct Parser<'a> { bytes: &'a [u8], pos: usize }
+impl Parser<'_> {
+    fn space(&mut self) { while self.bytes.get(self.pos).is_some_and(|b| b.is_ascii_whitespace()) { self.pos += 1; } }
+    fn take(&mut self, ch: u8) -> bool { self.space(); if self.bytes.get(self.pos)==Some(&ch) { self.pos+=1; true } else { false } }
+    fn expression(&mut self, depth: u8) -> Option<f64> {
+        if depth > 16 { return None; }
+        let mut n = self.term(depth)?;
+        loop { if self.take(b'+') { n += self.term(depth)?; } else if self.take(b'-') { n -= self.term(depth)?; } else { return Some(n); } }
+    }
+    fn term(&mut self, depth: u8) -> Option<f64> {
+        let mut n = self.factor(depth)?;
+        loop { if self.take(b'*') { n *= self.factor(depth)?; } else if self.take(b'/') { let d = self.factor(depth)?; if d == 0. { return None; } n /= d; } else { return Some(n); } }
+    }
+    fn factor(&mut self, depth: u8) -> Option<f64> {
+        if depth > 16 { return None; }
+        if self.take(b'-') { return Some(-self.factor(depth+1)?); }
+        if self.take(b'+') { return self.factor(depth+1); }
+        if self.take(b'(') { let n = self.expression(depth+1)?; return self.take(b')').then_some(n); }
+        self.space();
+        let start = self.pos;
+        while self.bytes.get(self.pos).is_some_and(|b| b.is_ascii_digit() || *b == b'.') { self.pos += 1; }
+        std::str::from_utf8(&self.bytes[start..self.pos]).ok()?.parse().ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hide_reveal_and_fullscreen() {
+        let now = Instant::now(); let mut v = Visibility::default();
+        let mut i = VisibilityInput { overlap: true, fullscreen: false, at_edge: false, inside: false, hold_open: false,
+            reveal_delay: Duration::from_millis(100), hide_delay: Duration::from_millis(100) };
+        assert!(!v.update(i, now));
+        assert!(v.update(i, now+Duration::from_millis(100)) && v.hidden);
+        i.at_edge = true;
+        v.update(i, now+Duration::from_millis(110));
+        assert!(v.update(i, now+Duration::from_millis(220)) && !v.hidden);
+        i.fullscreen = true; assert!(v.update(i, now+Duration::from_millis(230)) && v.hidden);
+        i.hold_open = true; assert!(v.update(i, now+Duration::from_millis(240)) && !v.hidden);
+        i.hold_open = false; i.fullscreen=false; i.overlap=false;
+        v.update(i, now+Duration::from_millis(250)); assert!(!v.hidden);
+    }
+    #[test]
+    fn bounded_calculator_and_units() {
+        assert_eq!(quick_result("2*(3+4)").as_deref(),Some("14"));
+        assert_eq!(quick_result("32 f to c").as_deref(),Some("0 c"));
+        assert_eq!(quick_result("1 in to cm").as_deref(),Some("2.54 cm"));
+        assert_eq!(quick_result("1/0"),None);
+        assert_eq!(quick_result("1 kg to m"),None);
+        assert_eq!(quick_result("cmd /c dir"),None);
+    }
+}

@@ -220,6 +220,7 @@ struct EnumContext {
     windows: Vec<AppWindow>,
     handles: HashSet<isize>,
     process_paths: HashMap<u32, Option<PathBuf>>,
+    process_app_ids: HashMap<u32, Option<String>>,
 }
 
 // ============================================================
@@ -232,6 +233,7 @@ fn enumerate(own_pid: u32) -> Snapshot {
         windows: Vec::new(),
         handles: HashSet::new(),
         process_paths: HashMap::new(),
+        process_app_ids: HashMap::new(),
     };
 
     unsafe {
@@ -312,6 +314,23 @@ unsafe fn executable_path(pid: u32) -> Option<PathBuf> {
     )))
 }
 
+// Documented Win32 package query; classic applications without an application
+// ID simply return no result. No elevated process rights are requested.
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetApplicationUserModelId(process: HANDLE, length: *mut u32, id: PWSTR) -> i32;
+}
+unsafe fn application_id(pid: u32) -> Option<String> {
+    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+    let mut buffer = [0u16; 512];
+    let mut length = buffer.len() as u32;
+    let result = GetApplicationUserModelId(process, &mut length, PWSTR(buffer.as_mut_ptr()));
+    let _ = CloseHandle(process);
+    if result != 0 || length < 2 || length as usize > buffer.len() { return None; }
+    let value = String::from_utf16_lossy(&buffer[..length as usize-1]).to_lowercase();
+    (!value.is_empty()).then_some(value)
+}
+
 // ============================================================
 // UWP / APPLICATION FRAME DETECTION
 // ============================================================
@@ -354,6 +373,22 @@ unsafe fn resolve_application_pid(hwnd: HWND, frame_pid: u32) -> u32 {
     );
 
     context.discovered_pid.unwrap_or(frame_pid)
+}
+
+/// Resolves a shell attention event to the same executable identity used by
+/// the dock window list. No process memory or window contents are read.
+pub(super) fn attention_key(hwnd: HWND) -> Option<String> {
+    unsafe {
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() { return None; }
+        let root = GetAncestor(hwnd, GA_ROOT);
+        let hwnd = if root.0.is_null() { hwnd } else { root };
+        let class = window_class(hwnd);
+        if is_shell_class(&class) { return None; }
+        let mut pid = process_id(hwnd);
+        if class == "ApplicationFrameWindow" { pid = resolve_application_pid(hwnd, pid); }
+        if pid == 0 || pid == std::process::id() { return None; }
+        executable_path(pid).map(|path| key_of(&path))
+    }
 }
 
 // ============================================================
@@ -517,10 +552,12 @@ unsafe extern "system" fn enum_window_callback(hwnd: HWND, parameter: LPARAM) ->
 
     let minimized = IsIconic(hwnd).as_bool();
 
+    let app_id = context.process_app_ids.entry(pid).or_insert_with(|| application_id(pid)).clone();
     context.windows.push(AppWindow {
         hwnd: handle,
         title,
         exe,
+        app_id,
         minimized,
     });
 

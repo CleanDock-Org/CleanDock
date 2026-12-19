@@ -25,6 +25,8 @@ pub struct AppWindow {
 
     /// Full executable path.
     pub exe: PathBuf,
+    /// Windows package/application identity, if exposed.
+    pub app_id: Option<String>,
 
     /// Whether the window is minimized.
     pub minimized: bool,

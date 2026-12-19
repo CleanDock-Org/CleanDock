@@ -68,6 +68,9 @@ features = [
   "Storage_Streams",
   "Foundation",
   "Foundation_Collections",
+  "ApplicationModel",
+  "UI_Notifications",
+  "UI_Notifications_Management",
 ]
 
 [profile.release]

@@ -4,10 +4,11 @@
 //! Threading model:
 //! * `register` must be called on a thread that pumps messages (the UI thread),
 //!   because the host window is created there and receives appbar callbacks.
-//! * `reserve_bottom` and `unregister` may be called from any thread.
+//! * `reserve_edge` and `unregister` may be called from any thread.
 //! * No lock in this module is ever held across a Win32 call. Several of those
 //!   calls (`SetWindowPos`, `SHAppBarMessage`) can synchronously re-enter the
 //!   host's window procedure, so holding a lock would risk a deadlock.
+use crate::settings::DockEdge;
 use std::sync::{
     atomic::{AtomicBool, AtomicIsize, Ordering},
     Mutex, MutexGuard, Once, PoisonError,
@@ -34,7 +35,7 @@ type Edges = (i32, i32, i32, i32);
 #[derive(Default)]
 struct State {
     /// Monitor rectangle and strip height requested by the caller.
-    desired: Option<(RECT, i32)>,
+    desired: Option<(RECT, i32, DockEdge)>,
     /// Last rectangle successfully handed to `ABM_SETPOS`.
     applied: Option<Edges>,
 }
@@ -74,7 +75,7 @@ fn is_current(h: HWND) -> bool {
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
-        CALLBACK if w.0 as u32 == ABN_POSCHANGED => {
+        CALLBACK if w.0 as u32 == ABN_POSCHANGED && is_current(h) => {
             // Coalesce: only queue a re-apply if one isn't already pending.
             if !REPOSITION_QUEUED.swap(true, Ordering::AcqRel)
                 && PostMessageW(h, REPOSITION, WPARAM(0), LPARAM(0)).is_err()
@@ -83,11 +84,11 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             }
             LRESULT(0)
         }
-        REPOSITION => {
+        REPOSITION if is_current(h) => {
             // Clear first so a change arriving mid-apply queues another pass.
             REPOSITION_QUEUED.store(false, Ordering::Release);
-            if is_current(h) {
-                let _ = apply(h);
+            if is_current(h) && !apply(h) {
+                state().applied = None;
             }
             LRESULT(0)
         }
@@ -110,7 +111,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 
 /// Creates the invisible appbar host and registers it with the shell.
 /// Returns `true` if a host is (or already was) registered.
-pub fn register(_dock: HWND) -> bool {
+pub fn register(monitor: RECT) -> bool {
     if REG.load(Ordering::Acquire) != 0 {
         return true;
     }
@@ -138,8 +139,8 @@ pub fn register(_dock: HWND) -> bool {
             class,
             w!("CleanDock work area"),
             WS_POPUP,
-            0,
-            0,
+            monitor.left,
+            monitor.top,
             1,
             1,
             None,
@@ -163,18 +164,33 @@ pub fn register(_dock: HWND) -> bool {
     }
 }
 
+fn fit_strip(r: &mut RECT, thickness: i32, edge: DockEdge) {
+    match edge {
+        DockEdge::Top => r.bottom = r.top + thickness,
+        DockEdge::Bottom => r.top = r.bottom - thickness,
+        DockEdge::Left => r.right = r.left + thickness,
+        DockEdge::Right => r.left = r.right - thickness,
+    }
+}
+
 /// Negotiates the strip with the shell and moves the host window onto it.
 fn apply(h: HWND) -> bool {
-    let Some((monitor, height)) = state().desired else {
+    let Some((monitor, thickness, edge)) = state().desired else {
         return false;
     };
     let mut a = data(h);
+    a.uEdge = match edge {
+        DockEdge::Top => ABE_TOP, DockEdge::Bottom => ABE_BOTTOM,
+        DockEdge::Left => ABE_LEFT, DockEdge::Right => ABE_RIGHT,
+    };
     a.rc = monitor;
-    a.rc.top = a.rc.bottom - height;
+    fit_strip(&mut a.rc, thickness, edge);
     unsafe {
-        // Let the shell adjust for other appbars, then restore our height.
         SHAppBarMessage(ABM_QUERYPOS, &mut a);
-        a.rc.top = a.rc.bottom - height;
+        fit_strip(&mut a.rc, thickness, edge);
+        if a.rc.left < monitor.left || a.rc.top < monitor.top ||
+           a.rc.right > monitor.right || a.rc.bottom > monitor.bottom ||
+           a.rc.left >= a.rc.right || a.rc.top >= a.rc.bottom { return false; }
 
         if state().applied == Some(edges(&a.rc)) {
             return true;
@@ -187,9 +203,11 @@ fn apply(h: HWND) -> bool {
         if !is_current(h) {
             return false;
         }
+        if a.rc.left < monitor.left || a.rc.top < monitor.top
+            || a.rc.right > monitor.right || a.rc.bottom > monitor.bottom
+            || a.rc.left >= a.rc.right || a.rc.top >= a.rc.bottom { return false; }
         let r = edges(&a.rc);
-        state().applied = Some(r);
-        let _ = SetWindowPos(
+        let positioned = SetWindowPos(
             h,
             None,
             r.0,
@@ -197,22 +215,27 @@ fn apply(h: HWND) -> bool {
             r.2 - r.0,
             r.3 - r.1,
             SWP_NOACTIVATE | SWP_NOZORDER,
-        );
-        true
+        ).is_ok();
+        if positioned { state().applied = Some(r); }
+        positioned
     }
 }
 
-/// Reserves a strip of `height` pixels along the bottom of `monitor`.
+/// Reserves a strip of `thickness` pixels along the selected edge of `monitor`.
 /// Returns `false` if no host is registered or the shell rejected the request.
-pub fn reserve_bottom(_dock: HWND, monitor: RECT, height: i32) -> bool {
+pub fn reserve_edge(monitor: RECT, thickness: i32, edge: DockEdge) -> bool {
     let h = REG.load(Ordering::Acquire);
-    if h == 0 {
-        return false;
-    }
-    // A strip can't be negative or taller than the monitor itself.
-    let height = height.clamp(0, (monitor.bottom - monitor.top).max(0));
-    state().desired = Some((monitor, height));
+    if h == 0 { return false; }
+    let extent = if edge.vertical() { monitor.right - monitor.left } else { monitor.bottom - monitor.top };
+    if thickness <= 0 || thickness >= extent / 2 { return false; }
+    state().desired = Some((monitor, thickness, edge));
     apply(HWND(h as *mut _))
+}
+
+/// Shell-negotiated physical strip. Use its outer edge to avoid native appbars.
+pub fn reserved_rect() -> Option<RECT> {
+    let (left, top, right, bottom) = state().applied?;
+    Some(RECT { left, top, right, bottom })
 }
 
 /// Releases the reservation and tears down the host window.
@@ -231,4 +254,31 @@ pub fn unregister() {
     }
     REPOSITION_QUEUED.store(false, Ordering::Release);
     *state() = State::default();
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn appbar_strip_stays_on_requested_monitor_and_edge() {
+        let displays = [
+            RECT { left: -2560, top: -200, right: 0, bottom: 1240 },
+            RECT { left: 0, top: 0, right: 1920, bottom: 1080 },
+        ];
+        for monitor in displays {
+            for edge in DockEdge::ALL {
+                let mut strip = monitor;
+                fit_strip(&mut strip, 91, edge);
+                assert!(strip.left >= monitor.left && strip.right <= monitor.right);
+                assert!(strip.top >= monitor.top && strip.bottom <= monitor.bottom);
+                match edge {
+                    DockEdge::Left => { assert_eq!(strip.left, monitor.left); assert_eq!(strip.right-strip.left,91); }
+                    DockEdge::Right => { assert_eq!(strip.right, monitor.right); assert_eq!(strip.right-strip.left,91); }
+                    DockEdge::Top => { assert_eq!(strip.top, monitor.top); assert_eq!(strip.bottom-strip.top,91); }
+                    DockEdge::Bottom => { assert_eq!(strip.bottom, monitor.bottom); assert_eq!(strip.bottom-strip.top,91); }
+                }
+            }
+        }
+    }
 }

@@ -15,7 +15,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// Version assumed for a file that has no `version` key at all, i.e. one
 /// written before versioning existed. Without this, serde would fill the gap
@@ -107,6 +107,33 @@ pub enum DockStyle {
     #[default]
     Modern,
     Classic,
+    Retro,
+    Glass,
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum IndicatorStyle { #[default] Automatic, Dots, Bars, Glow, None }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct DisplayProfile { pub device: String, pub edge: DockEdge, pub x: f32, pub y: f32 }
+
+
+/// Physical monitor edge for the dock; positions along that edge remain draggable.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum DockEdge {
+    Top,
+    #[default]
+    Bottom,
+    Left,
+    Right,
+}
+impl DockEdge {
+    pub const ALL: [Self; 4] = [Self::Top, Self::Bottom, Self::Left, Self::Right];
+    pub fn label(self) -> &'static str {
+        match self { Self::Top => "Top", Self::Bottom => "Bottom", Self::Left => "Left", Self::Right => "Right" }
+    }
+    pub fn vertical(self) -> bool { matches!(self, Self::Left | Self::Right) }
+    pub fn anchor(self, along: f32) -> (f32, f32) {
+        match self { Self::Top => (along, 0.0), Self::Bottom => (along, 1.0), Self::Left => (0.0, along), Self::Right => (1.0, along) }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -135,6 +162,8 @@ pub struct Settings {
     #[serde(serialize_with = "short_f32")]
     pub magnification: f32,
     pub monitor: usize,
+    /// Stable display identity; index remains a fallback for old settings.
+    pub monitor_device: String,
     #[serde(serialize_with = "short_f32")]
     pub dock_x: f32,
     #[serde(serialize_with = "short_f32")]
@@ -142,11 +171,49 @@ pub struct Settings {
     pub theme: Theme,
     pub opacity: u8,
     pub liquid_glass: bool,
+    pub control_center_blur: bool,
     pub dock_style: DockStyle,
     pub classic_reflections: bool,
     pub launch_bounce: bool,
     pub live_previews: bool,
-    pub reserve_space: bool,
+    pub reserve_space: bool, // legacy preference
+    pub avoid_window_overlap: bool,
+    pub intelligent_hide: bool,
+    pub fullscreen_hide: bool,
+    pub hide_delay_ms: u32,
+    pub reveal_delay_ms: u32,
+    pub animation_speed: f32,
+    pub reduced_motion: bool,
+    pub battery_saver_mode: bool,
+    pub adaptive_glass: bool,
+    pub custom_tint: bool,
+    pub tint: [u8; 3],
+    pub indicator_style: IndicatorStyle,
+    pub notification_bounce: bool,
+    pub notification_history: bool,
+    pub custom_notification_center: bool,
+    pub notification_bounce_secs: u8,
+    pub do_not_disturb: bool,
+    pub muted_apps: Vec<String>,
+    pub show_recent_apps: bool,
+    pub recent_apps: Vec<PinnedApp>,
+    pub folder_stacks: bool,
+    pub folder_stack_list: bool,
+    pub spring_loaded_folders: bool,
+    pub show_recycle_bin: bool,
+    pub show_minimized_windows: bool,
+    pub show_separators: bool,
+    pub task_view_button: bool,
+    pub application_overview: bool,
+    pub double_click_minimize: bool,
+    pub minimize_feedback: bool,
+    pub remember_display_positions: bool,
+    pub display_profiles: Vec<DisplayProfile>,
+    pub quick_calculator: bool,
+    pub quick_commands: bool,
+    pub recent_documents: bool,
+    pub emergency_restore: bool,
+    pub dock_edge: DockEdge,
     // Legacy preference retained for on-disk compatibility. Mode now controls routing.
     pub remap_windows_key: bool,
     pub hide_native_taskbar: bool,
@@ -159,6 +226,7 @@ pub struct Settings {
     /// Reserve a dock slot for Windows Widgets if enabled in Windows.
     pub show_widgets: bool,
     pub show_media: bool,
+    pub show_notification_badges: bool,
     pub auto_check_updates: bool,
     pub pinned: Vec<PinnedApp>,
 }
@@ -200,16 +268,55 @@ impl Default for Settings {
             icon_spacing: DEFAULT_ICON_SPACING,
             magnification: DEFAULT_MAGNIFICATION,
             monitor: 0,
+            monitor_device: String::new(),
             dock_x: DEFAULT_DOCK_X,
             dock_y: DEFAULT_DOCK_Y,
             theme: Theme::System,
             opacity: DEFAULT_OPACITY,
             liquid_glass: false,
+            control_center_blur: true,
             dock_style: DockStyle::Modern,
             classic_reflections: true,
             launch_bounce: true,
             live_previews: true,
             reserve_space: false,
+            avoid_window_overlap: false,
+            intelligent_hide: true,
+            fullscreen_hide: true,
+            hide_delay_ms: 350,
+            reveal_delay_ms: 120,
+            animation_speed: 1.0,
+            reduced_motion: false,
+            battery_saver_mode: true,
+            adaptive_glass: true,
+            custom_tint: false,
+            tint: [58, 78, 106],
+            indicator_style: IndicatorStyle::Automatic,
+            notification_bounce: true,
+            notification_history: true,
+            custom_notification_center: true,
+            notification_bounce_secs: 5,
+            do_not_disturb: false,
+            muted_apps: vec![],
+            show_recent_apps: false,
+            recent_apps: vec![],
+            folder_stacks: true,
+            folder_stack_list: false,
+            spring_loaded_folders: false,
+            show_recycle_bin: true,
+            show_minimized_windows: false,
+            show_separators: true,
+            task_view_button: true,
+            application_overview: true,
+            double_click_minimize: true,
+            minimize_feedback: true,
+            remember_display_positions: true,
+            display_profiles: vec![],
+            quick_calculator: true,
+            quick_commands: true,
+            recent_documents: true,
+            emergency_restore: true,
+            dock_edge: DockEdge::Bottom,
             remap_windows_key: true,
             hide_native_taskbar: true,
             animations: true,
@@ -220,6 +327,7 @@ impl Default for Settings {
             clock_24h: false,
             show_widgets: true,
             show_media: true,
+            show_notification_badges: true,
             auto_check_updates: true,
             pinned: default_pins(),
         }
@@ -410,13 +518,12 @@ fn salvage(user: toml::Table) -> (Settings, Vec<String>) {
 
 impl Settings {
     pub fn effective_glass(&self) -> bool {
-        self.dock_style == DockStyle::Modern && self.liquid_glass
+        self.dock_style == DockStyle::Glass || (self.dock_style == DockStyle::Modern && self.liquid_glass)
     }
     pub fn effective_roundness(&self) -> u8 {
-        if self.dock_style == DockStyle::Classic {
-            12
-        } else {
-            self.dock_roundness
+        match self.dock_style {
+            DockStyle::Classic => 12, DockStyle::Retro => 5,
+            DockStyle::Glass => 100, DockStyle::Modern => self.dock_roundness,
         }
     }
 
@@ -450,6 +557,15 @@ impl Settings {
             .dock_roundness
             .clamp(*DOCK_ROUNDNESS.start(), *DOCK_ROUNDNESS.end());
         self.ensure_dock_fit();
+        self.animation_speed = clamp_finite(self.animation_speed, &(0.5..=2.0), 1.0);
+        self.hide_delay_ms = self.hide_delay_ms.clamp(0, 2500);
+        self.reveal_delay_ms = self.reveal_delay_ms.clamp(0, 1500);
+        self.notification_bounce_secs = self.notification_bounce_secs.clamp(1, 15);
+        self.recent_apps.truncate(12);
+        self.display_profiles.retain(|p|!p.device.is_empty() && p.x.is_finite() && p.y.is_finite());
+        for p in &mut self.display_profiles {p.x=p.x.clamp(0.,1.);p.y=p.y.clamp(0.,1.);}
+        self.display_profiles.truncate(32);
+        self.muted_apps.truncate(512);
         self.magnification =
             clamp_finite(self.magnification, &MAGNIFICATION, DEFAULT_MAGNIFICATION);
         self.opacity = self.opacity.clamp(*OPACITY.start(), *OPACITY.end());
@@ -486,6 +602,16 @@ impl Settings {
         if self.version < 3 {
             self.reserve_space = false;
         }
+        if self.version < 4 {
+            self.dock_edge = if self.dock_y < 0.5 { DockEdge::Top } else { DockEdge::Bottom };
+        }
+        if self.version < 5 {
+            // The previous AppBar default reserved the entire edge. Migrate
+            // users to the gap-free smart behavior; reserve mode remains opt-in.
+            self.avoid_window_overlap = false;
+            self.intelligent_hide = true;
+        }
+        if self.intelligent_hide { self.avoid_window_overlap = false; }
         self.version = SCHEMA_VERSION;
     }
 
@@ -545,6 +671,22 @@ impl Settings {
                 )
             }
         }
+    }
+
+    pub fn export_profile(&self) -> Result<PathBuf> {
+        let p = dir().join("CleanDock-profile.toml");
+        self.save_to(&p)?;
+        Ok(p)
+    }
+
+    pub fn import_profile(&self) -> Result<Self> {
+        let p = dir().join("CleanDock-profile.toml");
+        let text = fs::read_to_string(&p).context("Place CleanDock-profile.toml in the settings directory first")?;
+        let mut next = toml::from_str::<Self>(&text)?.validate();
+        // Import appearance/preferences, never opt the user into replacement.
+        next.mode = self.mode;
+        next.hide_native_taskbar = self.hide_native_taskbar;
+        Ok(next)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -669,6 +811,35 @@ path='C:\Example.exe'
         assert_eq!(s.magnification, DEFAULT_MAGNIFICATION);
         assert_eq!(s.dock_x, DEFAULT_DOCK_X);
         assert_eq!(s.dock_y, DEFAULT_DOCK_Y);
+    }
+
+    #[test]
+    fn display_identity_and_notification_preferences_roundtrip() {
+        let s = Settings {
+            monitor: 1,
+            monitor_device: r"\.\DISPLAY2".into(),
+            show_notification_badges: false,
+            ..Settings::default()
+        };
+        let decoded: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!(decoded.monitor, s.monitor);
+        assert_eq!(decoded.monitor_device, s.monitor_device);
+        assert!(!decoded.show_notification_badges);
+        assert!(Settings::default().show_notification_badges);
+    }
+
+    #[test]
+    fn edge_presets_roundtrip_and_overlap_protection_defaults_on() {
+        assert!(!Settings::default().avoid_window_overlap);
+        assert!(Settings::default().intelligent_hide);
+        for edge in DockEdge::ALL {
+            let (dock_x, dock_y) = edge.anchor(0.5);
+            let original = Settings { dock_edge: edge, dock_x, dock_y, ..Settings::default() };
+            let restored: Settings = toml::from_str(&toml::to_string(&original).unwrap()).unwrap();
+            assert_eq!(restored.validate().dock_edge, edge);
+        }
+        let old: Settings = toml::from_str("version = 3\ndock_y = 0.0\n").unwrap();
+        assert_eq!(old.validate().dock_edge, DockEdge::Top);
     }
 
     #[test]
