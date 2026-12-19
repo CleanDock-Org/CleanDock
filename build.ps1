@@ -1,18 +1,48 @@
 param(
     [switch]$Run,
     [switch]$Package,
+    [switch]$SkipTests,
+    [switch]$Lint,
     [string]$Repo = $env:CLEANDOCK_UPDATE_REPO
 )
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
+$timer = [Diagnostics.Stopwatch]::StartNew()
 $target = "x86_64-pc-windows-msvc"
+$exe = Join-Path $PSScriptRoot "target\$target\release\cleandock.exe"
 
-# Detect GitHub repository
-if (-not $Repo -and (Get-Command git -ErrorAction SilentlyContinue)) {
-    $origin = git remote get-url origin 2>$null
+# ── Helpers ──────────────────────────────────────────────────────────────────
 
-    if ($LASTEXITCODE -eq 0 -and $origin -match '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$') {
+function Write-Step([string]$Message) {
+    Write-Host ""
+    Write-Host $Message -ForegroundColor Cyan
+}
+
+# Runs a native command (first argument) and throws if it exits non-zero.
+function Invoke-Native {
+    $file = $args[0]
+    $rest = @($args | Select-Object -Skip 1)
+    & $file @rest
+    if ($LASTEXITCODE -ne 0) {
+        throw "'$file $($rest -join ' ')' failed with exit code $LASTEXITCODE."
+    }
+}
+
+# Quiet git query: returns $null when git is missing or the command fails.
+function Get-GitOutput {
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return $null }
+    $ErrorActionPreference = 'Continue'
+    $out = & git @args 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    return $out
+}
+
+# ── Detect GitHub repository ─────────────────────────────────────────────────
+
+if (-not $Repo) {
+    $origin = Get-GitOutput remote get-url origin
+    if ($origin -match '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$') {
         $Repo = $Matches[1]
     }
 }
@@ -34,12 +64,26 @@ Write-Host "========================================" -ForegroundColor Cyan
 Write-Host "GitHub releases: https://github.com/$Repo/releases"
 Write-Host "Build target: $target"
 
-# Detect Inno Setup before compiling
-if ($Package) {
-    Write-Host ""
-    Write-Host "Locating Inno Setup..." -ForegroundColor Cyan
+# ── Packaging preflight (fail fast, before the slow build) ───────────────────
 
-    $iscc = $null
+$version = $null
+$iscc = $null
+
+if ($Package) {
+    $version = [regex]::Match(
+        (Get-Content Cargo.toml -Raw),
+        '(?m)^version\s*=\s*"([^"]+)"'
+    ).Groups[1].Value
+
+    if ($version -notmatch '^\d+\.\d+\.\d+$') {
+        throw "Packaging expects a stable x.y.z Cargo version."
+    }
+
+    if (-not (Test-Path -LiteralPath "installer\cleandock.iss" -PathType Leaf)) {
+        throw "installer\cleandock.iss was not found."
+    }
+
+    Write-Step "Locating Inno Setup..."
 
     $command = Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
@@ -67,90 +111,89 @@ if ($Package) {
     }
 
     Write-Host "Found Inno Setup: $iscc" -ForegroundColor Green
+
+    # Warn (don't block) when the artifacts won't match a clean, tagged commit.
+    if (Get-GitOutput status --porcelain) {
+        Write-Warning "The working tree has uncommitted changes; these artifacts won't match any commit."
+    }
+    $tags = @(Get-GitOutput tag --points-at HEAD)
+    if ($tags -notcontains "v$version") {
+        Write-Warning "HEAD is not tagged v$version. Release builds normally come from the tagged commit."
+    }
 }
 
-# Install required Rust target
-Write-Host ""
-Write-Host "Checking Rust target..." -ForegroundColor Cyan
+# ── Toolchain ────────────────────────────────────────────────────────────────
 
-rustup target add $target
+Write-Step "Checking Rust target..."
 
-if ($LASTEXITCODE -ne 0) {
-    throw "Rust target installation failed."
+if (Get-Command rustup -ErrorAction SilentlyContinue) {
+    $installed = @(& rustup target list --installed)
+    if ($installed -notcontains $target) {
+        Invoke-Native rustup target add $target
+    }
+    else {
+        Write-Host "Target $target is already installed."
+    }
+}
+else {
+    Write-Warning "rustup was not found; assuming the $target target is already installed."
 }
 
-# Run tests
-Write-Host ""
-Write-Host "Running CleanDock tests..." -ForegroundColor Cyan
+if ($Lint) {
+    Write-Step "Checking formatting..."
+    Invoke-Native cargo fmt --all -- --check
 
-cargo test --locked --target $target
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Tests failed."
+    Write-Step "Running clippy..."
+    Invoke-Native cargo clippy --locked --target $target --all-targets
 }
 
-# Build main application
-Write-Host ""
-Write-Host "Building CleanDock..." -ForegroundColor Cyan
-
-cargo build --locked --release --bin cleandock --target $target
-
-if ($LASTEXITCODE -ne 0) {
-    throw "CleanDock build failed."
+if ($SkipTests) {
+    Write-Warning "Skipping tests (-SkipTests)."
+}
+else {
+    Write-Step "Running CleanDock tests..."
+    Invoke-Native cargo test --locked --target $target
 }
 
-$exe = Join-Path $PSScriptRoot "target\$target\release\cleandock.exe"
+# ── Build ────────────────────────────────────────────────────────────────────
 
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    throw "CleanDock executable was not found."
+if ($Run) {
+    # A running copy locks the exe and makes the linker fail.
+    $running = @(Get-Process cleandock -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
+    if ($running.Count -gt 0) {
+        Write-Host "Stopping the running CleanDock so it can be rebuilt..." -ForegroundColor Yellow
+        $running | Stop-Process -Force
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+$bins = @('cleandock')
+if ($Package) {
+    $bins += @('downloader', 'web_installer', 'setup')
+}
+
+Write-Step "Building $($bins -join ', ')..."
+
+$cargoArgs = @('build', '--locked', '--release', '--target', $target)
+foreach ($bin in $bins) {
+    $cargoArgs += @('--bin', $bin)
+}
+Invoke-Native cargo @cargoArgs
+
+foreach ($bin in $bins) {
+    $built = Join-Path $PSScriptRoot "target\$target\release\$bin.exe"
+    if (-not (Test-Path -LiteralPath $built -PathType Leaf)) {
+        throw "$bin.exe was not found after the build."
+    }
 }
 
 Write-Host "Built: $exe" -ForegroundColor Green
 
-# Package release files
+# ── Package release files ────────────────────────────────────────────────────
+
 if ($Package) {
+    Write-Step "Packaging CleanDock v$version"
 
-    # Read application version
-    $version = [regex]::Match(
-        (Get-Content Cargo.toml -Raw),
-        '(?m)^version\s*=\s*"([^"]+)"'
-    ).Groups[1].Value
-
-    if ($version -notmatch '^\d+\.\d+\.\d+$') {
-        throw "Packaging expects a stable x.y.z Cargo version."
-    }
-
-    Write-Host ""
-    Write-Host "Packaging CleanDock v$version" -ForegroundColor Cyan
-
-    # Build downloader
-    Write-Host "Building downloader..." -ForegroundColor Cyan
-
-    cargo build --locked --release --bin downloader --target $target
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "Downloader build failed."
-    }
-
-    # Build web installer
-    Write-Host "Building web installer..." -ForegroundColor Cyan
-
-    cargo build --locked --release --bin web_installer --target $target
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "Web installer build failed."
-    }
-
-    # Build custom graphical installer
-    Write-Host "Building custom installer..." -ForegroundColor Cyan
-
-    cargo build --locked --release --bin setup --target $target
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "Custom setup build failed."
-    }
-
-    # Create output directory
     $dist = New-Item `
         -ItemType Directory `
         -Path (Join-Path $PSScriptRoot "dist") `
@@ -170,8 +213,7 @@ if ($Package) {
     }
 
     # Compile Inno Setup installation engine
-    Write-Host ""
-    Write-Host "Compiling installation engine..." -ForegroundColor Cyan
+    Write-Step "Compiling installation engine..."
 
     & $iscc `
         "/DAppVersion=$version" `
@@ -215,6 +257,24 @@ if ($Package) {
         $stream.Dispose()
     }
 
+    # Self-check: the installer must end with <engine length><marker>.
+    $reader = [IO.File]::OpenRead($setup)
+    try {
+        $tail = New-Object byte[] 16
+        $null = $reader.Seek(-16, [IO.SeekOrigin]::End)
+        $null = $reader.Read($tail, 0, 16)
+    }
+    finally {
+        $reader.Dispose()
+    }
+
+    $tailLength = [BitConverter]::ToUInt64($tail, 0)
+    $tailMarker = [Text.Encoding]::ASCII.GetString($tail, 8, 8)
+
+    if ($tailMarker -ne "CDSETUP1" -or $tailLength -ne [UInt64]$engine.Length) {
+        throw "The custom installer's embedded engine could not be verified."
+    }
+
     # Copy downloader and web installer
     Copy-Item `
         "target\$target\release\downloader.exe" `
@@ -234,20 +294,22 @@ if ($Package) {
         -DestinationPath $portable `
         -Force
 
-    # Generate SHA256 checksums
+    # Generate SHA256 checksums (LF line endings, so `sha256sum -c` works anywhere)
     Write-Host "Generating SHA256 checksums..." -ForegroundColor Cyan
 
-    @($setup, $downloader, $web_installer, $portable) |
-        ForEach-Object {
-            $hash = (
-                Get-FileHash -LiteralPath $_ -Algorithm SHA256
-            ).Hash.ToLowerInvariant()
+    $lines = foreach ($artifact in @($setup, $downloader, $web_installer, $portable)) {
+        $hash = (
+            Get-FileHash -LiteralPath $artifact -Algorithm SHA256
+        ).Hash.ToLowerInvariant()
 
-            $name = [IO.Path]::GetFileName($_)
+        "$hash  $([IO.Path]::GetFileName($artifact))"
+    }
 
-            "$hash  $name"
-        } |
-        Set-Content $checksums -Encoding ascii
+    [IO.File]::WriteAllText(
+        $checksums,
+        (($lines -join "`n") + "`n"),
+        [Text.Encoding]::ASCII
+    )
 
     # Display completed release
     Write-Host ""
@@ -257,6 +319,7 @@ if ($Package) {
     Write-Host ""
     Write-Host "Version: $version"
     Write-Host "Output: $($dist.FullName)"
+    Write-Host ("Time: {0:mm\:ss}" -f $timer.Elapsed)
     Write-Host ""
 
     Get-Item -LiteralPath @(
@@ -275,8 +338,12 @@ if ($Package) {
     Write-Host "Upload these files to:" -ForegroundColor Cyan
     Write-Host "https://github.com/$Repo/releases"
 }
+else {
+    Write-Host ("Done in {0:mm\:ss}." -f $timer.Elapsed) -ForegroundColor Green
+}
 
-# Launch CleanDock if requested
+# ── Launch CleanDock if requested ────────────────────────────────────────────
+
 if ($Run) {
     Write-Host "Launching CleanDock..." -ForegroundColor Cyan
     Start-Process $exe

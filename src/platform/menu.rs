@@ -44,9 +44,14 @@ use windows::{
 
 // ───────────────────────────── model ─────────────────────────────
 
+// Optional native-menu builder features are intentionally kept for future
+// menus. Scope dead-code allowances to these specific API items; do not
+// disable dead-code (or any other warning) for the module or crate.
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Check {
     None,
+    #[allow(dead_code)] // Optional native-menu capability.
     Check,
     Radio,
 }
@@ -78,38 +83,46 @@ impl<T> Action<T> {
 
     /// Like [`Action::new`] but for dynamic text (file names, titles): `&` is
     /// shown literally instead of swallowing the next letter.
+    #[allow(dead_code)]
     pub fn literal(label: &str, value: T) -> Self {
         Self::new(escape_mnemonics(label), value)
     }
 
+    #[allow(dead_code)]
     pub fn enabled(mut self, on: bool) -> Self {
         self.enabled = on;
         self
     }
+    #[allow(dead_code)]
     pub fn disabled(self) -> Self {
         self.enabled(false)
     }
     /// Check mark when `on`.
+    #[allow(dead_code)]
     pub fn checked(mut self, on: bool) -> Self {
         self.check = if on { Check::Check } else { Check::None };
         self
     }
     /// Radio bullet when `on` (for mutually exclusive choices).
+    #[allow(dead_code)]
     pub fn radio(mut self, on: bool) -> Self {
         self.check = if on { Check::Radio } else { Check::None };
         self
     }
     /// Draw in bold: the action a double-click would perform.
+    #[allow(dead_code)]
     pub fn default(mut self) -> Self {
         self.default = true;
         self
     }
     /// Right-aligned hint text, e.g. `"Ctrl+P"`. Display only; it doesn't bind a key.
+    #[allow(dead_code)]
     pub fn shortcut(mut self, hint: impl Into<String>) -> Self {
         self.shortcut = Some(hint.into());
         self
     }
     /// A bitmap shown beside the label. Not owned: keep it alive until the menu closes.
+    #[allow(dead_code)]
     pub fn icon(mut self, bitmap: HBITMAP) -> Self {
         self.icon = Some(bitmap);
         self
@@ -119,6 +132,7 @@ impl<T> Action<T> {
 enum Item<T> {
     Action(Action<T>),
     Separator,
+    #[allow(dead_code)] // Optional native-menu capability.
     Submenu {
         label: String,
         enabled: bool,
@@ -142,8 +156,10 @@ pub enum Placement {
     /// Centered above the cursor, `gap` pixels clear of it.
     Cursor { gap: i32 },
     /// Centered above `rect` (screen coordinates) without covering it.
+    #[allow(dead_code)] // Optional native-menu capability.
     AboveRect(RECT),
     /// Centered below `rect` (screen coordinates) without covering it.
+    #[allow(dead_code)] // Optional native-menu capability.
     BelowRect(RECT),
 }
 
@@ -174,9 +190,11 @@ impl<T> Menu<T> {
         self.items.push(Item::Separator);
         self
     }
+    #[allow(dead_code)]
     pub fn submenu(self, label: impl Into<String>, menu: Menu<T>) -> Self {
         self.submenu_enabled(label, true, menu)
     }
+    #[allow(dead_code)]
     pub fn submenu_enabled(
         mut self,
         label: impl Into<String>,
@@ -191,6 +209,7 @@ impl<T> Menu<T> {
         self
     }
     /// Appends `f(self)` only when `cond` holds, so conditional entries don't break the chain.
+    #[allow(dead_code)]
     pub fn when(self, cond: bool, f: impl FnOnce(Self) -> Self) -> Self {
         if cond {
             f(self)
@@ -442,6 +461,7 @@ impl Drop for OpenGuard {
 /// Uses undocumented `uxtheme.dll` ordinals (the same ones Explorer uses), so it
 /// is gated on Windows 10 1903+ and silently does nothing if anything is missing.
 /// Call once at startup, before showing any menu. Safe to call repeatedly.
+#[allow(dead_code)] // Optional native fallback theme API; modern menus use the dock theme.
 pub fn follow_system_theme() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
@@ -583,11 +603,15 @@ impl Glyph {
         }
     }
 
-    fn destructive(self) -> bool {
+    fn power_action(self) -> bool {
         matches!(
             self,
-            Self::Close | Self::Power | Self::Restart | Self::SignOut
+            Self::Lock | Self::Sleep | Self::Power | Self::Restart | Self::SignOut
         )
+    }
+
+    fn destructive(self) -> bool {
+        matches!(self, Self::Close | Self::Power | Self::Restart | Self::SignOut)
     }
 }
 
@@ -608,6 +632,9 @@ mod modern {
         rows: Vec<(String, Glyph)>,
         light: bool,
         scale: f32,
+        // Power options are compact and neutral, independent of the wider
+        // application-context menu's color treatment.
+        power: bool,
     }
 
     fn color(r: u8, g: u8, b: u8) -> COLORREF {
@@ -620,6 +647,13 @@ mod modern {
         }
 
         fn background(&self) -> COLORREF {
+            if self.power {
+                return if self.light {
+                    color(248, 248, 248)
+                } else {
+                    color(43, 43, 43)
+                };
+            }
             if self.light {
                 color(250, 250, 252)
             } else {
@@ -628,6 +662,13 @@ mod modern {
         }
 
         fn selection(&self) -> COLORREF {
+            if self.power {
+                return if self.light {
+                    color(228, 228, 228)
+                } else {
+                    color(66, 66, 66)
+                };
+            }
             if self.light {
                 color(222, 234, 249)
             } else {
@@ -636,6 +677,15 @@ mod modern {
         }
 
         fn text(&self, glyph: Glyph) -> COLORREF {
+            // A uniform, high-contrast foreground for the power menu. The
+            // distinct power glyphs identify each action without red labels.
+            if self.power {
+                return if self.light {
+                    color(28, 28, 28)
+                } else {
+                    color(245, 245, 245)
+                };
+            }
             match (self.light, glyph.destructive()) {
                 (true, true) => color(163, 44, 46),
                 (false, true) => color(255, 145, 139),
@@ -652,6 +702,20 @@ mod modern {
             }
         }
 
+        fn row_width(&self) -> u32 {
+            self.px(if self.power { 146.0 } else { 240.0 }) as u32
+        }
+
+        fn row_height(&self, glyph: Glyph) -> u32 {
+            self.px(if glyph == Glyph::Separator {
+                10.0
+            } else if self.power {
+                32.0
+            } else {
+                36.0
+            }) as u32
+        }
+
         fn row(&self, data: usize) -> Option<&(String, Glyph)> {
             self.rows.get(data.checked_sub(ROW_TAG + 1)?)
         }
@@ -665,9 +729,9 @@ mod modern {
     }
     impl Drop for Brush {
         fn drop(&mut self) {
-            if !self.0 .0.is_null() {
+            if !self.0.0.is_null() {
                 unsafe {
-                    let _ = DeleteObject(HGDIOBJ(self.0 .0));
+                    let _ = DeleteObject(HGDIOBJ(self.0.0));
                 }
             }
         }
@@ -684,15 +748,15 @@ mod modern {
 
     unsafe fn fill(dc: HDC, r: RECT, c: COLORREF) {
         let brush = Brush::new(c);
-        if !brush.0 .0.is_null() {
+        if !brush.0.0.is_null() {
             FillRect(dc, &r, brush.0);
         }
     }
 
     unsafe fn rounded(dc: HDC, r: RECT, radius: i32, c: COLORREF) {
         let brush = Brush::new(c);
-        if !brush.0 .0.is_null() {
-            let old_brush = SelectObject(dc, HGDIOBJ(brush.0 .0));
+        if !brush.0.0.is_null() {
+            let old_brush = SelectObject(dc, HGDIOBJ(brush.0.0));
             let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
             let _ = RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
             SelectObject(dc, old_pen);
@@ -749,16 +813,10 @@ mod modern {
         fill(dc, r, style.background());
         if glyph == Glyph::Separator {
             let y = (r.top + r.bottom) / 2;
-            fill(
-                dc,
-                RECT {
-                    left: r.left + px(12.0),
-                    right: r.right - px(12.0),
-                    top: y,
-                    bottom: y + px(1.0).max(1),
-                },
-                style.divider(),
-            );
+            fill(dc, RECT {
+                left: r.left + px(12.0), right: r.right - px(12.0),
+                top: y, bottom: y + px(1.0).max(1),
+            }, style.divider());
             return;
         }
         if item.itemState.0 & ODS_SELECTED.0 != 0 {
@@ -767,20 +825,25 @@ mod modern {
                 RECT {
                     left: r.left + px(4.0),
                     right: r.right - px(4.0),
-                    top: r.top + px(2.0),
-                    bottom: r.bottom - px(2.0),
+                    top: r.top + px(if style.power { 1.5 } else { 2.0 }),
+                    bottom: r.bottom - px(if style.power { 1.5 } else { 2.0 }),
                 },
-                px(12.0),
+                px(if style.power { 8.0 } else { 12.0 }),
                 style.selection(),
             );
         }
         let fg = style.text(glyph);
+        let (icon_left, icon_right, label_left, label_right) = if style.power {
+            (7.0, 29.0, 38.0, 9.0)
+        } else {
+            (9.0, 35.0, 42.0, 12.0)
+        };
         text(
             dc,
             glyph.code(),
             RECT {
-                left: r.left + px(9.0),
-                right: r.left + px(35.0),
+                left: r.left + px(icon_left),
+                right: r.left + px(icon_right),
                 top: r.top,
                 bottom: r.bottom,
             },
@@ -793,8 +856,8 @@ mod modern {
             dc,
             label,
             RECT {
-                left: r.left + px(42.0),
-                right: r.right - px(12.0),
+                left: r.left + px(label_left),
+                right: r.right - px(label_right),
                 top: r.top,
                 bottom: r.bottom,
             },
@@ -822,12 +885,8 @@ mod modern {
                     let item = &mut *(lparam.0 as *mut MEASUREITEMSTRUCT);
                     if item.CtlType == ODT_MENU {
                         if let Some((_, glyph)) = style.row(item.itemData) {
-                            item.itemWidth = style.px(240.0) as u32;
-                            item.itemHeight = style.px(if *glyph == Glyph::Separator {
-                                10.0
-                            } else {
-                                36.0
-                            }) as u32;
+                            item.itemWidth = style.row_width();
+                            item.itemHeight = style.row_height(*glyph);
                             return LRESULT(1);
                         }
                     }
@@ -862,6 +921,8 @@ mod modern {
                 .map(|(label, _, glyph)| (label.clone(), *glyph))
                 .collect(),
             light,
+            power: !entries.is_empty()
+                && entries.iter().all(|(_, _, glyph)| glyph.power_action()),
             scale: if scale.is_finite() {
                 scale.clamp(0.75, 4.0)
             } else {
@@ -871,7 +932,7 @@ mod modern {
         unsafe {
             let brush = Brush::new(style.background());
             let menu = OwnedMenu::new()?;
-            if brush.0 .0.is_null() {
+            if brush.0.0.is_null() {
                 return None;
             }
             let info = MENUINFO {
@@ -909,16 +970,47 @@ mod modern {
             let mut pt = POINT::default();
             GetCursorPos(&mut pt).ok()?;
             let _ = SetForegroundWindow(owner);
-            let flags =
-                TPM_BOTTOMALIGN | TPM_CENTERALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_WORKAREA;
-            let id = TrackPopupMenuEx(menu.0, flags.0, pt.x, pt.y - style.px(8.0), owner, None).0
-                as usize;
+            let flags = TPM_BOTTOMALIGN | TPM_CENTERALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_WORKAREA;
+            let id = TrackPopupMenuEx(
+                menu.0, flags.0, pt.x, pt.y - style.px(8.0), owner, None,
+            ).0 as usize;
             let _ = PostMessageW(owner, WM_NULL, WPARAM(0), LPARAM(0));
             drop(menu);
             drop(subclass);
             Some(super::modern_choice(entries, id))
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn power_menu_is_compact_and_neutral_in_both_themes() {
+            for light in [false, true] {
+                let power = Style {
+                    rows: Vec::new(),
+                    light,
+                    scale: 1.25,
+                    power: true,
+                };
+                let context = Style {
+                    rows: Vec::new(),
+                    light,
+                    scale: 1.25,
+                    power: false,
+                };
+                assert!(power.row_width() < context.row_width());
+                assert_eq!(power.row_height(Glyph::Power), 40);
+                assert_eq!(power.text(Glyph::Lock), power.text(Glyph::Power));
+                assert_eq!(power.text(Glyph::Sleep), power.text(Glyph::Restart));
+                assert_eq!(power.text(Glyph::Lock), power.text(Glyph::SignOut));
+                assert_ne!(context.text(Glyph::Open), context.text(Glyph::Close));
+                assert_ne!(power.background(), power.selection());
+            }
+        }
+    }
+
 }
 
 fn modern_choice<T: Clone>(entries: &[(String, T, Glyph)], id: usize) -> Option<T> {

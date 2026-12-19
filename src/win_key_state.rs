@@ -1,5 +1,5 @@
-//! Pure classifier for a deferred Windows-key tap. The first Windows down
-//! is held back; a real chord replays it, but a solo tap never enters Windows.
+//! Pure state machine for replacement-mode Windows-key taps and shortcuts.
+//! A solo Windows press is never forwarded to the native Start menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WinKey {
     Left,
@@ -17,7 +17,6 @@ impl WinKey {
 pub enum Down {
     Pass,
     Hold,
-    Replay(WinKey),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Up {
@@ -28,14 +27,15 @@ pub enum Up {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TapState {
     pending: Option<WinKey>,
+    pending_tap: bool,
+    pending_injected: bool,
     forwarded: u8,
     blocked: u8,
 }
 impl TapState {
-    pub fn pending(&self) -> Option<WinKey> {
-        self.pending
-    }
-    pub fn down(&mut self, key: WinKey, can_defer: bool) -> Down {
+    /// A modifier already held before Win makes it a possible shortcut,
+    /// but must not cause the native Start menu to receive a lone Win press.
+    pub fn down(&mut self, key: WinKey, replacement: bool, modified: bool, injected: bool) -> Down {
         let bit = key.bit();
         if self.blocked & bit != 0 {
             return Down::Hold;
@@ -44,21 +44,32 @@ impl TapState {
             return Down::Pass;
         }
         if let Some(p) = self.pending {
-            return if p == key {
-                Down::Hold
-            } else {
-                Down::Replay(p)
-            };
+            // Repeat downs never toggle; pressing both Win keys is not a
+            // real shortcut and must not replay a naked Windows key.
+            if p != key {
+                self.blocked |= bit;
+            }
+            return Down::Hold;
         }
-        if can_defer && self.forwarded == 0 {
+        if replacement && self.forwarded == 0 {
             self.pending = Some(key);
+            self.pending_tap = !modified;
+            self.pending_injected = injected;
             Down::Hold
         } else {
             self.forwarded |= bit;
             Down::Pass
         }
     }
-    /// Result of replaying a pending Windows-down before a different input.
+
+    /// Ignore incidental injected non-Win events during a physical tap.
+    /// A deliberately injected Win chord (e.g. keyboard remapper) may replay
+    /// its own injected chord key just like an ordinary physical chord.
+    pub fn chord(&self, injected: bool) -> Option<WinKey> {
+        self.pending.filter(|_| !injected || self.pending_injected)
+    }
+
+    /// Result of replaying a pending Windows-down before a different key.
     pub fn replayed(&mut self, accepted: bool) {
         if let Some(key) = self.pending.take() {
             if accepted {
@@ -68,86 +79,149 @@ impl TapState {
             }
         }
     }
-    pub fn up(&mut self, key: WinKey) -> Up {
+
+    /// A mode switch must finish consuming the release of any Win-down
+    /// that we already swallowed, even after replacement has been disabled.
+    pub fn cancel_pending(&mut self) {
+        if let Some(key) = self.pending.take() {
+            self.blocked |= key.bit();
+        }
+    }
+
+    pub fn has_owned_input(&self) -> bool {
+        self.pending.is_some() || self.blocked != 0
+    }
+
+    pub fn up(&mut self, key: WinKey, replacement: bool) -> Up {
         if self.pending == Some(key) {
             self.pending = None;
-            return Up::Launch;
+            return if replacement && self.pending_tap {
+                Up::Launch
+            } else {
+                Up::Consume
+            };
         }
         let bit = key.bit();
         if self.blocked & bit != 0 {
             self.blocked &= !bit;
             return Up::Consume;
         }
-        self.forwarded &= !bit;
-        Up::Pass
+        if self.forwarded & bit != 0 {
+            self.forwarded &= !bit;
+            return Up::Pass;
+        }
+        // Unknown releases in replacement cannot trigger a native Start tap.
+        // Win keys already held when the hook was installed are explicitly
+        // marked forwarded and are released normally.
+        if replacement {
+            Up::Consume
+        } else {
+            Up::Pass
+        }
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn standalone_left_right_never_reach_windows() {
-        for key in [WinKey::Left, WinKey::Right] {
-            let mut s = TapState::default();
-            assert_eq!(s.down(key, true), Down::Hold);
-            assert_eq!(s.up(key), Up::Launch);
+    fn repeated_taps_never_reach_native_start() {
+        for injected in [false, true] {
+            let mut state = TapState::default();
+            for key in [WinKey::Left, WinKey::Left, WinKey::Right, WinKey::Right] {
+                assert_eq!(state.down(key, true, false, injected), Down::Hold);
+                assert_eq!(state.up(key, true), Up::Launch);
+                assert!(!state.has_owned_input());
+            }
         }
     }
+
     #[test]
-    fn two_standalone_taps_both_toggle_without_native_start() {
+    fn floating_always_passes_windows_keys() {
         let mut state = TapState::default();
-        for key in [WinKey::Left, WinKey::Left, WinKey::Right, WinKey::Right] {
-            assert_eq!(state.down(key, true), Down::Hold);
-            assert_eq!(state.up(key), Up::Launch);
-            assert!(state.pending().is_none());
+        for key in [WinKey::Left, WinKey::Right] {
+            assert_eq!(state.down(key, false, false, false), Down::Pass);
+            assert_eq!(state.up(key, false), Up::Pass);
         }
     }
+
     #[test]
-    fn repeated_down_is_held_until_one_release() {
-        let mut s = TapState::default();
+    fn repeat_downs_and_duplicate_releases_do_not_toggle_twice() {
+        let mut state = TapState::default();
         for _ in 0..20 {
-            assert_eq!(s.down(WinKey::Left, true), Down::Hold);
+            assert_eq!(state.down(WinKey::Left, true, false, false), Down::Hold);
         }
-        assert_eq!(s.up(WinKey::Left), Up::Launch);
-        assert_eq!(s.up(WinKey::Left), Up::Pass);
+        assert_eq!(state.up(WinKey::Left, true), Up::Launch);
+        assert_eq!(state.up(WinKey::Left, true), Up::Consume);
     }
+
     #[test]
-    fn forwarded_chord_releases_normally() {
-        let mut s = TapState::default();
-        s.down(WinKey::Left, true);
-        assert_eq!(s.pending(), Some(WinKey::Left));
-        s.replayed(true);
-        assert_eq!(s.up(WinKey::Left), Up::Pass);
+    fn real_shortcut_releases_normally() {
+        let mut state = TapState::default();
+        state.down(WinKey::Left, true, false, false);
+        assert_eq!(state.chord(false), Some(WinKey::Left));
+        state.replayed(true);
+        assert_eq!(state.up(WinKey::Left, true), Up::Pass);
     }
+
     #[test]
-    fn failed_replay_does_not_create_orphan_windows_up() {
-        let mut s = TapState::default();
-        s.down(WinKey::Left, true);
-        s.replayed(false);
-        assert_eq!(s.up(WinKey::Left), Up::Consume);
-        assert_eq!(s.down(WinKey::Left, true), Down::Hold);
+    fn incidental_injected_input_does_not_cancel_physical_tap() {
+        let mut state = TapState::default();
+        state.down(WinKey::Left, true, false, false);
+        assert_eq!(state.chord(true), None);
+        assert_eq!(state.up(WinKey::Left, true), Up::Launch);
     }
+
     #[test]
-    fn second_win_is_a_chord() {
-        let mut s = TapState::default();
-        s.down(WinKey::Left, true);
-        assert_eq!(s.down(WinKey::Right, true), Down::Replay(WinKey::Left));
-        s.replayed(true);
-        assert_eq!(s.down(WinKey::Right, false), Down::Pass);
-        assert_eq!(s.up(WinKey::Left), Up::Pass);
-        assert_eq!(s.up(WinKey::Right), Up::Pass);
+    fn injected_shortcut_is_supported_but_failed_replay_keeps_up_blocked() {
+        let mut state = TapState::default();
+        state.down(WinKey::Left, true, false, true);
+        assert_eq!(state.chord(true), Some(WinKey::Left));
+        state.replayed(false);
+        assert_eq!(state.up(WinKey::Left, true), Up::Consume);
+        assert_eq!(state.down(WinKey::Left, true, false, false), Down::Hold);
     }
+
     #[test]
-    fn existing_modifier_or_protected_context_passes() {
-        let mut s = TapState::default();
-        assert_eq!(s.down(WinKey::Right, false), Down::Pass);
-        assert_eq!(s.up(WinKey::Right), Up::Pass);
+    fn holding_both_win_keys_never_replays_naked_win() {
+        let mut state = TapState::default();
+        assert_eq!(state.down(WinKey::Left, true, false, false), Down::Hold);
+        assert_eq!(state.down(WinKey::Right, true, false, false), Down::Hold);
+        assert_eq!(state.up(WinKey::Left, true), Up::Launch);
+        assert_eq!(state.up(WinKey::Right, true), Up::Consume);
+        assert!(!state.has_owned_input());
     }
+
     #[test]
-    fn orphan_release_after_mode_change_passes() {
-        let mut s = TapState::default();
-        s.down(WinKey::Left, true);
-        s = TapState::default();
-        assert_eq!(s.up(WinKey::Left), Up::Pass);
+    fn modifier_first_shortcuts_work_without_naked_win_passthrough() {
+        let mut state = TapState::default();
+        assert_eq!(state.down(WinKey::Right, true, true, false), Down::Hold);
+        assert_eq!(state.up(WinKey::Right, true), Up::Consume);
+        state.down(WinKey::Right, true, true, false);
+        assert_eq!(state.chord(false), Some(WinKey::Right));
+        state.replayed(true);
+        assert_eq!(state.up(WinKey::Right, true), Up::Pass);
+    }
+
+    #[test]
+    fn switch_to_floating_finishes_owned_press_then_returns_to_native() {
+        let mut state = TapState::default();
+        state.down(WinKey::Left, true, false, false);
+        state.cancel_pending();
+        assert!(state.has_owned_input());
+        assert_eq!(state.up(WinKey::Left, false), Up::Consume);
+        assert!(!state.has_owned_input());
+        assert_eq!(state.down(WinKey::Left, false, false, false), Down::Pass);
+        assert_eq!(state.up(WinKey::Left, false), Up::Pass);
+    }
+
+    #[test]
+    fn a_win_already_held_when_enabling_replacement_can_release_normally() {
+        let mut state = TapState::default();
+        state.down(WinKey::Left, false, false, false);
+        assert_eq!(state.up(WinKey::Left, true), Up::Pass);
+        assert_eq!(state.down(WinKey::Left, true, false, false), Down::Hold);
+        assert_eq!(state.up(WinKey::Left, true), Up::Launch);
     }
 }

@@ -621,6 +621,7 @@ dependencies = [
  "anyhow",
  "dirs",
  "eframe",
+ "image",
  "raw-window-handle",
  "reqwest",
  "semver",

@@ -34,6 +34,7 @@ const BASE_DPI: u32 = 96;
 
 // ───────────────────────────── RECT helpers ─────────────────────────────
 
+#[allow(dead_code)] // Optional monitor API; retained for future use.
 pub trait RectExt {
     fn width(&self) -> i32;
     fn height(&self) -> i32;
@@ -121,6 +122,7 @@ impl RectExt for RECT {
 // ───────────────────────────── Mon ─────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Optional monitor API; retained for future use.
 pub enum Edge {
     Left,
     Top,
@@ -130,6 +132,7 @@ pub enum Edge {
 
 /// Space the taskbar / appbars take from each side of a monitor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)] // Optional monitor API; retained for future use.
 pub struct Insets {
     pub left: i32,
     pub top: i32,
@@ -184,6 +187,7 @@ impl Mon {
     }
 
     /// The monitor under the mouse cursor.
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn at_cursor() -> Option<Self> {
         let mut p = POINT::default();
         unsafe { GetCursorPos(&mut p) }.ok()?;
@@ -191,11 +195,13 @@ impl Mon {
     }
 
     /// The monitor with the largest overlap with `rect` (or nearest to it).
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn of_rect(rect: &RECT) -> Option<Self> {
         Self::from_handle(unsafe { MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST) })
     }
 
     /// The monitor a window is mostly on.
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn of_window(hwnd: HWND) -> Option<Self> {
         Self::from_handle(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
     }
@@ -211,6 +217,7 @@ impl Mon {
     }
 
     /// GDI device name, e.g. `\\.\DISPLAY1`. Stable across resolution changes.
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn name(&self) -> String {
         let n = self
             .device
@@ -221,17 +228,21 @@ impl Mon {
     }
 
     /// DPI scale factor (1.0 = 100 %, 1.5 = 150 %, …).
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn scale(&self) -> f32 {
         self.dpi as f32 / BASE_DPI as f32
     }
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn to_logical(&self, physical_px: i32) -> f32 {
         physical_px as f32 / self.scale()
     }
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn to_physical(&self, logical: f32) -> i32 {
         (logical * self.scale()).round() as i32
     }
 
     /// How much of each side the taskbar / appbars occupy.
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn insets(&self) -> Insets {
         Insets {
             left: self.work.left - self.full.left,
@@ -243,6 +254,7 @@ impl Mon {
 
     /// The side holding the taskbar (the thickest inset). `None` when nothing is
     /// reserved, e.g. an auto-hidden taskbar or a secondary monitor without one.
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn taskbar_edge(&self) -> Option<Edge> {
         let i = self.insets();
         [
@@ -294,6 +306,7 @@ impl Layout {
         Self { monitors }
     }
 
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn primary(&self) -> Option<&Mon> {
         self.monitors
             .iter()
@@ -302,16 +315,19 @@ impl Layout {
     }
 
     /// Monitor whose area contains `p`, if any (no nearest-fallback).
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn containing(&self, p: POINT) -> Option<&Mon> {
         self.monitors.iter().find(|m| m.full.contains(p))
     }
 
     /// Monitor containing `p`, or the closest one (for points in dead space).
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn nearest(&self, p: POINT) -> Option<&Mon> {
         self.monitors.iter().min_by_key(|m| m.full.distance_sq(p))
     }
 
     /// Monitor that overlaps `r` the most; if none overlap, the one nearest its center.
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn best_for_rect(&self, r: &RECT) -> Option<&Mon> {
         self.monitors
             .iter()
@@ -322,6 +338,7 @@ impl Layout {
             .or_else(|| self.nearest(r.center()))
     }
 
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn by_name(&self, device: &str) -> Option<&Mon> {
         self.monitors
             .iter()
@@ -329,6 +346,7 @@ impl Layout {
     }
 
     /// Bounding box of every monitor (the virtual desktop).
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn virtual_bounds(&self) -> Option<RECT> {
         self.monitors
             .iter()
@@ -337,12 +355,14 @@ impl Layout {
     }
 
     /// Moves `r` onto the work area of the monitor it mostly occupies.
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn clamp_to_work(&self, r: &RECT) -> RECT {
         self.best_for_rect(r).map_or(*r, |m| r.clamp_into(&m.work))
     }
 
     /// Hash of everything that affects layout (geometry, work areas, DPI,
     /// primary flag, device names). Equal fingerprints ⇒ no relayout needed.
+    #[allow(dead_code)] // Optional monitor API; retained for future use.
     pub fn fingerprint(&self) -> u64 {
         let mut hash = 0xcbf2_9ce4_8422_2325u64; // FNV-1a
         let mut eat = |bytes: &[u8]| {

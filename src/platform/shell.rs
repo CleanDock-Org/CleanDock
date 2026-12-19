@@ -130,6 +130,7 @@ pub fn shortcut(keys: &[u16]) -> bool {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(key),
                 dwFlags: flags,
+                dwExtraInfo: super::win_key::EXTRA_INFO,
                 ..Default::default()
             },
         },

@@ -1,4 +1,4 @@
-//! Optional Windows-key tap remapping for Replacement mode only.
+//! Windows-key tap remapping for Replacement mode only.
 //! The low-level hook never records or publishes other key identities. It
 //! observes only the two Windows keys and whether another key was involved.
 //! Standalone taps are consumed from key-down through release. Ordinary chords
@@ -17,22 +17,15 @@ use std::{
 use tokio::sync::broadcast::Sender;
 use windows::Win32::{
     Foundation::*,
-    Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY},
-    System::{
-        LibraryLoader::GetModuleHandleW,
-        Threading::{
-            GetCurrentThreadId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-        },
-    },
+    System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-static LAUNCHER_OPEN: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static TX: OnceLock<Sender<Event>> = OnceLock::new();
 const SYNC_HOOK: u32 = WM_APP + 0x43;
-const EXTRA_INFO: usize = 0x43444B59;
+pub(super) const EXTRA_INFO: usize = 0x43444B59;
 thread_local! {
     static STATE: Cell<TapState> = Cell::new(TapState::default());
 }
@@ -48,12 +41,7 @@ pub fn set_enabled(enabled: bool) {
     }
 }
 
-pub fn set_launcher_open(open: bool) {
-    LAUNCHER_OPEN.store(open, Ordering::Release);
-}
-
 pub fn stop() {
-    set_launcher_open(false);
     set_enabled(false);
     let id = THREAD.load(Ordering::Acquire);
     if id != 0 {
@@ -95,41 +83,6 @@ fn key_input(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// Fail open when the foreground is elevated or cannot be inspected. A normal
-/// user-mode process cannot reliably replay shortcuts into protected apps.
-unsafe fn ordinary_foreground() -> bool {
-    let foreground = GetForegroundWindow();
-    if foreground.0.is_null() {
-        return true;
-    }
-    let mut pid = 0;
-    GetWindowThreadProcessId(foreground, Some(&mut pid));
-    if pid == std::process::id() {
-        return true;
-    }
-    let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-        return false;
-    };
-    let mut token = HANDLE::default();
-    let result = if OpenProcessToken(process, TOKEN_QUERY, &mut token).is_ok() {
-        let mut elevation = TOKEN_ELEVATION::default();
-        let mut length = 0;
-        let ok = GetTokenInformation(
-            token,
-            TokenElevation,
-            Some((&mut elevation as *mut TOKEN_ELEVATION).cast()),
-            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
-            &mut length,
-        )
-        .is_ok();
-        let _ = CloseHandle(token);
-        ok && elevation.TokenIsElevated == 0
-    } else {
-        false
-    };
-    let _ = CloseHandle(process);
-    result
-}
 fn win_vk(key: WinKey) -> VIRTUAL_KEY {
     if key == WinKey::Left {
         VK_LWIN
@@ -149,7 +102,7 @@ unsafe fn replay(key: WinKey, event: &KBDLLHOOKSTRUCT) -> u32 {
     SendInput(&inputs, std::mem::size_of::<INPUT>() as i32)
 }
 unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if code < 0 || !ACTIVE.load(Ordering::Acquire) || l.0 == 0 {
+    if code < 0 || l.0 == 0 {
         return CallNextHookEx(None, code, w, l);
     }
     let data = &*(l.0 as *const KBDLLHOOKSTRUCT);
@@ -158,12 +111,18 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if !down && !up {
         return CallNextHookEx(None, code, w, l);
     }
-    if data.flags.contains(LLKHF_INJECTED) {
-        // Do not recursively handle our replay or take ownership of other
-        // accessibility/remapping software's injected input.
-        // Injected input must not cancel a physical standalone Windows tap.
+
+    let injected = data.flags.contains(LLKHF_INJECTED);
+    if injected && data.dwExtraInfo == EXTRA_INFO {
+        // Only our own shortcut replay bypasses the remapper. Other injected
+        // Windows-key taps are classified too, rather than leaking to Start.
         return CallNextHookEx(None, code, w, l);
     }
+    let replacement = ACTIVE.load(Ordering::Acquire);
+    if !replacement {
+        update_state(|s| s.cancel_pending());
+    }
+
     let vk = VIRTUAL_KEY(data.vkCode as u16);
     let key = if vk == VK_LWIN {
         Some(WinKey::Left)
@@ -172,31 +131,30 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     } else {
         None
     };
+
     if let Some(key) = key {
         if down {
-            let pending = update_state(|s| s.pending());
-            let can_defer = pending.is_some()
-                || (!held(VK_CONTROL)
-                    && !held(VK_SHIFT)
-                    && !held(VK_MENU)
-                    && (LAUNCHER_OPEN.load(Ordering::Acquire) || ordinary_foreground())
-                    && TX.get().is_some_and(|tx| tx.receiver_count() > 0));
-            match update_state(|s| s.down(key, can_defer)) {
-                Down::Pass => {}
-                Down::Hold => return LRESULT(1),
-                Down::Replay(p) => {
-                    let sent = replay(p, data);
-                    update_state(|s| {
-                        s.replayed(sent > 0);
-                        s.down(key, false);
-                    });
-                    if sent == 2 {
-                        return LRESULT(1);
-                    }
-                }
+            // Never select native Start just because focus is changing, an
+            // elevated app is foreground, or the custom launcher is closing.
+            // Keep the low-level hook free of slow process/token queries.
+            let modified =
+                replacement && (held(VK_CONTROL) || held(VK_SHIFT) || held(VK_MENU));
+            if update_state(|s| s.down(key, replacement, modified, injected)) == Down::Hold {
+                return LRESULT(1);
             }
         } else {
-            match update_state(|s| s.up(key)) {
+            let decision = update_state(|s| s.up(key, replacement));
+            // After a mode switch, finish consuming the owned key release
+            // before letting the worker uninstall the hook.
+            if !replacement && !update_state(|s| s.has_owned_input()) {
+                let _ = PostThreadMessageW(
+                    GetCurrentThreadId(),
+                    SYNC_HOOK,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            match decision {
                 Up::Pass => {}
                 Up::Consume => return LRESULT(1),
                 Up::Launch => {
@@ -207,10 +165,11 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
             }
         }
-    } else if let Some(pending) = update_state(|s| s.pending()) {
-        if down {
-            // Replay both events in order as one block. If input injection is
-            // denied, do not swallow the other physical key.
+    } else if replacement && down {
+        if let Some(pending) = update_state(|s| s.chord(injected)) {
+            // Replay only a genuine shortcut. If Windows denies SendInput
+            // (for example across an integrity boundary), pass the other key
+            // and still consume the swallowed Windows release.
             let sent = replay(pending, data);
             update_state(|s| s.replayed(sent > 0));
             if sent == 2 {
@@ -230,17 +189,15 @@ pub fn spawn(tx: Sender<Event>) {
         THREAD.store(GetCurrentThreadId(), Ordering::Release);
         let mut hook: Option<HHOOK> = None;
         loop {
-            reset();
-            // Enabling mid-hold must not interpret a repeated down/release as
-            // a fresh tap. This state is sampled on the worker, not in the hook.
-            if ACTIVE.load(Ordering::Acquire) {
+            if ACTIVE.load(Ordering::Acquire) && hook.is_none() {
+                reset();
+                // Enabling while a Windows key is already held must allow
+                // its original (native) key-down to be released normally.
                 for (vk, key) in [(VK_LWIN, WinKey::Left), (VK_RWIN, WinKey::Right)] {
                     if held(vk) {
-                        update_state(|s| s.down(key, false));
+                        update_state(|s| s.down(key, false, false, false));
                     }
                 }
-            }
-            if ACTIVE.load(Ordering::Acquire) && hook.is_none() {
                 let module = GetModuleHandleW(None).ok().map(|h| HINSTANCE(h.0)).unwrap_or_default();
                 match SetWindowsHookExW(WH_KEYBOARD_LL, Some(proc), module, 0) {
                     Ok(h) => hook = Some(h),
@@ -251,8 +208,15 @@ pub fn spawn(tx: Sender<Event>) {
                     }
                 }
             } else if !ACTIVE.load(Ordering::Acquire) {
-                if let Some(h) = hook.take() {
-                    let _ = UnhookWindowsHookEx(h);
+                update_state(|s| s.cancel_pending());
+                // Do not uninstall mid-press: a key-up must not escape after
+                // its key-down was swallowed. The callback wakes this worker
+                // again as soon as that key is released.
+                if !update_state(|s| s.has_owned_input()) {
+                    if let Some(h) = hook.take() {
+                        let _ = UnhookWindowsHookEx(h);
+                    }
+                    reset();
                 }
             }
             // Dedicated message queue; no polling or blocking I/O in the callback.

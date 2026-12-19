@@ -55,7 +55,7 @@ pub enum Event {
     FileSearch(FileSearchResult),
     AudioOutputs(Vec<AudioOutput>),
     Radios(crate::platform::radios::RadioSnapshot),
-    Brightness(Option<u8>),
+    Brightness(usize, Option<u8>),
     Notice(String),
     Theme {
         light: bool,
@@ -147,7 +147,7 @@ impl Event {
             Event::FileSearch(_) => EventKind::FileSearch,
             Event::AudioOutputs(_) => EventKind::AudioOutputs,
             Event::Radios(_) => EventKind::Radios,
-            Event::Brightness(_) => EventKind::Brightness,
+            Event::Brightness(..) => EventKind::Brightness,
             Event::Notice(_) => EventKind::Notice,
             Event::Theme { .. } => EventKind::Theme,
             Event::Icon { .. } => EventKind::Icon,
@@ -468,7 +468,7 @@ mod tests {
         assert_eq!(Event::notice("x").kind(), EventKind::Notice);
         assert!(!Event::notice("x").is_sticky());
         assert!(!Event::ClickAway.is_sticky());
-        assert!(Event::Brightness(None).is_sticky());
+        assert!(Event::Brightness(0, None).is_sticky());
         assert!(Event::Theme { light: true }.is_sticky());
         assert!(!EventKind::Icon.is_sticky()); // unbounded per-key: never cached
     }
@@ -476,17 +476,17 @@ mod tests {
     #[test]
     fn late_subscriber_gets_only_the_latest_state() {
         let bus = Bus::new();
-        bus.publish(Event::Brightness(Some(50)));
-        bus.publish(Event::Brightness(Some(60)));
+        bus.publish(Event::Brightness(0, Some(50)));
+        bus.publish(Event::Brightness(0, Some(60)));
         wait_until(|| {
             matches!(
                 bus.latest(EventKind::Brightness),
-                Some(Event::Brightness(Some(60)))
+                Some(Event::Brightness(0, Some(60)))
             )
         });
 
         let mut sub = bus.subscription_with_state();
-        assert!(matches!(sub.try_recv(), Some(Event::Brightness(Some(60)))));
+        assert!(matches!(sub.try_recv(), Some(Event::Brightness(0, Some(60)))));
         assert!(sub.try_recv().is_none());
 
         // A plain subscription starts empty.

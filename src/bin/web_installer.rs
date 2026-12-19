@@ -116,6 +116,7 @@ fn parse_release(
         setup_name,
         setup_size,
         digest,
+        notes: rel["body"].as_str().unwrap_or_default().chars().take(16_000).collect(),
     })
 }
 

@@ -475,3 +475,33 @@ Unit tests cover settings migration, search ranking, geometry, Windows-key state
 Use [WINDOWS-TEST-CHECKLIST.md](WINDOWS-TEST-CHECKLIST.md) before publishing, particularly after changes to startup, Explorer replacement, Windows-key shortcuts, monitor DPI, media playback, previews or installation. Test sign-in, application upgrades, exit and uninstall on Windows 11.
 
 For problems, include your CleanDock version, Windows build, steps to reproduce and relevant compiler or application errors in a [GitHub issue](https://github.com/Aidenthebest6789/CleanDock/issues).
+
+
+## Maintaining release notes
+
+Before releasing a new version, replace the contents of the repository's
+`CHANGELOG.md` with the changes for that version. The file is embedded in
+CleanDock's Updates tab when compiled. GitHub Actions also uses the same file
+as the release description, so older CleanDock versions can show the upcoming
+release's notes before installation.
+
+After editing the source and changelog:
+
+```powershell
+cargo fmt --all
+cargo test --locked --target x86_64-pc-windows-msvc
+git add .
+git commit -m "Improve CleanDock and update release notes"
+.\release.ps1 patch
+```
+
+The dock's Widgets button opens the native Windows Widgets board. It respects
+the available Windows Widgets preference and can be hidden in CleanDock
+Appearance settings. Windows does not expose an API to embed arbitrary
+Explorer taskbar widgets in CleanDock; their original native content is not
+copied. Quick toggles for Airplane mode and Night light use the Windows
+accessibility provider on demand. The native flyout may appear; if Windows
+does not expose those controls (including localized or unsupported builds),
+right-click the CleanDock tile to open its Windows settings.
+Brightness is hardware-dependent: WMI is used on supported single-display
+systems, and compatible external monitors can use DDC/CI when enabled.

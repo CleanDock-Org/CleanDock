@@ -173,8 +173,12 @@ jobs:
             throw "Tag $tag refers to a different commit. No release was published."
           }
 
+          # Publish exactly the notes embedded in the app from this source commit.
+          if (-not (Test-Path -LiteralPath CHANGELOG.md) -or [string]::IsNullOrWhiteSpace((Get-Content -LiteralPath CHANGELOG.md -Raw))) {
+            throw "Write this version's notes in CHANGELOG.md before publishing."
+          }
           # gh creates a draft, uploads all assets, then publishes; clients do
           # not discover an incomplete release. A failed upload may leave a draft.
-          gh release create $tag "dist/CleanDock-Setup-$v.exe" "dist/CleanDock-Downloader.exe" "dist/CleanDock-Web-Installer.exe" "dist/cleandock-v$v-x86_64-pc-windows-msvc.zip" "dist/SHA256SUMS.txt" --repo $repo --verify-tag --title "CleanDock $v" --generate-notes
+          gh release create $tag "dist/CleanDock-Setup-$v.exe" "dist/CleanDock-Downloader.exe" "dist/CleanDock-Web-Installer.exe" "dist/cleandock-v$v-x86_64-pc-windows-msvc.zip" "dist/SHA256SUMS.txt" --repo $repo --verify-tag --title "CleanDock $v" --notes-file CHANGELOG.md
           if ($LASTEXITCODE -ne 0) { throw "Publishing failed. Check Releases for a draft; build artifacts remain downloadable." }
           "Published [CleanDock $v](https://github.com/$repo/releases/tag/$tag)." >> $env:GITHUB_STEP_SUMMARY

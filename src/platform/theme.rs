@@ -18,7 +18,8 @@
 //!   (taskbar / Start / shell) theme; a dock arguably wants the latter. See
 //!   [`spawn_with`].
 //!
-//! `spawn(bus)` and `read()` keep their old signatures and behavior.
+//! `spawn(bus)` returns the watcher so the app can stop it on shutdown.
+//! `read()` continues to follow the Windows apps theme.
 //!
 //! `windows` features: `Win32_Foundation`, `Win32_System_Registry`,
 //! `Win32_System_Threading`.
@@ -48,6 +49,7 @@ pub enum Source {
     /// `AppsUseLightTheme`: what apps should use (the original behavior).
     Apps,
     /// `SystemUsesLightTheme`: the taskbar, Start and other shell surfaces.
+    #[allow(dead_code)] // Optional shell-theme source; the dock currently follows apps.
     System,
 }
 
@@ -184,9 +186,8 @@ fn stopped_within(stop: &OwnedEvent, ms: u32) -> bool {
 
 // ───────────────────────────── watcher ─────────────────────────────
 
-/// Handle to a running watcher. **Dropping it does not stop the thread** (so
-/// `theme::spawn(bus);` keeps working when the handle is ignored); call
-/// [`stop`](Self::stop) for a clean shutdown.
+/// Handle to a running watcher. Retain this handle for the application's
+/// lifetime and call [`stop`](Self::stop) for a clean shutdown.
 pub struct ThemeWatcher {
     stop: Arc<OwnedEvent>,
     thread: Option<JoinHandle<()>>,
@@ -202,9 +203,9 @@ impl ThemeWatcher {
     }
 }
 
-/// Follows the apps theme. Same behavior as before, minus the bugs.
-pub fn spawn(bus: Sender<Event>) {
-    let _ = spawn_with(bus, Source::Apps);
+/// Follows the apps theme and returns a handle for orderly shutdown.
+pub fn spawn(bus: Sender<Event>) -> Option<ThemeWatcher> {
+    spawn_with(bus, Source::Apps)
 }
 
 /// Starts a watcher for the chosen [`Source`]. Publishes `Event::Theme` once at

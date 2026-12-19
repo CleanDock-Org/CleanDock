@@ -26,6 +26,8 @@ const LEGACY_VERSION: u32 = 1;
 /// never disagree.
 pub const ICON_SIZE: RangeInclusive<f32> = 28.0..=80.0;
 pub const ICON_SPACING: RangeInclusive<f32> = 0.0..=24.0;
+pub const DOCK_ROUNDNESS: RangeInclusive<u8> = 0..=100;
+const DEFAULT_DOCK_ROUNDNESS: u8 = 50;
 const DEFAULT_ICON_SPACING: f32 = 6.0;
 pub const MAGNIFICATION: RangeInclusive<f32> = 1.0..=1.8;
 pub const OPACITY: RangeInclusive<u8> = 60..=100;
@@ -59,6 +61,45 @@ pub enum Theme {
     Dark,
 }
 
+/// The silhouette surrounding the original application artwork.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum IconShape {
+    #[default]
+    Native,
+    Square,
+    Rounded,
+    Circle,
+}
+impl IconShape {
+    pub const ALL: [Self; 4] = [Self::Native, Self::Square, Self::Rounded, Self::Circle];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Native => "Original",
+            Self::Square => "Square",
+            Self::Rounded => "Rounded square",
+            Self::Circle => "Circle",
+        }
+    }
+
+    pub fn radius(self, size: f32) -> f32 {
+        size.max(0.0) * match self {
+            Self::Native | Self::Rounded => 0.24,
+            Self::Square => 0.0,
+            Self::Circle => 0.5,
+        }
+    }
+
+    /// Keep every edge of the original logo visible, including in circles.
+    pub fn artwork_inset(self, size: f32) -> f32 {
+        size.max(0.0) * match self {
+            Self::Native => 0.0,
+            Self::Square | Self::Rounded => 0.10,
+            Self::Circle => 0.16,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PinnedApp {
     pub name: String,
@@ -75,8 +116,11 @@ pub struct Settings {
     pub mode: Mode,
     #[serde(serialize_with = "short_f32")]
     pub icon_size: f32,
+    pub icon_shape: IconShape,
     #[serde(serialize_with = "short_f32")]
     pub dock_size: f32,
+    /// 0 = square corners, 100 = fully rounded ends.
+    pub dock_roundness: u8,
     #[serde(serialize_with = "short_f32")]
     pub icon_spacing: f32,
     #[serde(serialize_with = "short_f32")]
@@ -89,6 +133,7 @@ pub struct Settings {
     pub theme: Theme,
     pub opacity: u8,
     pub reserve_space: bool,
+    // Legacy preference retained for on-disk compatibility. Mode now controls routing.
     pub remap_windows_key: bool,
     pub hide_native_taskbar: bool,
     pub animations: bool,
@@ -96,6 +141,10 @@ pub struct Settings {
     pub show_running: bool,
     pub show_tooltips: bool,
     pub show_clock: bool,
+    pub clock_24h: bool,
+    /// Reserve a dock slot for Windows Widgets if enabled in Windows.
+    pub show_widgets: bool,
+    pub show_media: bool,
     pub auto_check_updates: bool,
     pub pinned: Vec<PinnedApp>,
 }
@@ -131,7 +180,9 @@ impl Default for Settings {
             version: SCHEMA_VERSION,
             mode: Mode::Floating,
             icon_size: DEFAULT_ICON_SIZE,
+            icon_shape: IconShape::Native,
             dock_size: 60.0,
+            dock_roundness: DEFAULT_DOCK_ROUNDNESS,
             icon_spacing: DEFAULT_ICON_SPACING,
             magnification: DEFAULT_MAGNIFICATION,
             monitor: 0,
@@ -147,6 +198,9 @@ impl Default for Settings {
             show_running: true,
             show_tooltips: true,
             show_clock: true,
+            clock_24h: false,
+            show_widgets: true,
+            show_media: true,
             auto_check_updates: true,
             pinned: default_pins(),
         }
@@ -341,7 +395,7 @@ impl Settings {
     }
 
     pub fn windows_key_enabled(&self) -> bool {
-        self.mode == Mode::Replacement && self.remap_windows_key
+        self.mode == Mode::Replacement
     }
 
     pub fn path() -> PathBuf {
@@ -362,6 +416,9 @@ impl Settings {
         self.icon_size = clamp_finite(self.icon_size, &ICON_SIZE, DEFAULT_ICON_SIZE);
         self.icon_spacing = clamp_finite(self.icon_spacing, &ICON_SPACING, DEFAULT_ICON_SPACING);
         self.dock_size = clamp_finite(self.dock_size, &(32.0..=99.0), 60.0);
+        self.dock_roundness = self
+            .dock_roundness
+            .clamp(*DOCK_ROUNDNESS.start(), *DOCK_ROUNDNESS.end());
         self.ensure_dock_fit();
         self.magnification =
             clamp_finite(self.magnification, &MAGNIFICATION, DEFAULT_MAGNIFICATION);
@@ -642,17 +699,18 @@ path='C:\Example.exe'
     }
 
     #[test]
-    fn windows_key_remapping_requires_replacement_and_opt_in_setting() {
+    fn windows_key_routing_follows_mode_even_with_legacy_opt_out() {
         let mut s = Settings::default();
         assert!(!s.windows_key_enabled());
         s.mode = Mode::Replacement;
         assert!(s.windows_key_enabled());
         s.remap_windows_key = false;
-        assert!(!s.windows_key_enabled());
+        assert!(s.windows_key_enabled());
         let encoded = toml::to_string_pretty(&s).unwrap();
-        assert!(!toml::from_str::<Settings>(&encoded)
-            .unwrap()
-            .windows_key_enabled());
+        let mut restored = toml::from_str::<Settings>(&encoded).unwrap();
+        assert!(restored.windows_key_enabled());
+        restored.mode = Mode::Floating;
+        assert!(!restored.windows_key_enabled());
     }
 
     #[test]
@@ -665,6 +723,57 @@ path='C:\Example.exe'
         assert!(!s.edge_suppression_enabled());
         s.mode = Mode::Floating;
         assert!(!s.edge_suppression_enabled());
+    }
+
+    #[test]
+    fn dock_roundness_defaults_clamps_and_persists_independently() {
+        let mut s: Settings = toml::from_str("icon_size = 48\ndock_size = 75").unwrap();
+        assert_eq!(s.dock_roundness, DEFAULT_DOCK_ROUNDNESS);
+        let dimensions = (s.icon_size, s.dock_size, s.icon_spacing, s.dock_x, s.dock_y);
+        s.dock_roundness = 255;
+        let s = s.validate();
+        assert_eq!(s.dock_roundness, 100);
+        assert_eq!(
+            (s.icon_size, s.dock_size, s.icon_spacing, s.dock_x, s.dock_y),
+            dimensions
+        );
+        let encoded = toml::to_string_pretty(&s).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&encoded).unwrap(), s);
+    }
+
+    #[test]
+    fn icon_shape_and_media_settings_persist_without_resizing_dock() {
+        for shape in IconShape::ALL {
+            let original = Settings::default();
+            let s = Settings {
+                icon_shape: shape,
+                show_media: false,
+                ..original.clone()
+            };
+            let copy: Settings = toml::from_str(&toml::to_string_pretty(&s).unwrap()).unwrap();
+            assert_eq!(copy.icon_shape, shape);
+            assert!(!copy.show_media);
+            assert_eq!(copy.icon_size, original.icon_size);
+            assert_eq!(copy.dock_size, original.dock_size);
+            assert!(shape.artwork_inset(48.0) < 24.0);
+        }
+        let old: Settings = toml::from_str("").unwrap();
+        assert_eq!(old.icon_shape, IconShape::Native);
+        assert!(old.show_media);
+        assert_eq!(IconShape::Square.radius(40.0), 0.0);
+        assert_eq!(IconShape::Circle.radius(40.0), 20.0);
+    }
+
+    #[test]
+    fn clock_and_widgets_preferences_round_trip() {
+        let s = Settings { clock_24h: true, show_widgets: false, ..Settings::default() };
+        let encoded = toml::to_string_pretty(&s).unwrap();
+        let decoded: Settings = toml::from_str(&encoded).unwrap();
+        assert!(decoded.clock_24h);
+        assert!(!decoded.show_widgets);
+        let old: Settings = toml::from_str("").unwrap();
+        assert!(!old.clock_24h);
+        assert!(old.show_widgets);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! themselves: they push [`Command`]s into an output list and the caller
 //! decides what to do with them. Rendering alone must never change system state.
 use crate::{
-    settings::{Mode, Settings, Theme},
+    settings::{IconShape, Mode, Settings, Theme},
     types::*,
     update_state::{Status as UpdateStatus, REPO},
 };
@@ -18,8 +18,6 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub const WIDTH: f32 = 418.0;
 pub const QUICK_HEIGHT: f32 = 392.0;
-pub const MEDIA_HEIGHT: f32 = 132.0;
-pub const MEDIA_GAP: f32 = 8.0;
 pub const SETTINGS_HEIGHT: f32 = 484.0;
 pub const DETAIL_HEIGHT: f32 = 484.0;
 pub const LAUNCHER_HEIGHT: f32 = 550.0;
@@ -71,8 +69,6 @@ pub enum Page {
     Bluetooth,
     Sound,
     Accessibility,
-    Airplane,
-    NightLight,
     Display,
 }
 
@@ -118,6 +114,7 @@ pub enum Command {
     Brightness(u8),
     Wifi(bool),
     Bluetooth(bool),
+    ToggleNative(crate::platform::native_quick::Switch),
     View(Page),
     WifiScan,
     WifiConnect {
@@ -171,6 +168,7 @@ pub struct State<'a> {
     pub audio: &'a AudioState,
     pub net: &'a NetState,
     pub radios: &'a RadioSnapshot,
+    pub native_switches: crate::platform::native_quick::Switches,
     pub brightness: Option<u8>,
     pub health: Option<u8>,
     pub notice: Option<&'a str>,
@@ -247,6 +245,9 @@ impl Palette {
     fn apply_settings(self, ui: &mut Ui, light: bool) {
         *ui.visuals_mut() = self.settings_visuals(light);
         ui.spacing_mut().scroll = style::ScrollStyle::solid();
+        ui.spacing_mut().item_spacing = vec2(10.0, 9.0);
+        ui.spacing_mut().button_padding = vec2(12.0, 7.0);
+        ui.spacing_mut().interact_size.y = 28.0;
     }
 
     fn settings_visuals(self, light: bool) -> Visuals {
@@ -288,6 +289,18 @@ impl Palette {
         v.widgets.open.bg_stroke = Stroke::new(1.0_f32, self.accent);
         v.extreme_bg_color = self.tile;
         v.faint_bg_color = hover;
+        for state in [
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            state.rounding = Rounding::same(7.0);
+        }
+        v.selection.bg_fill = hover;
+        v.selection.stroke = Stroke::new(1.0, self.text);
+        v.window_rounding = Rounding::same(12.0);
         v.panel_fill = self.panel;
         v.hyperlink_color = self.accent;
         v
@@ -399,6 +412,8 @@ enum Icon {
     Captions,
     Chevron,
     Power,
+    Sliders,
+    Refresh,
 }
 
 /// `steps + 1` points along an arc starting at `start` radians.
@@ -472,11 +487,12 @@ fn glyph(p: &Painter, c: Pos2, icon: Icon, color: Color32) {
             }
         }
         Icon::Airplane => {
-            line(vec2(0.0, -10.0), vec2(0.0, 10.0));
-            line(vec2(0.0, -3.0), vec2(-10.0, 4.0));
-            line(vec2(0.0, -3.0), vec2(10.0, 4.0));
-            line(vec2(0.0, 7.0), vec2(-4.0, 10.0));
-            line(vec2(0.0, 7.0), vec2(4.0, 10.0));
+            p.add(Shape::line(poly(&[
+                vec2(-10., -2.), vec2(-6., -2.), vec2(-8., -7.), vec2(-5., -7.),
+                vec2(0., -2.), vec2(7., -2.), vec2(10., 0.), vec2(7., 2.),
+                vec2(0., 2.), vec2(-5., 7.), vec2(-8., 7.), vec2(-6., 2.),
+                vec2(-10., 2.), vec2(-12., 0.), vec2(-10., -2.),
+            ]), s));
         }
         Icon::Accessibility => {
             p.circle_filled(c + vec2(0.0, -8.0), 2.5, color);
@@ -510,6 +526,18 @@ fn glyph(p: &Painter, c: Pos2, icon: Icon, color: Color32) {
         Icon::Power => {
             p.add(Shape::line(arc(c, 8.0, -0.95, 5.04, 24), s));
             line(vec2(0.0, -10.0), vec2(0.0, -1.5));
+        }
+        Icon::Sliders => {
+            for (y, x) in [(-7.0, -3.0), (0.0, 4.0), (7.0, -1.0)] {
+                line(vec2(-10.0, y), vec2(x - 3.0, y));
+                line(vec2(x + 3.0, y), vec2(10.0, y));
+                p.circle_stroke(c + vec2(x, y), 2.6, s);
+            }
+        }
+        Icon::Refresh => {
+            p.add(Shape::line(arc(c, 8.0, -0.8, 4.8, 24), s));
+            line(vec2(5.5, -5.7), vec2(5.5, -10.0));
+            line(vec2(5.5, -5.7), vec2(10.0, -5.7));
         }
         Icon::Chevron => {
             line(vec2(-3.0, -5.0), vec2(3.0, 0.0));
@@ -691,35 +719,66 @@ fn tiny_button(ui: &mut Ui, rect: Rect, p: Palette, id: &str, icon: Icon, tip: &
 // Now playing
 // ---------------------------------------------------------------------------
 
+/// The reservation includes eight points of separation from the app icons.
+/// Narrow screens progressively hide metadata, then artwork/skip buttons,
+/// rather than consuming the space required by the dock's other controls.
+pub(crate) fn media_slot_width(room: f32) -> f32 {
+    if room >= 268.0 {
+        268.0
+    } else if room >= 144.0 {
+        144.0
+    } else if room >= 52.0 {
+        52.0
+    } else {
+        0.0
+    }
+}
+
 struct MediaLayout {
-    logo: Rect,
-    source: Rect,
-    title: Rect,
-    artist: Rect,
-    previous: Rect,
+    artwork: Option<Rect>,
+    title: Option<Rect>,
+    artist: Option<Rect>,
+    previous: Option<Rect>,
     play_pause: Rect,
-    next: Rect,
+    next: Option<Rect>,
 }
 impl MediaLayout {
-    fn new(rect: Rect) -> Self {
-        let logo = Rect::from_min_size(rect.min + vec2(13., 9.), vec2(64., 64.));
-        let x = logo.right() + 12.;
-        let line = |y: f32, h: f32| {
-            Rect::from_min_max(
-                pos2(x, rect.top() + y),
-                pos2(rect.right() - 14., rect.top() + y + h),
-            )
-        };
-        let center = pos2(rect.center().x, rect.bottom() - 29.);
-        Self {
-            logo,
-            source: line(10., 17.),
-            title: line(27., 23.),
-            artist: line(50., 18.),
-            previous: Rect::from_center_size(center - vec2(56., 0.), vec2(44., 42.)),
-            play_pause: Rect::from_center_size(center, vec2(46., 46.)),
-            next: Rect::from_center_size(center + vec2(56., 0.), vec2(44., 42.)),
+    fn new(rect: Rect) -> Option<Self> {
+        if rect.width() < 42.0 || rect.height() < 26.0 {
+            return None;
         }
+        let cy = rect.center().y;
+        let button = (rect.height() - 4.0).clamp(22.0, 29.0);
+        let play_only = rect.width() < 120.0;
+        if play_only {
+            return Some(Self {
+                artwork: None, title: None, artist: None, previous: None,
+                play_pause: Rect::from_center_size(rect.center(), vec2(button, button)),
+                next: None,
+            });
+        }
+        let next = Rect::from_center_size(
+            pos2(rect.right() - 3.0 - button / 2.0, cy),
+            vec2(button, button),
+        );
+        let play_pause = next.translate(vec2(-button - 2.0, 0.0));
+        let previous = play_pause.translate(vec2(-button - 2.0, 0.0));
+        let size = (rect.height() - 8.0).min(36.0)
+            .min((previous.left() - rect.left() - 8.0).max(1.0));
+        let artwork = Rect::from_center_size(
+            pos2(rect.left() + 4.0 + size / 2.0, cy),
+            vec2(size, size),
+        );
+        let left = artwork.right() + 7.0;
+        let right = previous.left() - 5.0;
+        let metadata = rect.width() >= 220.0 && right - left >= 40.0;
+        let lines = metadata && rect.height() >= 36.0;
+        let title = metadata.then(|| Rect::from_min_max(
+            pos2(left, cy - if lines { 14.0 } else { 8.0 }),
+            pos2(right, cy + if lines { 1.0 } else { 8.0 }),
+        ));
+        let artist = lines.then(|| Rect::from_min_max(pos2(left, cy + 2.0), pos2(right, cy + 15.0)));
+        Some(Self { artwork: Some(artwork), title, artist, previous: Some(previous), play_pause, next: Some(next) })
     }
 }
 
@@ -818,7 +877,7 @@ fn transport_button(
             palette.text,
         )
     };
-    let corner = if primary { 23. } else { 12. };
+    let corner = if primary { rect.width().min(rect.height()) * 0.5 } else { 7.0 };
     if fill != Color32::TRANSPARENT {
         painter.rect_filled(rect, corner, fill);
     }
@@ -837,10 +896,9 @@ fn transport_button(
     clicked
 }
 
-/// Paint the actual source's Windows app icon and media transport controls.
-/// Merely drawing the card cannot trigger playback: return an intent only
-/// from one of the interactive glyph buttons.
-pub fn media_card(
+/// Inline player: live artwork, fitted track details, and real media
+/// commands. A compact slot still exposes the current track on hover.
+pub fn media_strip(
     ui: &mut Ui,
     rect: Rect,
     light: bool,
@@ -848,111 +906,53 @@ pub fn media_card(
     artwork: Option<&TextureHandle>,
 ) -> Option<crate::platform::media::Action> {
     use crate::platform::media::Action;
-    if rect.width() < 200. || rect.height() < MEDIA_HEIGHT {
-        return None;
-    }
+    let layout = MediaLayout::new(rect)?;
     let palette = Palette::new(light);
-    let layout = MediaLayout::new(rect);
     let mut child = sub_ui(ui, rect);
     let painter = child.painter();
-    painter.rect_filled(rect, 15., palette.tile);
-    painter.rect_stroke(rect, 15., Stroke::new(1_f32, palette.border));
+    let radius = (rect.height() * 0.28).min(12.0);
+    painter.rect_filled(rect, radius, palette.tile);
+    painter.rect_stroke(rect, radius, Stroke::new(1.0, palette.border));
 
-    painter.rect_filled(layout.logo, 12., palette.panel);
-    if let Some(artwork) = artwork {
-        let [w, h] = artwork.size();
-        let area = layout.logo;
-        let scale = (area.width() / w.max(1) as f32).min(area.height() / h.max(1) as f32);
-        let image = Rect::from_center_size(area.center(), vec2(w as f32 * scale, h as f32 * scale));
-        painter.image(
-            artwork.id(),
-            image,
-            Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-            Color32::WHITE,
-        );
-    } else {
-        // Neutral fallback when a player does not expose content artwork.
-        let c = layout.logo.center();
-        painter.circle_filled(c + vec2(-2., 7.), 4.8, palette.muted);
-        painter.line_segment(
-            [c + vec2(2., 7.), c + vec2(2., -12.)],
-            Stroke::new(2.8_f32, palette.muted),
-        );
-        painter.line_segment(
-            [c + vec2(2., -12.), c + vec2(11., -8.)],
-            Stroke::new(2.8_f32, palette.muted),
-        );
+    let title = media.title.lines().next().filter(|s| !s.trim().is_empty()).unwrap_or("Now playing");
+    let artist = media.artist.lines().next().filter(|s| !s.trim().is_empty())
+        .unwrap_or(media.source_name.as_str());
+    if let Some(area) = layout.artwork {
+        painter.rect_filled(area, 6.0, palette.panel);
+        if let Some(texture) = artwork {
+            let [w, h] = texture.size();
+            let scale = (area.width() / w.max(1) as f32).min(area.height() / h.max(1) as f32);
+            let image = Rect::from_center_size(area.center(), vec2(w as f32 * scale, h as f32 * scale));
+            painter.image(texture.id(), image, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        } else {
+            let c = area.center();
+            let k = area.width().min(area.height()) / 36.0;
+            painter.circle_filled(c + vec2(-3., 6.) * k, 4.0 * k, palette.muted);
+            painter.line_segment([c + vec2(0., 6.) * k, c + vec2(0., -8.) * k], Stroke::new(2.3 * k, palette.muted));
+            painter.line_segment([c + vec2(0., -8.) * k, c + vec2(8., -5.) * k], Stroke::new(2.3 * k, palette.muted));
+        }
     }
-
-    fn single_line(s: &str) -> &str {
-        s.lines().next().unwrap_or_default()
+    if let Some(r) = layout.title {
+        fitted(painter, r, title, 12.0, palette.text);
     }
-    fitted(
-        painter,
-        layout.source,
-        single_line(&media.source_name),
-        12.,
-        palette.muted,
-    );
-    fitted(
-        painter,
-        layout.title,
-        single_line(&media.title),
-        18.,
-        palette.text,
-    );
-    if !media.artist.trim().is_empty() {
-        fitted(
-            painter,
-            layout.artist,
-            single_line(&media.artist),
-            13.5,
-            palette.muted,
-        );
+    if let Some(r) = layout.artist {
+        fitted(painter, r, artist, 10.5, palette.muted);
     }
 
-    // Paint every control on every frame; do not short-circuit after a click.
-    let previous = transport_button(
-        &mut child,
-        layout.previous,
-        palette,
-        Action::Previous,
-        media.can_previous,
-        false,
-        "Previous",
-    );
-    let toggle = if media.playing {
-        Action::Pause
-    } else {
-        Action::Play
-    };
-    let play_pause = transport_button(
-        &mut child,
-        layout.play_pause,
-        palette,
-        toggle,
-        media.can_play_pause,
-        true,
-        if media.playing { "Pause" } else { "Play" },
-    );
-    let next = transport_button(
-        &mut child,
-        layout.next,
-        palette,
-        Action::Next,
-        media.can_next,
-        false,
-        "Next",
-    );
-    if previous {
-        Some(Action::Previous)
-    } else if play_pause {
-        Some(toggle)
-    } else if next {
-        Some(Action::Next)
-    } else {
-        None
-    }
+    let previous = layout.previous.is_some_and(|r| {
+        transport_button(&mut child, r, palette, Action::Previous, media.can_previous, false, "Previous track")
+    });
+    let toggle = if media.playing { Action::Pause } else { Action::Play };
+    let label = format!("{} · {}", if media.playing { "Pause" } else { "Play" }, title);
+    let play_pause = transport_button(&mut child, layout.play_pause, palette, toggle,
+        media.can_play_pause, true, &label);
+    let next = layout.next.is_some_and(|r| {
+        transport_button(&mut child, r, palette, Action::Next, media.can_next, false, "Next track")
+    });
+    if previous { Some(Action::Previous) }
+    else if play_pause { Some(toggle) }
+    else if next { Some(Action::Next) }
+    else { None }
 }
 
 /// Geometry of the control center, scaled down ("density") when the host
@@ -1170,9 +1170,9 @@ fn quick_tiles(
                 id: "plane",
                 icon: Icon::Airplane,
                 name: "Airplane mode",
-                subtitle: "Options",
-                active: false,
-                main: Command::View(Page::Airplane),
+                subtitle: "",
+                active: state.native_switches.airplane == Some(true),
+                main: Command::ToggleNative(crate::platform::native_quick::Switch::Airplane),
                 details: None,
             },
         ),
@@ -1194,9 +1194,9 @@ fn quick_tiles(
                 id: "night",
                 icon: Icon::Moon,
                 name: "Night light",
-                subtitle: "Options",
-                active: false,
-                main: Command::View(Page::NightLight),
+                subtitle: "",
+                active: state.native_switches.night_light == Some(true),
+                main: Command::ToggleNative(crate::platform::native_quick::Switch::NightLight),
                 details: None,
             },
         ),
@@ -1214,7 +1214,38 @@ fn quick_tiles(
         ),
     ];
     for ((col, row), t) in tiles {
-        tile(ui, l.tile_rect(col, row), p, t, out);
+        if let Command::ToggleNative(which) = &t.main {
+            let rect = l.tile_rect(col, row);
+            let response = ui.interact(rect, Id::new(("native-toggle", t.id)), Sense::click());
+            response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t.name));
+            let busy = state.native_switches.pending.is_some();
+            let fill = if t.active { p.accent } else if response.hovered() { p.border } else { p.tile };
+            ui.painter().rect_filled(rect, 7.0, fill);
+            ui.painter().rect_stroke(rect, 7.0, Stroke::new(1.0, p.border));
+            if response.has_focus() { focus_ring(ui.painter(), rect, 7.0, p); }
+            glyph(ui.painter(), rect.center(), t.icon, if t.active { p.on_accent } else { p.text });
+            if response.clicked() && !busy {
+                out.push(Command::ToggleNative(*which));
+            }
+            if response.secondary_clicked() && !busy {
+                out.push(Command::Uri(if *which == crate::platform::native_quick::Switch::Airplane { uri::AIRPLANE } else { uri::NIGHT_LIGHT }));
+            }
+            let hint = if busy {
+                format!("{} · waiting for Windows", t.name)
+            } else {
+                let last = match which {
+                    crate::platform::native_quick::Switch::Airplane => state.native_switches.airplane,
+                    crate::platform::native_quick::Switch::NightLight => state.native_switches.night_light,
+                };
+                let status = match last { Some(true) => "Last confirmed: on", Some(false) => "Last confirmed: off", None => "State not yet checked" };
+                format!("{} · click to toggle
+{status}
+Right-click for Windows settings", t.name)
+            };
+            response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint);
+        } else {
+            tile(ui, l.tile_rect(col, row), p, t, out);
+        }
     }
 }
 
@@ -1272,7 +1303,7 @@ fn quick_sliders(
             ui,
             p,
             l.slider_rect(0),
-            "Display brightness · open settings",
+            "Brightness unavailable · display settings",
         );
     }
     if tiny_button(
@@ -1410,6 +1441,23 @@ fn mb(bytes: u64) -> f64 {
     bytes as f64 / 1_048_576.0
 }
 
+/// Small, safe Markdown-like note renderer. All text is displayed locally;
+/// remote release notes cannot execute HTML, commands, or external links.
+fn render_release_notes(ui: &mut Ui, p: Palette, notes: &str) {
+    for line in notes.lines().take(200) {
+        let line = line.trim();
+        if line.is_empty() {
+            ui.add_space(3.0);
+        } else if line.starts_with('#') {
+            ui.label(RichText::new(line.trim_start_matches('#').trim()).strong().color(p.text));
+        } else if let Some(bullet) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+            ui.label(RichText::new(format!("• {bullet}")).color(p.text));
+        } else {
+            ui.label(RichText::new(line).color(p.text));
+        }
+    }
+}
+
 fn updates_ui(
     ui: &mut Ui,
     p: Palette,
@@ -1417,77 +1465,67 @@ fn updates_ui(
     update: &UpdateStatus,
     out: &mut Vec<Command>,
 ) {
-    ui.label(
-        RichText::new("Software updates")
-            .size(17.0)
-            .strong()
-            .color(p.text),
-    );
-    ui.label(
-        RichText::new(format!("Installed version {}", env!("CARGO_PKG_VERSION"))).color(p.muted),
-    );
-    ui.checkbox(
-        &mut settings.auto_check_updates,
-        "Automatically check for updates",
-    );
-    ui.separator();
-    match update {
-        UpdateStatus::Idle => {
-            ui.label("Check GitHub for the latest stable release.");
-        }
-        UpdateStatus::Unconfigured => {
-            ui.label("Updates are not configured for this local build. Set the GitHub repository when building.");
-        }
-        UpdateStatus::Checking => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Checking GitHub…");
-            });
-        }
-        UpdateStatus::Current => {
-            ui.label(RichText::new("You're up to date").strong().color(p.text));
-        }
-        UpdateStatus::Available(release) => {
-            ui.label(
-                RichText::new(format!("Version {} is available", release.version))
-                    .strong()
-                    .color(p.accent),
-            );
-            ui.label(format!(
-                "{:.1} MB · Windows installer",
-                mb(release.setup_size)
-            ));
-            if ui.button("Download & install").clicked() {
-                out.push(Command::InstallUpdate);
+    ui.label(RichText::new(format!("CleanDock {}", env!("CARGO_PKG_VERSION"))).size(14.0).color(p.muted));
+    Frame::none()
+        .fill(p.panel)
+        .stroke(Stroke::new(1.0, p.border))
+        .rounding(10.0)
+        .inner_margin(14.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            match update {
+                UpdateStatus::Idle => {
+                    ui.label(RichText::new("Ready to check for updates").size(20.0).strong().color(p.text));
+                    msg(ui, p, "Check for the latest stable version of CleanDock.");
+                }
+                UpdateStatus::Unconfigured => {
+                    ui.label(RichText::new("Updates not configured").size(20.0).strong().color(p.text));
+                    msg(ui, p, "Set the GitHub repository when building CleanDock.");
+                }
+                UpdateStatus::Checking => {
+                    ui.horizontal(|ui| {
+                        ui.add(Spinner::new().size(26.0).color(p.accent));
+                        ui.label(RichText::new("Checking for updates…").size(20.0).strong().color(p.text));
+                    });
+                    msg(ui, p, "Looking for a newer stable release.");
+                }
+                UpdateStatus::Current => {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                        let green = if p.text == Color32::BLACK { Color32::from_rgb(26, 125, 68) } else { Color32::from_rgb(91, 210, 143) };
+                        ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(1.8, green));
+                        ui.painter().add(Shape::line(vec![r.center()+vec2(-5., 0.), r.center()+vec2(-1., 4.), r.center()+vec2(6., -4.)], Stroke::new(2.0, green)));
+                        ui.label(RichText::new("You're up to date").size(21.0).strong().color(p.text));
+                    });
+                    msg(ui, p, "You have the latest stable release.");
+                }
+                UpdateStatus::Available(release) => {
+                    ui.label(RichText::new(format!("Version {} is available", release.version)).size(20.0).strong().color(p.accent));
+                    msg(ui, p, &format!("{:.1} MB · Windows installer", mb(release.setup_size)));
+                    if ui.button("Download & install").clicked() {
+                        out.push(Command::InstallUpdate);
+                    }
+                    msg(ui, p, "Your settings and pinned apps are kept when setup finishes.");
+                }
+                UpdateStatus::Downloading { release, received, total } => {
+                    ui.label(RichText::new(format!("Downloading version {}", release.version)).strong().color(p.text));
+                    ui.add(ProgressBar::new(update.progress().unwrap_or(0.0)).show_percentage());
+                    msg(ui, p, &format!("{:.1} / {:.1} MB", mb(*received), mb(*total)));
+                    if ui.button("Cancel download").clicked() { out.push(Command::CancelUpdate); }
+                }
+                UpdateStatus::Cancelling => {
+                    ui.horizontal(|ui| { ui.spinner(); ui.label("Cancelling download…"); });
+                }
+                UpdateStatus::InstallerOpen => {
+                    ui.label("Installer open. Follow the setup instructions to finish.");
+                }
+                UpdateStatus::Finished(message) => { ui.label(message); }
+                UpdateStatus::Failed(message) => {
+                    ui.label(RichText::new("Couldn't check or install updates").strong().color(p.danger));
+                    ui.label(message);
+                }
             }
-            ui.label(
-                RichText::new("The installer will open for your confirmation and close CleanDock safely. Your pins and settings are kept.")
-                    .small()
-                    .color(p.muted),
-            );
-        }
-        UpdateStatus::Downloading {
-            release,
-            received,
-            total,
-        } => {
-            ui.label(format!("Downloading version {}", release.version));
-            ui.add(ProgressBar::new(update.progress().unwrap_or(0.0)).show_percentage());
-            ui.label(format!("{:.1} / {:.1} MB", mb(*received), mb(*total)));
-            if ui.button("Cancel download").clicked() {
-                out.push(Command::CancelUpdate);
-            }
-        }
-        UpdateStatus::Cancelling => {
-            ui.label("Cancelling download…");
-        }
-        UpdateStatus::InstallerOpen => {
-            ui.label("Installer open. Follow the setup instructions to finish.");
-        }
-        UpdateStatus::Finished(message) | UpdateStatus::Failed(message) => {
-            ui.label(message);
-        }
-    }
+        });
     ui.add_space(6.0);
     let can_check = !update.busy() && !REPO.is_empty();
     if ui
@@ -1496,6 +1534,20 @@ fn updates_ui(
     {
         out.push(Command::CheckUpdates);
     }
+    ui.checkbox(&mut settings.auto_check_updates, "Automatically check for updates");
+    ui.separator();
+    if let Some(release) = update.release() {
+        ui.label(RichText::new(format!("What's new in {}", release.version)).size(17.0).strong().color(p.text));
+        if release.notes.trim().is_empty() {
+            msg(ui, p, "No release notes were provided.");
+        } else {
+            render_release_notes(ui, p, &release.notes);
+        }
+        ui.separator();
+    }
+    ui.label(RichText::new(format!("What's new in your installed version ({})", env!("CARGO_PKG_VERSION"))).size(17.0).strong().color(p.text));
+    render_release_notes(ui, p, include_str!("../CHANGELOG.md"));
+    ui.separator();
     if !REPO.is_empty() {
         ui.hyperlink_to(
             "View GitHub releases",
@@ -1530,68 +1582,61 @@ impl SettingsTab {
     }
 }
 
-fn subheading(ui: &mut Ui, p: Palette, title: &str) {
-    ui.label(RichText::new(title).strong().size(15.0).color(p.accent));
+/// A compact settings group. The old embedded settings view can use the
+/// same groups at its narrower width without maintaining duplicate controls.
+fn settings_card(ui: &mut Ui, p: Palette, title: &str, body: impl FnOnce(&mut Ui)) {
+    Frame::none()
+        .fill(p.tile)
+        .stroke(Stroke::new(1.0, p.border))
+        .rounding(12.0)
+        .inner_margin(16.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new(title).size(16.0).strong().color(p.text));
+            ui.add_space(4.0);
+            body(ui);
+        });
+    ui.add_space(4.0);
 }
 
 fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: &mut Vec<Command>) {
-    subheading(ui, p, "Taskbar integration");
-    ui.radio_value(
-        &mut next.mode,
-        Mode::Floating,
-        "Floating · keep the Windows taskbar",
-    );
-    ui.radio_value(
-        &mut next.mode,
-        Mode::Replacement,
-        "Replacement · hide Windows taskbar",
-    );
-    msg(
-        ui,
-        p,
-        "The visibility guard hides the native taskbar at the screen edge. Restore taskbar returns Windows to normal.",
-    );
-    ui.add_enabled_ui(next.mode == Mode::Replacement, |ui| {
-        ui.checkbox(
-            &mut next.hide_native_taskbar,
-            "Prevent native taskbar edge reveal",
-        );
-        ui.checkbox(
-            &mut next.reserve_space,
-            "Reserve bottom strip (leaves wallpaper around dock)",
-        );
-        ui.checkbox(
-            &mut next.remap_windows_key,
-            "Windows key opens CleanDock launcher",
-        );
+    settings_card(ui, p, "Taskbar integration", |ui| {
+        ui.radio_value(&mut next.mode, Mode::Floating, "Floating");
+        msg(ui, p, "Keep the Windows taskbar alongside CleanDock.");
+        ui.radio_value(&mut next.mode, Mode::Replacement, "Replacement");
+        msg(ui, p, "Use CleanDock instead of the Windows taskbar.");
+        ui.separator();
+        ui.add_enabled_ui(next.mode == Mode::Replacement, |ui| {
+            ui.checkbox(&mut next.hide_native_taskbar, "Prevent native taskbar edge reveal");
+            ui.checkbox(&mut next.reserve_space, "Reserve bottom strip");
+            msg(ui, p, "The Windows key toggles the CleanDock launcher in Replacement mode.");
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Windows taskbar settings").clicked() {
+                out.push(Command::Uri(uri::TASKBAR));
+            }
+            if ui.button("Restore taskbar").clicked() {
+                out.push(Command::Restore);
+            }
+        });
     });
-    ui.horizontal(|ui| {
-        if ui.button("Windows taskbar settings").clicked() {
-            out.push(Command::Uri(uri::TASKBAR));
+    settings_card(ui, p, "Startup", |ui| {
+        let mut startup = startup;
+        if ui.checkbox(&mut startup, "Launch when I sign in").changed() {
+            out.push(Command::Startup(startup));
         }
-        if ui.button("Restore taskbar").clicked() {
-            out.push(Command::Restore);
-        }
+        msg(ui, p, "Start CleanDock automatically when you sign in to Windows.");
     });
-    ui.separator();
-
-    subheading(ui, p, "Startup & permissions");
-    let mut startup = startup;
-    if ui.checkbox(&mut startup, "Launch when I sign in").changed() {
-        out.push(Command::Startup(startup));
-    }
-    msg(
-        ui,
-        p,
-        "Runs without admin rights. Radio access is requested on demand; app-menu administrator launches elevate only the selected app.",
-    );
-    ui.horizontal(|ui| {
-        if ui.button("Refresh system status").clicked() {
-            out.push(Command::Refresh);
-        }
-        if ui.button("Quit CleanDock").clicked() {
-            out.push(Command::Quit);
-        }
+    settings_card(ui, p, "Maintenance", |ui| {
+        msg(ui, p, "CleanDock runs without administrator rights. Permissions are requested only when needed.");
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Refresh system status").clicked() {
+                out.push(Command::Refresh);
+            }
+            if ui.button(RichText::new("Quit CleanDock").color(p.danger)).clicked() {
+                out.push(Command::Quit);
+            }
+        });
     });
 }
 
@@ -1600,7 +1645,9 @@ fn reset_appearance(next: &mut Settings) {
     let d = Settings::default();
     next.theme = d.theme;
     next.icon_size = d.icon_size;
+    next.icon_shape = d.icon_shape;
     next.dock_size = d.dock_size;
+    next.dock_roundness = d.dock_roundness;
     next.icon_spacing = d.icon_spacing;
     next.magnification = d.magnification;
     next.opacity = d.opacity;
@@ -1609,89 +1656,105 @@ fn reset_appearance(next: &mut Settings) {
     next.show_running = d.show_running;
     next.show_tooltips = d.show_tooltips;
     next.show_clock = d.show_clock;
+    next.clock_24h = d.clock_24h;
+    next.show_widgets = d.show_widgets;
+    next.show_media = d.show_media;
     next.ensure_dock_fit();
 }
 
 fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize) {
-    subheading(ui, p, "Appearance & layout");
-    ui.horizontal(|ui| {
-        ui.label("Theme");
-        let current = match next.theme {
-            Theme::System => "Follow Windows",
-            Theme::Light => "Light",
-            Theme::Dark => "Dark",
-        };
-        ComboBox::from_id_salt("theme_pref")
-            .selected_text(current)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut next.theme, Theme::System, "Follow Windows");
-                ui.selectable_value(&mut next.theme, Theme::Light, "Light");
-                ui.selectable_value(&mut next.theme, Theme::Dark, "Dark");
-            });
+    settings_card(ui, p, "Personalization", |ui| {
+        ui.label(RichText::new("Color theme").strong().color(p.text));
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut next.theme, Theme::System, "System");
+            ui.selectable_value(&mut next.theme, Theme::Light, "Light");
+            ui.selectable_value(&mut next.theme, Theme::Dark, "Dark");
+        });
+        ui.separator();
+        ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
+        ui.label("Dock opacity");
+        ui.add(Slider::new(&mut next.opacity, crate::settings::OPACITY).suffix("%"));
+        ui.label("Corner roundness");
+        ui.add(Slider::new(&mut next.dock_roundness, crate::settings::DOCK_ROUNDNESS).suffix("%"));
+        // A small live sample illustrates the rounding, independent of icon size.
+        let (sample, _) = ui.allocate_exact_size(vec2(ui.available_width().min(300.0), 34.0), Sense::hover());
+        let radius = crate::geometry::dock_corner_radius(sample, next.dock_roundness);
+        ui.painter().rect_filled(sample, radius, p.panel);
+        ui.painter().rect_stroke(sample, radius, Stroke::new(1.0, p.border));
+        text(ui.painter(), sample.center(), Align2::CENTER_CENTER, "Corner preview", 12.0, p.muted);
     });
-    ui.spacing_mut().slider_width = 155.0;
-    let minimum_height = next.minimum_dock_height();
-    ui.label(RichText::new("Dock size").strong().color(p.text));
-    ui.add(
-        Slider::new(&mut next.dock_size, minimum_height..=99.0)
-            .integer()
-            .suffix(" px")
-            .text("Dock height"),
-    );
-    if ui.button("Compact dock (minimum fit)").clicked() {
-        next.dock_size = 40.0_f32.max(minimum_height);
-    }
-    ui.label(RichText::new("Icon size").strong().color(p.text));
-    ui.add(
-        Slider::new(&mut next.icon_size, 28.0..=80.0)
-            .integer()
-            .suffix(" px"),
-    );
-    next.ensure_dock_fit();
-    ui.label(RichText::new("Icon spacing").strong().color(p.text));
-    ui.add(
-        Slider::new(&mut next.icon_spacing, crate::settings::ICON_SPACING)
-            .integer()
-            .suffix(" px"),
-    );
-    ui.label(
-        "Dock size changes the background height. Icon spacing changes the gaps between apps.",
-    );
-    ui.add(
-        Slider::new(&mut next.magnification, 1.0..=1.8)
-            .step_by(0.05)
-            .max_decimals(2)
-            .text("Hover zoom"),
-    );
-    ui.add(
-        Slider::new(&mut next.opacity, 60..=100)
-            .suffix("%")
-            .text("Dock opacity"),
-    );
-    ui.checkbox(&mut next.animations, "Smooth animations");
-    ui.checkbox(&mut next.compact_rendering, "Compact rendering (recommended)")
-        .on_hover_text("Reduces GPU work by rendering only the dock and open panel. Disable for full-monitor compatibility.");
-    ui.checkbox(&mut next.show_running, "Show unpinned running apps");
-    ui.checkbox(&mut next.show_tooltips, "App name tooltips");
-    ui.checkbox(&mut next.show_clock, "Show clock");
-    ui.horizontal(|ui| {
-        ui.label("Display");
-        ComboBox::from_id_salt("display_pref")
-            .selected_text(format!("Display {}", next.monitor + 1))
-            .show_ui(ui, |ui| {
-                for n in 0..monitors.max(1) {
-                    let suffix = if n == 0 { " (primary)" } else { "" };
-                    ui.selectable_value(&mut next.monitor, n, format!("Display {}{suffix}", n + 1));
-                }
-            });
+    settings_card(ui, p, "Dock & icons", |ui| {
+        ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
+        ui.label(RichText::new("Icon shape").strong().color(p.text));
+        ui.horizontal_wrapped(|ui| {
+            for shape in IconShape::ALL {
+                ui.selectable_value(&mut next.icon_shape, shape, shape.label());
+            }
+        });
+        ui.horizontal(|ui| {
+            let (sample, _) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
+            settings_app_icon(ui.painter(), sample, p.text.r() < 128, next.icon_shape);
+            msg(ui, p, "Original app artwork is preserved.");
+        });
+        ui.separator();
+        ui.label("Icon size");
+        ui.add(Slider::new(&mut next.icon_size, crate::settings::ICON_SIZE).integer().suffix(" px"));
+        next.ensure_dock_fit();
+        ui.label("Dock height");
+        let minimum_height = next.minimum_dock_height();
+        ui.add(Slider::new(&mut next.dock_size, minimum_height..=99.0).integer().suffix(" px"));
+        msg(ui, p, "The dock stays tall enough to fit its icons.");
+        if ui.button("Fit dock to icons").clicked() {
+            next.dock_size = 40.0_f32.max(minimum_height);
+        }
+        ui.label("Icon spacing");
+        ui.add(Slider::new(&mut next.icon_spacing, crate::settings::ICON_SPACING).integer().suffix(" px"));
+        ui.label("Hover magnification");
+        ui.add(Slider::new(&mut next.magnification, crate::settings::MAGNIFICATION).step_by(0.05).max_decimals(2).suffix("×"));
     });
-    if ui.button("Reset dock position").clicked() {
-        next.dock_x = 0.5;
-        next.dock_y = 1.0;
-    }
-    if ui.button("Reset appearance").clicked() {
-        reset_appearance(next);
-    }
+    settings_card(ui, p, "Motion & performance", |ui| {
+        ui.checkbox(&mut next.animations, "Smooth animations");
+        ui.checkbox(&mut next.compact_rendering, "Compact rendering")
+            .on_hover_text("Reduces GPU work by rendering only the dock and open panel. Disable for full-monitor compatibility.");
+        msg(ui, p, "Compact rendering is recommended for lower GPU usage.");
+    });
+    settings_card(ui, p, "Dock contents", |ui| {
+        ui.checkbox(&mut next.show_running, "Show unpinned running apps");
+        ui.checkbox(&mut next.show_tooltips, "App name tooltips");
+        ui.checkbox(&mut next.show_clock, "Show clock");
+        ui.checkbox(&mut next.show_media, "Show media player in dock");
+        ui.add_enabled_ui(next.show_clock, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Time format");
+                ui.selectable_value(&mut next.clock_24h, false, "12-hour");
+                ui.selectable_value(&mut next.clock_24h, true, "24-hour");
+            });
+        });
+        ui.checkbox(&mut next.show_widgets, "Show Windows Widgets button")
+            .on_hover_text("Reserves space for Windows Widgets when the Windows taskbar Widgets setting is enabled.");
+    });
+    settings_card(ui, p, "Display & position", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Display");
+            ComboBox::from_id_salt("display_pref")
+                .selected_text(format!("Display {}", next.monitor + 1))
+                .show_ui(ui, |ui| {
+                    for n in 0..monitors.max(1) {
+                        let suffix = if n == 0 { " (primary)" } else { "" };
+                        ui.selectable_value(&mut next.monitor, n, format!("Display {}{suffix}", n + 1));
+                    }
+                });
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Reset dock position").clicked() {
+                next.dock_x = 0.5;
+                next.dock_y = 1.0;
+            }
+            if ui.button("Reset appearance").clicked() {
+                reset_appearance(next);
+            }
+        });
+    });
 }
 
 /// Native settings viewport: reuse the original section renderers and commands.
@@ -1708,27 +1771,31 @@ pub(crate) fn settings_window(
     out: &mut Vec<Command>,
 ) {
     let mut p = Palette::new(light);
-    p.text = if light {
-        Color32::BLACK
+    if light {
+        p.panel = Color32::from_rgb(241, 243, 246);
+        p.tile = Color32::WHITE;
+        p.border = Color32::from_rgb(219, 223, 230);
+        p.text = Color32::BLACK;
+        p.muted = Color32::from_rgb(82, 88, 100);
     } else {
-        Color32::WHITE
-    };
+        p.panel = Color32::from_rgb(22, 24, 28);
+        p.tile = Color32::from_rgb(33, 36, 42);
+        p.border = Color32::from_rgb(60, 65, 74);
+        p.text = Color32::WHITE;
+        p.muted = Color32::from_rgb(173, 181, 195);
+    }
     // Popups and child widgets must inherit the same base theme.
     ctx.set_visuals(p.settings_visuals(light));
     let mut next = settings.clone();
     let sidebar = if light {
-        Color32::from_rgb(235, 239, 245)
+        Color32::from_rgb(230, 234, 240)
     } else {
-        Color32::from_rgb(21, 24, 32)
+        Color32::from_rgb(27, 30, 35)
     };
-    let background = if light {
-        Color32::from_rgb(246, 248, 252)
-    } else {
-        Color32::from_rgb(28, 31, 40)
-    };
+    let background = p.panel;
     // Custom window chrome replaces the native Windows caption buttons.
     TopBottomPanel::top("settings-titlebar")
-        .exact_height(42.0)
+        .exact_height(46.0)
         .frame(Frame::none().fill(sidebar))
         .show(ctx, |ui| {
             p.apply_settings(ui, light);
@@ -1746,34 +1813,16 @@ pub(crate) fn settings_window(
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
             let buttons = [
-                (
-                    "close",
-                    "Close Settings",
-                    Color32::from_rgb(255, 95, 87),
-                    "×",
-                ),
-                (
-                    "minimize",
-                    "Minimize Settings",
-                    Color32::from_rgb(254, 188, 46),
-                    "−",
-                ),
-                (
-                    "maximize",
-                    if maximized {
-                        "Restore Settings"
-                    } else {
-                        "Maximize Settings"
-                    },
-                    Color32::from_rgb(40, 200, 64),
-                    if maximized { "↙" } else { "+" },
-                ),
+                ("close", "Close Settings", Color32::from_rgb(255, 95, 87)),
+                ("minimize", "Minimize Settings", Color32::from_rgb(254, 188, 46)),
+                ("maximize", if maximized { "Restore Settings" } else { "Maximize Settings" },
+                 Color32::from_rgb(40, 200, 64)),
             ];
-            for (index, (id, hint, color, glyph)) in buttons.into_iter().enumerate() {
+            for (index, (id, hint, color)) in buttons.into_iter().enumerate() {
                 let center = pos2(rect.left() + 20.0 + index as f32 * 23.0, rect.center().y);
                 let hit = Rect::from_center_size(center, vec2(22.0, 28.0));
-                let response =
-                    ui.interact(hit, Id::new(("settings-window-button", id)), Sense::click());
+                let response = ui.interact(hit, Id::new(("settings-window-button", id)), Sense::click());
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, hint));
                 let hovered = response.hovered();
                 let amount = if settings.animations {
                     ctx.animate_bool(response.id, hovered)
@@ -1782,17 +1831,11 @@ pub(crate) fn settings_window(
                 } else {
                     0.0
                 };
-                ui.painter().circle_filled(center, 6.5 + amount, color);
-                if amount > 0.01 {
-                    let ink = Color32::from_rgba_unmultiplied(35, 28, 25, (amount * 255.0) as u8);
-                    text(
-                        ui.painter(),
-                        center,
-                        Align2::CENTER_CENTER,
-                        glyph,
-                        12.0,
-                        ink,
-                    );
+                let radius = 6.5 + amount * 0.75;
+                // No caption glyphs, even on hover. Tooltips name each action.
+                ui.painter().circle_filled(center, radius, color);
+                if response.has_focus() {
+                    ui.painter().circle_stroke(center, radius + 2.5, Stroke::new(1.0, p.accent));
                 }
                 if response.clicked() {
                     match id {
@@ -1817,17 +1860,17 @@ pub(crate) fn settings_window(
             );
         });
     SidePanel::left("settings-navigation")
-        .exact_width(196.0)
+        .exact_width(202.0)
         .resizable(false)
         .frame(Frame::none().fill(sidebar).inner_margin(16.0))
         .show(ctx, |ui| {
             p.apply_settings(ui, light);
-            ui.label(RichText::new("CleanDock").size(24.0).strong().color(p.text));
-            ui.label(RichText::new("SETTINGS").size(11.0).color(p.muted));
-            ui.add_space(24.0);
+            ui.label(RichText::new("Preferences").size(21.0).strong().color(p.text));
+            ui.add_space(16.0);
             for t in SettingsTab::ALL {
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t.label()));
                 if response.clicked() {
                     *tab = t;
                 }
@@ -1864,33 +1907,25 @@ pub(crate) fn settings_window(
                     2.0,
                     p.accent,
                 );
-                let glyph = match t {
-                    SettingsTab::System => "S",
-                    SettingsTab::Appearance => "A",
-                    SettingsTab::Updates => "U",
+                let icon = match t {
+                    SettingsTab::System => Icon::Gear,
+                    SettingsTab::Appearance => Icon::Sliders,
+                    SettingsTab::Updates => Icon::Refresh,
                 };
-                let badge = Rect::from_center_size(
-                    pos2(rect.left() + 25.0, rect.center().y),
-                    vec2(26.0, 26.0),
-                );
-                ui.painter().rect_filled(badge, 7.0, p.tile);
-                text(
-                    ui.painter(),
-                    badge.center(),
-                    Align2::CENTER_CENTER,
-                    glyph,
-                    14.0,
-                    p.accent,
-                );
+                glyph(ui.painter(), pos2(rect.left() + 24.0, rect.center().y), icon,
+                    if selected { p.accent } else { p.muted });
                 text(
                     ui.painter(),
                     pos2(rect.left() + 46.0, rect.center().y),
                     Align2::LEFT_CENTER,
                     t.label(),
-                    15.0,
+                    14.0,
                     p.text,
                 );
-                ui.add_space(4.0);
+                if response.has_focus() {
+                    ui.painter().rect_stroke(rect, 9.0, Stroke::new(1.0, p.accent));
+                }
+                ui.add_space(2.0);
             }
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                 ui.label(
@@ -1929,19 +1964,22 @@ pub(crate) fn settings_window(
             p.apply_settings(ui, light);
             ui.spacing_mut().item_spacing = vec2(9.0, 12.0);
             ui.spacing_mut().button_padding = vec2(12.0, 7.0);
-            ui.label(RichText::new(tab.label()).size(30.0).strong().color(p.text));
-            let description = match *tab {
-                SettingsTab::System => "Manage Windows integration and startup preferences.",
-                SettingsTab::Appearance => "Personalize your dock, icons and visual effects.",
-                SettingsTab::Updates => "Manage your installed version and software updates.",
-            };
-            ui.label(RichText::new(description).color(p.muted));
-            ui.add_space(6.0);
             ScrollArea::vertical()
                 .id_salt(("settings-window-scroll", *tab))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
                     ui.add_space(8.0 * (1.0 - progress).powi(2));
+                    ui.label(
+                        RichText::new(tab.label()).size(30.0).strong().color(p.text),
+                    );
+                    let description = match *tab {
+                        SettingsTab::System => "Configure Windows integration and startup.",
+                        SettingsTab::Appearance => "Personalize the look and behavior of your dock.",
+                        SettingsTab::Updates => "Manage your installed version and software updates.",
+                    };
+                    ui.label(RichText::new(description).size(13.0).color(p.muted));
+                    ui.add_space(8.0);
                     if let Some(s) = notice {
                         Frame::none()
                             .fill(p.tile)
@@ -1952,21 +1990,13 @@ pub(crate) fn settings_window(
                                 ui.label(RichText::new(s).color(p.accent));
                             });
                     }
-                    Frame::none()
-                        .fill(p.tile)
-                        .stroke(Stroke::new(1.0_f32, p.border))
-                        .rounding(12.0)
-                        .inner_margin(18.0)
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            match *tab {
-                                SettingsTab::System => system_tab(ui, p, &mut next, startup, out),
-                                SettingsTab::Appearance => {
-                                    appearance_tab(ui, p, &mut next, monitors)
-                                }
-                                SettingsTab::Updates => updates_ui(ui, p, &mut next, update, out),
-                            }
-                        });
+                    match *tab {
+                        SettingsTab::System => system_tab(ui, p, &mut next, startup, out),
+                        SettingsTab::Appearance => appearance_tab(ui, p, &mut next, monitors),
+                        SettingsTab::Updates => settings_card(ui, p, "Software updates", |ui| {
+                            updates_ui(ui, p, &mut next, update, out);
+                        }),
+                    }
                 });
         });
     if next != *settings {
@@ -2095,25 +2125,6 @@ fn msg(ui: &mut Ui, p: Palette, message: &str) {
 
 fn section(ui: &mut Ui, p: Palette, text: &str) {
     ui.label(RichText::new(text).size(13.0).strong().color(p.text));
-}
-
-fn toggle(
-    ui: &mut Ui,
-    state: Option<bool>,
-    label: &str,
-    make: impl FnOnce(bool) -> Command,
-    out: &mut Vec<Command>,
-) {
-    let mut on = state.unwrap_or(false);
-    if ui
-        .add_enabled(state.is_some(), Checkbox::new(&mut on, label))
-        .changed()
-    {
-        out.push(make(on));
-    }
-    if state.is_none() {
-        ui.label(RichText::new("Radio status unavailable").small());
-    }
 }
 
 /// Allocate a fixed scroll viewport once; rows and status text never expand
@@ -2651,6 +2662,7 @@ fn launcher_row(
     p: Palette,
     e: &Entry<'_>,
     icons: &HashMap<String, TextureHandle>,
+    shape: IconShape,
     out: &mut Vec<Command>,
 ) {
     let is_app = matches!(e.kind, EntryKind::App { .. });
@@ -2676,7 +2688,7 @@ fn launcher_row(
         let icon_rect =
             Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(24.0, 24.0));
         match e.kind {
-            EntryKind::App { .. } => app_icon(&row, p, icon_rect, e.name, e.target, icons, out),
+            EntryKind::App { .. } => app_icon(&row, p, icon_rect, e.name, e.target, icons, shape, out),
             EntryKind::Folder => paint_file_icon(row.painter(), icon_rect, p, true),
             EntryKind::File => paint_file_icon(row.painter(), icon_rect, p, false),
         }
@@ -2734,35 +2746,79 @@ fn launcher_row(
     });
 }
 
-/// Draw the built-in Settings app icon; no shell icon request or external launch.
-pub fn settings_app_icon(p: &Painter, rect: Rect, light: bool) {
-    let c = rect.center();
+/// Paint a user-selected icon silhouette and return the inner artwork
+/// area. This never crops the original Windows logo or changes its hitbox.
+pub(crate) fn icon_tile(
+    painter: &Painter,
+    rect: Rect,
+    shape: IconShape,
+    light: bool,
+    alpha: f32,
+) -> Rect {
+    if shape == IconShape::Native {
+        return rect;
+    }
     let size = rect.width().min(rect.height());
-    let (tile, fg) = if light {
+    let palette = Palette::new(light);
+    let radius = shape.radius(size);
+    painter.rect_filled(rect, radius, palette.tile.gamma_multiply(alpha));
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, palette.border.gamma_multiply(alpha)),
+    );
+    rect.shrink(shape.artwork_inset(size))
+}
+
+/// Original CleanDock settings emblem: machined steel gear on a slate tile.
+/// Drawn at native resolution; no borrowed proprietary icon assets.
+pub fn settings_app_icon(p: &Painter, rect: Rect, light: bool, shape: IconShape) {
+    let size = rect.width().min(rect.height());
+    if size <= 0.0 {
+        return;
+    }
+    let c = rect.center();
+    let radius = shape.radius(size);
+    let (base, edge, steel, highlight, hub) = if light {
         (
-            Color32::from_rgb(222, 225, 231),
-            Color32::from_rgb(64, 74, 90),
+            Color32::from_rgb(217, 223, 230),
+            Color32::from_rgb(164, 174, 186),
+            Color32::from_rgb(77, 91, 108),
+            Color32::from_rgb(248, 250, 253),
+            Color32::from_rgb(38, 109, 159),
         )
     } else {
         (
-            Color32::from_rgb(65, 72, 84),
-            Color32::from_rgb(235, 239, 245),
+            Color32::from_rgb(52, 62, 77),
+            Color32::from_rgb(96, 111, 131),
+            Color32::from_rgb(195, 208, 224),
+            Color32::from_rgb(235, 242, 250),
+            Color32::from_rgb(102, 188, 233),
         )
     };
-    p.rect_filled(rect, size * 0.23, tile);
-    let stroke = Stroke::new((size * 0.055).max(1.0), fg);
-    p.circle_stroke(c, size * 0.21, stroke);
-    p.circle_stroke(c, size * 0.085, stroke);
-    rays(
-        p,
-        c,
-        size * 0.2,
-        size * 0.31,
-        Stroke::new((size * 0.075).max(1.0), fg),
-    );
+    p.rect_filled(rect, radius, base);
+    p.rect_stroke(rect, radius, Stroke::new((size * 0.025).max(0.7), edge));
+    let core = size * 0.238;
+    let root = size * 0.20;
+    let tip = size * 0.326;
+    p.circle_filled(c, core, steel);
+    // Ten individually drawn trapezoidal teeth form a distinct gear.
+    for i in 0..10 {
+        let a = i as f32 * TAU / 10.0;
+        let at = |angle: f32, r: f32| c + vec2(angle.cos(), angle.sin()) * r;
+        p.add(Shape::convex_polygon(
+            vec![at(a - 0.23, root), at(a - 0.12, tip),
+                 at(a + 0.12, tip), at(a + 0.23, root)],
+            steel,
+            Stroke::NONE,
+        ));
+    }
+    p.circle_filled(c, size * 0.152, base);
+    p.circle_stroke(c, size * 0.163, Stroke::new((size * 0.025).max(0.65), highlight));
+    p.circle_filled(c, size * 0.083, hub);
 }
 
-fn built_in_settings_row(ui: &mut Ui, p: Palette, light: bool, out: &mut Vec<Command>) {
+fn built_in_settings_row(ui: &mut Ui, p: Palette, light: bool, shape: IconShape, out: &mut Vec<Command>) {
     let Some(RowRects {
         row: r,
         label,
@@ -2788,6 +2844,7 @@ fn built_in_settings_row(ui: &mut Ui, p: Palette, light: bool, out: &mut Vec<Com
         row.painter(),
         Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(25.0, 25.0)),
         light,
+        shape,
     );
     fitted(
         row.painter(),
@@ -2816,8 +2873,10 @@ fn app_icon(
     _name: &str,
     target: &Path,
     icons: &HashMap<String, TextureHandle>,
+    shape: IconShape,
     out: &mut Vec<Command>,
 ) {
+    let r = icon_tile(ui.painter(), r, shape, p.text.r() < 128, 1.0);
     if let Some(icon) = icons.get(&key_of(target)) {
         ui.painter().image(
             icon.id(),
@@ -2926,23 +2985,50 @@ fn launcher_apps_section(
 ) {
     let query_empty = v.query.is_empty();
     if query_empty {
-        section(ui, p, "Pinned to dock");
-        built_in_settings_row(ui, p, light, out);
-        for pin in &settings.pinned {
-            launcher_row(
-                ui,
-                p,
-                &Entry {
-                    name: &pin.name,
-                    detail: "Pinned",
-                    target: &pin.path,
-                    args: &pin.args,
-                    kind: EntryKind::App { pinned: true },
-                },
-                icons,
-                out,
-            );
+        section(ui, p, "Pinned");
+        let columns = ((ui.available_width() + 6.0) / 75.0).floor().clamp(2.0, 6.0) as usize;
+        let width = ((ui.available_width() - (columns - 1) as f32 * 6.0) / columns as f32).max(1.0);
+        let count = settings.pinned.len() + 1;
+        for base in (0..count).step_by(columns) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for index in base..(base + columns).min(count) {
+                    let (rect, response) = ui.allocate_exact_size(vec2(width, 73.0), Sense::click());
+                    let painter = ui.painter();
+                    if response.hovered() {
+                        painter.rect_filled(rect, 9.0, p.tile);
+                    }
+                    if response.has_focus() {
+                        focus_ring(painter, rect, 9.0, p);
+                    }
+                    let image = Rect::from_center_size(pos2(rect.center().x, rect.top() + 23.0), vec2(33.0, 33.0));
+                    let label_rect = Rect::from_min_max(pos2(rect.left()+3.0, rect.top()+47.0), pos2(rect.right()-3.0, rect.bottom()-4.0));
+                    if index == 0 {
+                        settings_app_icon(painter, image, light, settings.icon_shape);
+                        fitted(painter, label_rect, "Settings", 11.5, p.text);
+                        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "CleanDock Settings"));
+                        if response.clicked() { out.push(Command::Settings); }
+                        response.on_hover_text("CleanDock Settings");
+                    } else {
+                        let pin = &settings.pinned[index - 1];
+                        app_icon(ui, p, image, &pin.name, &pin.path, icons, settings.icon_shape, out);
+                        fitted(painter, label_rect, &pin.name, 11.5, p.text);
+                        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, pin.name.as_str()));
+                        if response.clicked() {
+                            out.push(Command::Launch { target: pin.path.clone(), args: pin.args.clone() });
+                        }
+                        response.context_menu(|ui| {
+                            if ui.button("Unpin").clicked() {
+                                out.push(Command::UnpinApp(pin.path.clone()));
+                                ui.close_menu();
+                            }
+                        });
+                        response.on_hover_text(pin.name.as_str());
+                    }
+                }
+            });
         }
+        ui.add_space(8.0);
     }
     section(
         ui,
@@ -2957,7 +3043,7 @@ fn launcher_apps_section(
         scan_status(ui, p, true, None, "Loading installed apps…");
     }
     if !query_empty && v.settings_match {
-        built_in_settings_row(ui, p, light, out);
+        built_in_settings_row(ui, p, light, settings.icon_shape, out);
     }
     if v.matching.is_empty() && !loading && !v.settings_match {
         msg(ui, p, "No matching applications.");
@@ -2981,6 +3067,7 @@ fn launcher_apps_section(
                 kind: EntryKind::App { pinned },
             },
             icons,
+            settings.icon_shape,
             out,
         );
     }
@@ -3028,6 +3115,7 @@ fn launcher_files_section(
                     },
                 },
                 icons,
+                IconShape::Native,
                 out,
             );
         }
@@ -3183,8 +3271,6 @@ fn page_title(page: Page) -> &'static str {
     match page {
         Page::Sound => "Sound output",
         Page::Accessibility => "Accessibility",
-        Page::Airplane => "Airplane mode",
-        Page::NightLight => "Night light",
         _ => "Display",
     }
 }
@@ -3239,34 +3325,6 @@ pub fn extra_panel(
                     out.push(Command::Uri(uri::ACCESSIBILITY));
                 }
             }
-            Page::Airplane => {
-                msg(
-                ui,
-                p,
-                "Windows owns the system airplane-mode switch. You can control the individual radios here.",
-            );
-                toggle(ui, state.radios.wifi, "Wi-Fi", Command::Wifi, out);
-                toggle(
-                    ui,
-                    state.radios.bluetooth,
-                    "Bluetooth",
-                    Command::Bluetooth,
-                    out,
-                );
-                if ui.button("Windows airplane-mode settings").clicked() {
-                    out.push(Command::Uri(uri::AIRPLANE));
-                }
-            }
-            Page::NightLight => {
-                msg(
-                    ui,
-                    p,
-                    "Windows manages the display color temperature and schedule.",
-                );
-                if ui.button("Night light schedule and strength").clicked() {
-                    out.push(Command::Uri(uri::NIGHT_LIGHT));
-                }
-            }
             // `Display` and any page without a bespoke view of its own.
             _ => display_page(ui, p, &state, out),
         },
@@ -3316,7 +3374,7 @@ fn display_page(ui: &mut Ui, p: Palette, state: &State<'_>, out: &mut Vec<Comman
         msg(
             ui,
             p,
-            "This display does not expose Windows brightness control.",
+            "This display does not expose hardware brightness control. External monitors may require DDC/CI to be enabled in their own menu.",
         );
     }
     if ui.button("More display settings").clicked() {
@@ -3416,6 +3474,7 @@ mod tests {
                                 audio: &audio,
                                 net: &net,
                                 radios: &radios,
+                                native_switches: Default::default(),
                                 brightness: Some(70),
                                 health: None,
                                 notice: None,
@@ -3442,23 +3501,22 @@ mod tests {
     }
 
     #[test]
-    fn media_card_controls_have_distinct_hit_targets_and_respect_capabilities() {
+    fn inline_media_controls_have_distinct_hit_targets_and_respect_capabilities() {
         use crate::platform::media::{Action, NowPlaying};
-        let rect = Rect::from_min_size(pos2(10., 10.), vec2(WIDTH, MEDIA_HEIGHT));
-        let layout = MediaLayout::new(rect);
+        let rect = Rect::from_min_size(pos2(10., 10.), vec2(260.0, 48.0));
+        let layout = MediaLayout::new(rect).unwrap();
         for r in [
-            layout.logo,
-            layout.source,
+            layout.artwork,
             layout.title,
             layout.artist,
             layout.previous,
-            layout.play_pause,
+            Some(layout.play_pause),
             layout.next,
-        ] {
+        ].into_iter().flatten() {
             assert!(rect.contains_rect(r));
         }
-        assert!(!layout.previous.intersects(layout.play_pause));
-        assert!(!layout.next.intersects(layout.play_pause));
+        assert!(!layout.previous.unwrap().intersects(layout.play_pause));
+        assert!(!layout.next.unwrap().intersects(layout.play_pause));
         let ctx = Context::default();
         let mut media = NowPlaying {
             title: "A very long song title ".repeat(20),
@@ -3481,7 +3539,7 @@ mod tests {
                     CentralPanel::default()
                         .frame(Frame::none())
                         .show(ctx, |ui| {
-                            if let Some(action) = media_card(ui, rect, false, media, None) {
+                            if let Some(action) = media_strip(ui, rect, false, media, None) {
                                 actions.push(action);
                             }
                         });
@@ -3490,13 +3548,13 @@ mod tests {
         };
         draw(vec![], &media, &mut actions);
         assert!(actions.is_empty());
-        click(layout.previous.center(), |events| {
+        click(layout.previous.unwrap().center(), |events| {
             draw(events, &media, &mut actions)
         });
         click(layout.play_pause.center(), |events| {
             draw(events, &media, &mut actions)
         });
-        click(layout.next.center(), |events| {
+        click(layout.next.unwrap().center(), |events| {
             draw(events, &media, &mut actions)
         });
         assert_eq!(actions, [Action::Previous, Action::Play]);
@@ -3508,10 +3566,31 @@ mod tests {
         click(layout.play_pause.center(), |events| {
             draw(events, &media, &mut actions)
         });
-        click(layout.next.center(), |events| {
+        click(layout.next.unwrap().center(), |events| {
             draw(events, &media, &mut actions)
         });
         assert_eq!(actions, [Action::Pause, Action::Next]);
+    }
+
+    #[test]
+    fn media_strip_compacts_without_overlap() {
+        for height in [28.0, 48.0, 86.0] {
+            for room in [52.0, 144.0, 268.0] {
+                let reserved = media_slot_width(room);
+                let rect = Rect::from_min_size(Pos2::ZERO, vec2(reserved - 8.0, height));
+                let layout = MediaLayout::new(rect).unwrap();
+                let parts: Vec<Rect> = [
+                    layout.artwork, layout.title, layout.artist, layout.previous,
+                    Some(layout.play_pause), layout.next,
+                ].into_iter().flatten().collect();
+                for (i, r) in parts.iter().enumerate() {
+                    assert!(r.is_positive() && rect.contains_rect(*r));
+                    for other in &parts[i + 1..] { assert!(!r.intersects(*other)); }
+                }
+            }
+        }
+        assert_eq!(media_slot_width(51.0), 0.0);
+        assert_eq!(media_slot_width(143.0), 52.0);
     }
 
     #[test]
@@ -3537,6 +3616,24 @@ mod tests {
                 )
             });
             assert!(found, "button {kind}: {commands:?}");
+        }
+    }
+
+    #[test]
+    fn airplane_and_night_light_are_direct_click_commands() {
+        use crate::platform::native_quick::Switch;
+        let ctx = Context::default();
+        let mut commands = vec![];
+        let rect = Rect::from_min_size(pos2(10., 10.), vec2(WIDTH, QUICK_HEIGHT));
+        let lay = QuickLayout::new(rect);
+        simulate_quick(&ctx, vec![], &mut commands, false);
+        assert!(commands.is_empty());
+        for (row, expected) in [(1, Switch::Airplane), (2, Switch::NightLight)] {
+            commands.clear();
+            click(lay.tile_rect(0, row).center(), |events| {
+                simulate_quick(&ctx, events, &mut commands, false)
+            });
+            assert!(matches!(commands.as_slice(), [Command::ToggleNative(found)] if *found == expected));
         }
     }
 
@@ -3589,6 +3686,7 @@ mod tests {
                                 audio: &audio,
                                 net: &net,
                                 radios: &radios,
+                                native_switches: Default::default(),
                                 brightness: None,
                                 health: Some(91),
                                 notice: Some("Brightness is not available on this display"),
@@ -3670,10 +3768,39 @@ mod tests {
     }
 
     #[test]
+    fn native_settings_renders_every_tab_in_both_themes_without_commands() {
+        for light in [false, true] {
+            for size in [vec2(600.0, 400.0), vec2(920.0, 650.0)] {
+                for mut tab in SettingsTab::ALL {
+                    let ctx = Context::default();
+                    let mut commands = Vec::new();
+                    let settings = Settings::default();
+                    for _ in 0..2 {
+                        let _ = ctx.run(
+                            RawInput {
+                                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                                ..Default::default()
+                            },
+                            |ctx| {
+                                settings_window(ctx, &settings, light, 2, false, None,
+                                    &UpdateStatus::Current, &mut tab, &mut commands);
+                            },
+                        );
+                    }
+                    assert!(commands.is_empty(), "{tab:?} {light}: {commands:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn reset_appearance_only_touches_appearance() {
         let mut s = Settings {
             theme: Theme::Dark,
             icon_size: 70.0,
+            dock_roundness: 100,
+            icon_shape: IconShape::Circle,
+            show_media: false,
             show_clock: false,
             monitor: 2,
             dock_x: 0.1,
@@ -3683,6 +3810,9 @@ mod tests {
         let d = Settings::default();
         assert_eq!(s.theme, d.theme);
         assert_eq!(s.icon_size, d.icon_size);
+        assert_eq!(s.dock_roundness, d.dock_roundness);
+        assert_eq!(s.icon_shape, d.icon_shape);
+        assert_eq!(s.show_media, d.show_media);
         assert_eq!(s.show_clock, d.show_clock);
         assert_eq!(
             (s.monitor, s.dock_x),
@@ -3700,6 +3830,7 @@ mod tests {
             setup_name: "CleanDock-Setup-9.0.0.exe".into(),
             setup_size: 100,
             digest: None,
+            notes: "Example release notes".into(),
         };
         let status = UpdateStatus::Available(release.clone());
         let mut commands = Vec::new();
@@ -3769,7 +3900,7 @@ mod tests {
                     CentralPanel::default()
                         .frame(Frame::none())
                         .show(ctx, |ui| {
-                            built_in_settings_row(ui, Palette::new(false), false, &mut commands);
+                            built_in_settings_row(ui, Palette::new(false), false, IconShape::Native, &mut commands);
                         });
                 },
             );
@@ -3810,6 +3941,7 @@ mod tests {
                                         kind: EntryKind::App { pinned },
                                     },
                                     &icons,
+                                    IconShape::Native,
                                     &mut commands,
                                 );
                             });
@@ -4268,8 +4400,6 @@ mod panel_regressions {
         for page in [
             Page::Sound,
             Page::Accessibility,
-            Page::Airplane,
-            Page::NightLight,
             Page::Display,
         ] {
             let ctx = Context::default();
@@ -4294,6 +4424,7 @@ mod panel_regressions {
                                     audio: &audio,
                                     net: &net,
                                     radios: &radios,
+                                    native_switches: Default::default(),
                                     brightness: None,
                                     health: None,
                                     notice: None,

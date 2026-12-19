@@ -43,6 +43,7 @@ fn inset(r: RECT, d: i32) -> RECT {
 #[derive(Clone)]
 struct Layout {
     popup: RECT,
+    bounds: RECT,
     local: RECT,
     cards: Vec<RECT>,
     images: Vec<RECT>,
@@ -59,14 +60,14 @@ impl Layout {
     fn new(bounds: RECT, anchor: RECT, count: usize, scale: f32) -> Option<Self> {
         let px = |n: f32| (n * scale).round().max(1.) as i32;
         let margin = px(8.);
-        let gap = px(7.);
+        let gap = px(10.);
         let usable_w = width(bounds) - 2 * margin;
         let usable_h = height(bounds) - 2 * margin;
         if count == 0 || usable_w < px(120.) || usable_h < px(80.) {
             return None;
         }
-        let pad = px(8.);
-        let card_w = px(246.).min(usable_w - 2 * pad);
+        let pad = px(10.);
+        let card_w = px(260.).min(usable_w - 2 * pad);
         let per_page = (((usable_w - 2 * pad + gap) / (card_w + gap)).max(1) as usize)
             .min(count)
             .min(5);
@@ -74,11 +75,11 @@ impl Layout {
         let footer = if pages > 1 { px(34.) } else { 0 };
         let above = anchor.top - bounds.top - margin - gap;
         let below = bounds.bottom - anchor.bottom - margin - gap;
-        let wanted = px(180.) + pad * 2 + footer;
+        let wanted = px(196.) + pad * 2 + footer;
         let use_above = above >= wanted || above >= below;
         let available = if use_above { above } else { below };
-        let card_h = (available - pad * 2 - footer).min(px(180.));
-        let title_h = px(29.);
+        let card_h = (available - pad * 2 - footer).min(px(196.));
+        let title_h = px(34.);
         if card_h < title_h + px(24.) {
             return None;
         }
@@ -125,6 +126,7 @@ impl Layout {
         let button = px(35.).min(w / 4);
         Some(Self {
             popup: rect(x, y, x + w, y + h),
+            bounds,
             local: rect(0, 0, w, h),
             cards,
             images,
@@ -209,6 +211,17 @@ impl Content {
         let start = self.page * self.layout.per_page;
         &self.windows[start..(start + self.layout.per_page).min(self.windows.len())]
     }
+    fn matches_windows(&self, windows: &[AppWindow]) -> bool {
+        self.windows.len() == windows.len()
+            && self.windows.iter().all(|old| windows.iter().any(|new| old == new))
+    }
+
+    fn needs_reflow(&self, bounds: RECT, count: usize, scale: f32) -> bool {
+        self.windows.len() != count
+            || (self.layout.scale - scale).abs() > 0.01
+            || self.layout.bounds != bounds
+    }
+
     fn hit(&self, point: POINT) -> Option<Hit> {
         for (i, window) in self.visible().iter().enumerate() {
             // Closing takes precedence over activating the containing card.
@@ -248,12 +261,23 @@ unsafe fn fill(dc: HDC, r: RECT, color: COLORREF) {
         let _ = DeleteObject(HGDIOBJ(brush.0));
     }
 }
-unsafe fn border(dc: HDC, r: RECT, color: COLORREF) {
-    let brush = CreateSolidBrush(color);
+unsafe fn rounded_card(dc: HDC, r: RECT, radius: i32, background: COLORREF, edge: COLORREF) {
+    let region = CreateRoundRectRgn(r.left, r.top, r.right, r.bottom, radius * 2, radius * 2);
+    if region.0.is_null() {
+        fill(dc, r, background);
+        return;
+    }
+    let brush = CreateSolidBrush(background);
     if !brush.0.is_null() {
-        FrameRect(dc, &r, brush);
+        let _ = FillRgn(dc, region, brush);
         let _ = DeleteObject(HGDIOBJ(brush.0));
     }
+    let outline = CreateSolidBrush(edge);
+    if !outline.0.is_null() {
+        let _ = FrameRgn(dc, region, outline, 1, 1);
+        let _ = DeleteObject(HGDIOBJ(outline.0));
+    }
+    let _ = DeleteObject(HGDIOBJ(region.0));
 }
 unsafe fn text(dc: HDC, label: &str, mut r: RECT, fg: COLORREF, align: DRAW_TEXT_FORMAT) {
     let mut utf16: Vec<u16> = label.encode_utf16().collect();
@@ -292,7 +316,6 @@ unsafe fn close_dot(dc: HDC, slot: RECT, scale: f32, hovered: bool, pressed: boo
         SelectObject(dc, old_brush);
         let _ = DeleteObject(HGDIOBJ(brush.0));
     }
-    text(dc, "×", circle, color(113, 26, 22), DT_CENTER);
 }
 
 unsafe fn paint(hwnd: HWND, state: &State) {
@@ -303,7 +326,7 @@ unsafe fn paint(hwnd: HWND, state: &State) {
             let (bg, card, hover, frame, fg, subtle, image_bg) = if c.light {
                 (
                     color(250, 250, 252),
-                    color(239, 240, 244),
+                    color(243, 245, 248),
                     color(222, 234, 249),
                     color(207, 212, 221),
                     color(24, 28, 36),
@@ -313,19 +336,19 @@ unsafe fn paint(hwnd: HWND, state: &State) {
             } else {
                 (
                     color(26, 29, 35),
-                    color(40, 44, 53),
-                    color(48, 66, 87),
-                    color(67, 73, 86),
+                    color(37, 41, 49),
+                    color(45, 57, 75),
+                    color(62, 67, 79),
                     color(245, 246, 249),
                     color(174, 183, 198),
                     color(18, 20, 25),
                 )
             };
             fill(dc, c.layout.local, bg);
-            border(dc, c.layout.local, frame);
+
             let mut logfont = LOGFONTW {
                 lfHeight: -(14. * c.layout.scale).round() as i32,
-                lfWeight: 400,
+                lfWeight: 500,
                 ..Default::default()
             };
             for (d, s) in logfont.lfFaceName.iter_mut().zip("Segoe UI".encode_utf16()) {
@@ -343,8 +366,9 @@ unsafe fn paint(hwnd: HWND, state: &State) {
                 let close_hit = Hit::Close(window.hwnd);
                 let close_hot = state.hovered.get() == Some(close_hit);
                 let hot = state.hovered.get() == Some(Hit::Window(window.hwnd)) || close_hot;
-                fill(dc, r, if hot { hover } else { card });
-                border(dc, r, if hot { color(87, 152, 225) } else { frame });
+                rounded_card(dc, r, (10.0 * c.layout.scale).round() as i32,
+                    if hot { hover } else { card },
+                    if hot { color(87, 152, 225) } else { frame });
                 fill(dc, c.layout.images[i], image_bg);
                 let title = if window.minimized {
                     format!("{} (minimized)", window.title)
@@ -676,13 +700,8 @@ impl Preview {
         bounds: RECT,
         scale: f32,
         light: bool,
-        disabled: bool,
     ) -> bool {
         let now = Instant::now();
-        if disabled {
-            self.dismiss();
-            return false;
-        }
         let mut cursor = POINT::default();
         if unsafe { GetCursorPos(&mut cursor) }.is_err() {
             self.dismiss();
@@ -746,10 +765,22 @@ impl Preview {
                             let _ = InvalidateRect(self.hwnd, None, false);
                         }
                     }
-                    let (mut windows, mut layout, mut page, previous_light) = {
+                    let (mut windows, mut layout, mut page, previous_light, reflow) = {
                         let c = self.state.content.borrow();
                         let c = c.as_ref().expect("open preview has content");
-                        (c.windows.clone(), c.layout.clone(), c.page, c.light)
+                        let reflow = c.needs_reflow(bounds, target.windows.len(), scale);
+                        let navigation = matches!(event, Some(Hit::Previous | Hit::Next));
+                        // DWM provides live imagery itself. The unchanged case
+                        // needs no window/title or card copies and no thumbnail
+                        // re-registration; only the pointer grace timer runs.
+                        if !reflow
+                            && !navigation
+                            && c.light == light
+                            && c.matches_windows(target.windows)
+                        {
+                            return true;
+                        }
+                        (c.windows.clone(), c.layout.clone(), c.page, c.light, reflow)
                     };
                     // Keep the cards in the same order when z-order changes.
                     windows.retain(|w| target.windows.iter().any(|new| new.hwnd == w.hwnd));
@@ -775,23 +806,6 @@ impl Preview {
                                     .all(|(old, new)| old.hwnd == new.hwnd),
                         )
                     };
-                    let reflow = windows.len().div_ceil(layout.per_page) != layout.pages
-                        || windows.len().min(layout.per_page) < layout.per_page
-                        || (layout.scale - scale).abs() > 0.01
-                        || !contains(
-                            bounds,
-                            POINT {
-                                x: layout.popup.left,
-                                y: layout.popup.top,
-                            },
-                        )
-                        || !contains(
-                            bounds,
-                            POINT {
-                                x: layout.popup.right - 1,
-                                y: layout.popup.bottom - 1,
-                            },
-                        );
                     if reflow {
                         let Some(next) = Layout::new(bounds, target.anchor, windows.len(), scale)
                         else {
@@ -936,6 +950,29 @@ mod tests {
             }),
             Some(Hit::Previous)
         );
+    }
+
+    #[test]
+    fn stable_preview_does_not_need_to_reflow_or_reorder() {
+        let bounds = rect(0, 0, 1920, 1080);
+        let layout = Layout::new(bounds, rect(900, 1000, 960, 1074), 2, 1.0).unwrap();
+        let windows: Vec<_> = [100, 200].into_iter().map(|hwnd| AppWindow {
+            hwnd,
+            title: format!("Window {hwnd}"),
+            exe: "test.exe".into(),
+            minimized: false,
+        }).collect();
+        let c = Content { layout, windows: windows.clone(), available: vec![true, true], page: 0, light: false };
+        assert!(c.matches_windows(&windows));
+        let mut reordered = windows.clone();
+        reordered.reverse();
+        assert!(c.matches_windows(&reordered));
+        reordered[0].title.push('!');
+        assert!(!c.matches_windows(&reordered));
+        assert!(!c.needs_reflow(bounds, 2, 1.0));
+        assert!(c.needs_reflow(bounds, 3, 1.0));
+        assert!(c.needs_reflow(bounds, 2, 1.25));
+        assert!(c.needs_reflow(rect(0, 0, 1280, 720), 2, 1.0));
     }
 
     #[test]

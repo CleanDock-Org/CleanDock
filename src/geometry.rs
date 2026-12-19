@@ -110,9 +110,93 @@ pub fn pixel_rect(
     )
 }
 
+/// The maximum radius is half the shorter dimension. Changing roundness
+/// cannot change the dock rectangle, icon sizes, layout, or its anchor.
+pub fn dock_corner_radius(rect: Rect, roundness: u8) -> f32 {
+    rect.width().min(rect.height()).max(0.0) * 0.5 * f32::from(roundness.min(100)) / 100.0
+}
+
+/// Native region geometry in physical pixels; diameter is the size of the
+/// ellipse used by Win32 CreateRoundRectRgn (zero means a square rectangle).
+/// Include it in the cache key so radius-only changes update the hit region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HitRegion {
+    pub bounds: (i32, i32, i32, i32),
+    pub diameter: i32,
+}
+
+impl HitRegion {
+    pub fn rect(bounds: (i32, i32, i32, i32)) -> Self {
+        Self {
+            bounds,
+            diameter: 0,
+        }
+    }
+
+    pub fn is_positive(&self) -> bool {
+        let (l, t, r, b) = self.bounds;
+        r > l && b > t
+    }
+}
+
+/// Match the rounded visual dock, with a small outward margin for antialiasing.
+pub fn dock_hit_region(
+    rect: Rect,
+    radius: f32,
+    origin: eframe::egui::Pos2,
+    ppp: f32,
+    width: i32,
+    height: i32,
+) -> HitRegion {
+    let bounds = pixel_rect(rect.expand(1.0), origin, ppp, width, height);
+    let (l, t, r, b) = bounds;
+    let max_diameter = (r - l).min(b - t).max(0);
+    let diameter = if radius > 0.0 {
+        (2.0 * (radius + 1.0) * ppp).floor() as i32
+    } else {
+        0
+    };
+    HitRegion {
+        bounds,
+        diameter: diameter.clamp(0, max_diameter),
+    }
+}
+
 #[cfg(test)]
 mod position_tests {
     use super::*;
+    #[test]
+    fn dock_roundness_changes_only_the_region_corner_diameter() {
+        let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(400.0, 60.0));
+        assert_eq!(dock_corner_radius(rect, 0), 0.0);
+        assert_eq!(dock_corner_radius(rect, 50), 15.0);
+        assert_eq!(dock_corner_radius(rect, 100), 30.0);
+        assert_eq!(dock_corner_radius(rect, 255), 30.0);
+        for ppp in [1.0, 1.25, 1.5, 2.0] {
+            let region = |v| {
+                dock_hit_region(
+                    rect,
+                    dock_corner_radius(rect, v),
+                    pos2(0.0, 0.0),
+                    ppp,
+                    1000,
+                    400,
+                )
+            };
+            let square = region(0);
+            let mid = region(50);
+            let pill = region(100);
+            assert_eq!(square.bounds, mid.bounds);
+            assert_eq!(mid.bounds, pill.bounds);
+            assert_eq!(square.diameter, 0);
+            assert!(mid.diameter > 0 && pill.diameter > mid.diameter);
+            let (l, t, r, b) = pill.bounds;
+            assert!(pill.diameter <= (r - l).min(b - t));
+        }
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(12.0, 60.0));
+        assert_eq!(dock_corner_radius(narrow, 100), 6.0);
+    }
+
     #[test]
     fn compact_surface_contains_dock_through_appearance_changes() {
         let screen = Rect::from_min_size(pos2(0., 0.), vec2(1920., 1080.));

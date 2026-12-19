@@ -147,7 +147,7 @@ fn main() -> anyhow::Result<()> {
     platform::winwatch::spawn(tx.clone());
     platform::power::spawn(tx.clone());
     platform::net::spawn(tx.clone());
-    platform::theme::spawn(tx.clone());
+    let theme_watcher = platform::theme::spawn(tx.clone());
     platform::clickaway::spawn(tx.clone());
     platform::win_key::spawn(tx.clone());
     let audio_tx = platform::audio::spawn(tx.clone());
@@ -193,6 +193,9 @@ fn main() -> anyhow::Result<()> {
     )
     .map_err(|e| anyhow::anyhow!("{e}"));
     shutdown();
+    if let Some(watcher) = theme_watcher {
+        watcher.stop();
+    }
     drop(rt);
     result
 }

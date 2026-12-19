@@ -1,6 +1,18 @@
 //! Window chrome the way real docks do it: tool-window + no-activate + topmost, DWM blur-behind on the panel
 //! region only, and a window region so transparent areas don't eat desktop clicks.
-use windows::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+use crate::geometry::HitRegion;
+use windows::{
+    core::PWSTR,
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION,
+        },
+        UI::WindowsAndMessaging::*,
+    },
+};
 
 pub fn style_window(hwnd: HWND) {
     unsafe {
@@ -52,17 +64,23 @@ pub fn set_interactive(hwnd: HWND, active: bool) {
     }
 }
 
-pub fn set_hit_regions(hwnd: HWND, rects: &[(i32, i32, i32, i32)]) -> bool {
+pub fn set_hit_regions(hwnd: HWND, rects: &[HitRegion]) -> bool {
     unsafe {
         let out = CreateRectRgn(0, 0, 0, 0);
         if out.0.is_null() {
             return false;
         }
-        for &(l, t, r, b) in rects {
-            if r <= l || b <= t {
+        for region in rects {
+            let (l, t, r, b) = region.bounds;
+            if !region.is_positive() {
                 continue;
             }
-            let part = CreateRectRgn(l, t, r, b);
+            let diameter = region.diameter.clamp(0, (r - l).min(b - t));
+            let part = if diameter > 0 {
+                CreateRoundRectRgn(l, t, r, b, diameter, diameter)
+            } else {
+                CreateRectRgn(l, t, r, b)
+            };
             if part.0.is_null() {
                 let _ = DeleteObject(HGDIOBJ(out.0));
                 return false;
@@ -83,18 +101,72 @@ pub fn set_hit_regions(hwnd: HWND, rects: &[(i32, i32, i32, i32)]) -> bool {
     }
 }
 
-/// Remember the app which had focus before a global launcher tap.
+/// Shell surfaces are not real return-to-app targets. In particular, restoring
+/// the native Start host on the second Win tap can bring Windows Start back
+/// even though the keyboard hook consumed both taps.
+unsafe fn native_start_surface(hwnd: HWND) -> bool {
+    let root = GetAncestor(hwnd, GA_ROOT);
+    let root = if root.0.is_null() { hwnd } else { root };
+    let mut class = [0u16; 128];
+    let n = GetClassNameW(root, &mut class);
+    if n > 0
+        && matches!(
+            String::from_utf16_lossy(&class[..n as usize]).as_str(),
+            "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Start"
+        )
+    {
+        return true;
+    }
+
+    let mut pid = 0;
+    GetWindowThreadProcessId(root, Some(&mut pid));
+    if pid == 0 {
+        return false;
+    }
+    let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+        return false;
+    };
+    let mut path = vec![0u16; 32768];
+    let mut len = path.len() as u32;
+    let result = QueryFullProcessImageNameW(
+        process,
+        PROCESS_NAME_WIN32,
+        PWSTR(path.as_mut_ptr()),
+        &mut len,
+    );
+    let _ = CloseHandle(process);
+    if result.is_err() || len == 0 || len as usize > path.len() {
+        return false;
+    }
+    let path = String::from_utf16_lossy(&path[..len as usize]);
+    let executable = path.rsplit(['\\', '/']).next().unwrap_or_default();
+    matches!(
+        executable.to_ascii_lowercase().as_str(),
+        "startmenuexperiencehost.exe" | "searchhost.exe" | "searchapp.exe"
+    )
+}
+
+/// Remember the app which had focus before a global launcher tap, without
+/// saving native Start or taskbar windows as a return target.
 pub fn foreground_window() -> Option<isize> {
     let hwnd = unsafe { GetForegroundWindow() };
-    (!hwnd.0.is_null()).then_some(hwnd.0 as isize)
+    if hwnd.0.is_null() || unsafe { native_start_surface(hwnd) } {
+        None
+    } else {
+        Some(hwnd.0 as isize)
+    }
 }
 
 /// Only restore focus if the dock still owns it; never steal focus from
-/// an app the user has subsequently clicked or launched.
+/// an app the user has subsequently clicked or reopen a native Start surface.
 pub fn restore_foreground(dock: HWND, previous: isize) {
     unsafe {
         let target = HWND(previous as *mut std::ffi::c_void);
-        if target != dock && GetForegroundWindow() == dock && IsWindow(target).as_bool() {
+        if target != dock
+            && GetForegroundWindow() == dock
+            && IsWindow(target).as_bool()
+            && !native_start_surface(target)
+        {
             let _ = SetForegroundWindow(target);
         }
     }

@@ -31,6 +31,8 @@ pub mod taskbar;
 pub mod taskbar_visibility;
 pub mod theme;
 pub mod wifi;
+pub mod widgets;
+pub mod native_quick;
 pub mod win_key;
 pub mod winwatch;
 

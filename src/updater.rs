@@ -69,7 +69,7 @@ fn get_small(c: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
     );
     Ok(bytes)
 }
-fn parse_release(rel: &serde_json::Value) -> Result<Release> {
+fn release_version(rel: &serde_json::Value) -> Result<(&str, &str, semver::Version)> {
     ensure!(
         !rel["draft"].as_bool().unwrap_or(false) && !rel["prerelease"].as_bool().unwrap_or(false),
         "No stable release available"
@@ -81,6 +81,11 @@ fn parse_release(rel: &serde_json::Value) -> Result<Release> {
         parsed.pre.is_empty() && parsed.build.is_empty(),
         "Expected a stable version tag"
     );
+    Ok((tag, version, parsed))
+}
+
+fn parse_release(rel: &serde_json::Value) -> Result<Release> {
+    let (tag, version, _) = release_version(rel)?;
     let setup_name = format!("CleanDock-Setup-{version}.exe");
     let assets = rel["assets"].as_array().context("Release missing assets")?;
     let asset = assets
@@ -105,30 +110,39 @@ fn parse_release(rel: &serde_json::Value) -> Result<Release> {
         setup_name,
         setup_size,
         digest,
+        notes: rel["body"].as_str().unwrap_or_default().chars().take(16_000).collect(),
     })
+}
+
+fn latest_metadata() -> Result<serde_json::Value> {
+    ensure!(valid_repo(REPO), "GitHub repository not configured");
+    Ok(serde_json::from_slice(&get_small(
+        &client()?,
+        &format!("https://api.github.com/repos/{REPO}/releases/latest"),
+    )?)?)
 }
 
 /// The compiled repository is supplied by release CI or the local build script.
 pub fn latest() -> Result<Release> {
-    ensure!(valid_repo(REPO), "GitHub repository not configured");
-    let rel: serde_json::Value = serde_json::from_slice(&get_small(
-        &client()?,
-        &format!("https://api.github.com/repos/{REPO}/releases/latest"),
-    )?)?;
-    parse_release(&rel)
+    parse_release(&latest_metadata()?)
 }
+
+fn status_for_release(rel: &serde_json::Value, installed: &semver::Version) -> Result<Status> {
+    let (_, _, version) = release_version(rel)?;
+    if &version > installed {
+        // Only a newer release needs a downloadable, verifiable installer.
+        Ok(Status::Available(parse_release(rel)?))
+    } else {
+        Ok(Status::Current)
+    }
+}
+
 pub fn check() -> Status {
     if REPO.is_empty() {
         return Status::Unconfigured;
     }
-    match latest().and_then(|release| {
-        let version = semver::Version::parse(&release.version)?;
-        let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
-        Ok(if version > current {
-            Status::Available(release)
-        } else {
-            Status::Current
-        })
+    match latest_metadata().and_then(|rel| {
+        status_for_release(&rel, &semver::Version::parse(env!("CARGO_PKG_VERSION"))?)
     }) {
         Ok(s) => s,
         Err(e) => {
@@ -316,6 +330,14 @@ mod tests {
             assert!(!valid_repo(bad));
         }
     }
+    #[test]
+    fn same_or_older_stable_release_is_current_without_installer() {
+        let rel = serde_json::json!({"tag_name": "v1.2.3", "draft": false, "prerelease": false});
+        assert_eq!(status_for_release(&rel, &semver::Version::new(1, 2, 3)).unwrap(), Status::Current);
+        assert_eq!(status_for_release(&rel, &semver::Version::new(1, 2, 4)).unwrap(), Status::Current);
+        assert!(status_for_release(&rel, &semver::Version::new(1, 2, 2)).is_err());
+    }
+
     #[test]
     fn checksum_requires_exact_unique_filename() {
         let h = "a".repeat(64);
