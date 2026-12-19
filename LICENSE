@@ -1,22 +1,36 @@
-Proprietary License for CleanDock Software
+CleanDock Open Source Code License
 
-(c) 2026 Aiden Sawyer.
-All Rights Reserved.
+Copyright (c) 2026 Aiden Sawyer and CleanDock contributors.
 
-A license is hereby granted to download, install, and run
-authentic versions of CleanDock.
+This license applies to the source code of CleanDock.
 
-Except where allowed under any applicable law or the GitHub
-terms of service, users are forbidden, without prior written
-consent of the owner, to:
+Permission is granted to any person to use, copy, modify, and incorporate
+the source code, in whole or in part, for personal or commercial purposes,
+subject to the restrictions below.
 
-- Make copies or distribution of the proprietary source code.
-- Create modifications or derivative works of CleanDock.
-- Republish, sub-license, or sell CleanDock.
-- Remove copyright or ownership information.
-- Distribute any unauthorized modified version.
+All UI elements, visual designs, images, graphics, branding, trademarks,
+logos, and other assets are excluded from this code license. These assets,
+together with their associated copyrights and other rights, remain the
+property of their respective contributors and the Owner of this repository.
+No rights to copy, reuse, modify, or distribute these assets are granted.
 
-Any third-party components used with the software retain
-their own licenses.
+Only the following people or entities may fork, duplicate, or redistribute
+this project or its complete distribution:
 
-The software comes "as is," with no warranty implied or expressed.
+- The Owner of this repository
+- 1chenyip
+
+No other person or entity may publish, mirror, sublicense, sell, or otherwise
+redistribute the project or a distribution containing the project's UI or
+assets. This restriction does not limit the rights granted to reuse or
+incorporate CleanDock source code under the first paragraph.
+
+Any third-party code or components included with the project remain subject
+to their own licenses.
+
+THE SOFTWARE AND SOURCE CODE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN
+NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS BE LIABLE FOR ANY CLAIM,
+DAMAGES, OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR THE USE OF OR OTHER
+DEALINGS WITH THE SOFTWARE.
