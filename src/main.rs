@@ -128,7 +128,13 @@ fn main() -> anyhow::Result<()> {
     let rx = bus.subscribe();
 
     let safe_mode = has_flag("--safe-mode");
-    let mut settings = Settings::load();
+    let (mut settings, load_outcome) = Settings::load_detailed();
+    if let Some(message) = load_outcome.user_message() {
+        tracing::warn!("{message}");
+    }
+    // An unreadable file (locked, permissions) is not known to be corrupt, so
+    // never replace it with defaults at startup.
+    let settings_unreadable = matches!(load_outcome, settings::LoadOutcome::Unreadable(_));
     if safe_mode {
         settings.mode = settings::Mode::Floating;
         settings.avoid_window_overlap = false;
@@ -147,7 +153,7 @@ fn main() -> anyhow::Result<()> {
     }
     // Saving can flush to disk; defer it off the logon critical path.
     // Existing files are written by the app on changes and clean exit.
-    if !logon_start && !safe_mode {
+    if !logon_start && !safe_mode && !settings_unreadable {
         persist(&settings);
     }
     // Start the catalogue and system workers while Explorer initializes.

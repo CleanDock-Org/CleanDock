@@ -100,7 +100,15 @@ fn index() -> (Vec<FileEntry>, bool) {
 }
 fn exact_path(query: &str) -> Option<FileEntry> {
     let p = Path::new(query.trim().trim_matches('"'));
-    if !p.is_absolute() || query.trim().starts_with("\\\\") {
+    // Only local drive paths. Network (UNC, including `//server/share`),
+    // device and verbatim-UNC paths would open a network connection while the
+    // user is merely typing.
+    let local_drive = matches!(
+        p.components().next(),
+        Some(std::path::Component::Prefix(prefix))
+            if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
+    );
+    if !p.is_absolute() || !local_drive {
         return None;
     }
     let meta = fs::metadata(p).ok()?;
@@ -168,4 +176,23 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<Request> {
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exact_path;
+
+    #[test]
+    fn network_and_device_paths_are_never_probed() {
+        for query in [
+            "//198.51.100.7/share/a.txt",
+            r"\\198.51.100.7\share\a.txt",
+            r#""\\198.51.100.7\share\a.txt""#,
+            r"\\?\UNC\198.51.100.7\share\a.txt",
+            r"\\.\pipe\x",
+            "relative/path.txt",
+        ] {
+            assert!(exact_path(query).is_none(), "{query}");
+        }
+    }
 }
