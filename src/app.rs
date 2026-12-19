@@ -622,7 +622,11 @@ impl DockApp {
     }
     fn head(&self) -> f32 {
         self.base() * (self.magnification() - 1.0)
-            + if self.items.iter().any(|item| item.windows.len() > 1) { 126.0 } else { 42.0 }
+            + if self.items.iter().any(|item| item.windows.len() > 1) {
+                126.0
+            } else {
+                42.0
+            }
             + (self.base() + 9.0 - self.panel_h()).max(0.0)
     }
     fn panel_h(&self) -> f32 {
