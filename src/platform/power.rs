@@ -1,7 +1,6 @@
 //! Power status and explicit Windows power actions. Initial and periodic snapshots survive missed notifications,
 //! Explorer restarts, resume, and subscription timing.
 use crate::{bus::Event, types::PowerState};
-use std::time::Duration;
 use tokio::sync::broadcast::Sender;
 use windows::{
     System::Power::{BatteryStatus, PowerManager, PowerSupplyStatus},
@@ -60,7 +59,7 @@ fn fallback(mut power: PowerState) -> PowerState {
 pub fn spawn(tx: Sender<Event>) {
     std::thread::spawn(move || {
         let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
-        let mut tick = 0u32;
+        let mut health_at: Option<std::time::Instant> = None;
         let mut previous = None;
         loop {
             let mut power = read().unwrap_or_default();
@@ -73,7 +72,8 @@ pub fn spawn(tx: Sender<Event>) {
                 }
                 previous = Some(power);
             }
-            if tick % 20 == 0 {
+            if health_at.is_none_or(|at| at.elapsed() >= super::resource_poll(60, 60, 120)) {
+                health_at = Some(std::time::Instant::now());
                 let health = if initialized {
                     crate::platform::battery::health_percent()
                 } else {
@@ -81,8 +81,7 @@ pub fn spawn(tx: Sender<Event>) {
                 };
                 let _ = tx.send(Event::BatteryHealth(health));
             }
-            tick = tick.wrapping_add(1);
-            std::thread::sleep(Duration::from_secs(3));
+            std::thread::sleep(super::resource_poll(3, 5, 10));
         }
         if initialized {
             unsafe {

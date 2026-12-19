@@ -266,6 +266,8 @@ pub struct Settings {
     pub remap_windows_key: bool,
     pub hide_native_taskbar: bool,
     pub animations: bool,
+    pub low_resource_mode: bool,
+    pub diagnostic_logging: bool,
     pub compact_rendering: bool,
     pub show_running: bool,
     pub show_tooltips: bool,
@@ -374,6 +376,8 @@ impl Default for Settings {
             remap_windows_key: true,
             hide_native_taskbar: true,
             animations: true,
+            low_resource_mode: false,
+            diagnostic_logging: true,
             compact_rendering: true,
             show_running: true,
             show_tooltips: true,
@@ -840,6 +844,17 @@ mod tests {
             path: PathBuf::from(path),
             args: String::new(),
         }
+    }
+
+    #[test]
+    fn resource_and_diagnostic_preferences_roundtrip() {
+        let old: Settings = toml::from_str("").unwrap();
+        assert!(!old.low_resource_mode);
+        assert!(old.diagnostic_logging);
+        let changed = Settings { low_resource_mode: true, diagnostic_logging: false, ..Settings::default() };
+        let decoded: Settings = toml::from_str(&toml::to_string(&changed).unwrap()).unwrap();
+        assert!(decoded.low_resource_mode);
+        assert!(!decoded.diagnostic_logging);
     }
 
     #[test]

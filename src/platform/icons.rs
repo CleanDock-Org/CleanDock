@@ -1,9 +1,11 @@
 //! Icon extraction through IShellItemImageFactory (the same path Explorer uses): 128px, alpha, no GDI hacks.
 use crate::{bus::Event, platform::wide};
 use std::{
+    collections::VecDeque,
     ffi::c_void,
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
+    time::{Duration, Instant},
 };
 use tokio::sync::broadcast::Sender;
 use windows::{
@@ -22,14 +24,26 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<PathBuf> {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
+        // Bounded, time-limited cache. Failed extractions remain retryable.
+        let mut cache: VecDeque<(String, Instant, [usize; 2], Arc<Vec<u8>>)> = VecDeque::new();
         while let Ok(p) = rx.recv() {
             let key = crate::types::key_of(&p);
+            cache.retain(|(_, at, _, _)| at.elapsed() < Duration::from_secs(300));
+            if let Some(index) = cache.iter().position(|(k, _, _, _)| k == &key) {
+                if let Some(entry) = cache.remove(index) {
+                    let _ = bus.send(Event::Icon { key, size: entry.2, rgba: entry.3.clone() });
+                    cache.push_back(entry);
+                    continue;
+                }
+            }
             if let Some((w, h, rgba)) = load(&p, 128) {
-                let _ = bus.send(Event::Icon {
-                    key,
-                    size: [w, h],
-                    rgba: Arc::new(rgba),
-                });
+                let rgba = Arc::new(rgba);
+                // Oversized Shell results may be displayed but not retained twice.
+                if rgba.len() <= 128 * 128 * 4 {
+                    if cache.len() >= 64 { cache.pop_front(); }
+                    cache.push_back((key.clone(), Instant::now(), [w, h], rgba.clone()));
+                }
+                let _ = bus.send(Event::Icon { key, size: [w, h], rgba });
             }
         }
     });

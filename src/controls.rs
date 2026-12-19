@@ -1838,6 +1838,33 @@ enum InfoPage {
     Fifth,
 }
 
+#[cfg(test)]
+#[test]
+fn required_release_artwork_decodes() {
+    if option_env!("CLEANDOCK_REQUIRE_ICONS") != Some("1") { return; }
+    for (name, bytes) in [
+        ("Start", include_bytes!(concat!(env!("OUT_DIR"), "/cleandock-startmenu.ico")).as_slice()),
+        ("Settings light", settings_app_artwork(true).1),
+        ("Settings dark", settings_app_artwork(false).1),
+        ("General", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Icon.ico")).as_slice()),
+        ("Updates", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsSoftware-Icon.ico")).as_slice()),
+        ("About", include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")).as_slice()),
+        ("Check light", include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsBlack.ico")).as_slice()),
+        ("Check dark", include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsIconWhite.ico")).as_slice()),
+        ("Desktop light", include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockDark.ico")).as_slice()),
+        ("Desktop dark", include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockWhite.ico")).as_slice()),
+    ] {
+        assert!(::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico).is_ok(), "{name}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn known_conflict_names_are_matched_exactly() {
+    assert_eq!(conflicting_app(Path::new("TaskbarX.exe")), Some("TaskbarX"));
+    assert_eq!(conflicting_app(Path::new("NotTaskbarX.exe")), None);
+}
+
 fn themed_settings_icon(p: Palette, desktop: bool) -> (&'static str, &'static [u8]) {
     match (desktop, quick_light(p)) {
         (true, true) => (
@@ -2156,7 +2183,7 @@ fn updates_ui(
             (InfoPage::Third, "Update Preferences", Icon::Sliders),
             (InfoPage::Fourth, "Release Notes", Icon::Chevron),
         ],
-        settings.animations && !settings.reduced_motion,
+        settings.animations && !settings.reduced_motion && !settings.low_resource_mode,
     );
     match page {
         InfoPage::First => update_status_ui(ui, p, update, out),
@@ -2296,6 +2323,80 @@ pub(crate) fn set_compatibility(ctx: &Context, value: Compatibility) {
     ctx.data_mut(|d| d.insert_temp(Id::new("cleandock-compatibility"), value));
 }
 
+static DIAGNOSTIC_LOGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static STARTED_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static WORKERS_READY: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+static FIRST_FRAME: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+static CONFLICTS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn start_measurement() {
+    let _ = STARTED_AT.set(std::time::Instant::now());
+}
+
+pub(crate) fn record_workers_ready() {
+    if let Some(start) = STARTED_AT.get() {
+        let _ = WORKERS_READY.set(start.elapsed());
+    }
+}
+
+pub(crate) fn record_first_frame() {
+    if let Some(start) = STARTED_AT.get() {
+        let _ = FIRST_FRAME.set(start.elapsed());
+    }
+}
+
+pub(crate) fn set_diagnostic_logging(enabled: bool) {
+    use std::sync::atomic::Ordering;
+    if DIAGNOSTIC_LOGGING.swap(enabled, Ordering::Relaxed) && !enabled {
+        diagnostics_log().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+fn conflicting_app(exe: &Path) -> Option<&'static str> {
+    let name = exe.file_name()?.to_str()?.to_ascii_lowercase();
+    match name.as_str() {
+        "taskbarx.exe" | "taskbarx configurator.exe" => Some("TaskbarX"),
+        "roundedtb.exe" => Some("RoundedTB"),
+        "translucenttb.exe" => Some("TranslucentTB"),
+        "startallbackcfg.exe" => Some("StartAllBack"),
+        "start11config.exe" | "start11.exe" => Some("Start11"),
+        "ep_gui.exe" => Some("ExplorerPatcher"),
+        "windhawk.exe" => Some("Windhawk (check installed mods)"),
+        _ => None,
+    }
+}
+
+/// Best-effort detection from known application windows, not process injection or
+/// private registry inspection. Do not change or close another app.
+pub(crate) fn update_conflict_warning(windows: &[AppWindow]) -> Option<String> {
+    let mut found: Vec<_> = windows.iter().filter_map(|w| conflicting_app(&w.exe)).collect();
+    found.sort_unstable();
+    found.dedup();
+    let mut previous = CONFLICTS.lock().unwrap_or_else(|e| e.into_inner());
+    if *previous == found { return None; }
+    *previous = found;
+    if previous.is_empty() { None } else {
+        Some(format!("Possible taskbar conflict: {}. Consider Floating mode or disabling overlapping features.", previous.join(", ")))
+    }
+}
+
+pub(crate) fn has_conflict_warning() -> bool {
+    !CONFLICTS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+fn conflict_warning() -> Option<String> {
+    let found = CONFLICTS.lock().unwrap_or_else(|e| e.into_inner());
+    (!found.is_empty()).then(|| format!("Possible taskbar conflict: {}. Use Floating mode or disable overlapping features.", found.join(", ")))
+}
+
+fn startup_summary() -> String {
+    let duration = |value: Option<&std::time::Duration>| value
+        .map(|d| format!("{:.0} ms", d.as_secs_f64() * 1000.0))
+        .unwrap_or_else(|| "Not recorded".into());
+    format!("Startup to worker launch: {}\nStartup to first dock UI frame: {}",
+        duration(WORKERS_READY.get()), duration(FIRST_FRAME.get()))
+}
+
 fn diagnostics_log() -> &'static std::sync::Mutex<std::collections::VecDeque<String>> {
     static LOG: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<String>>> =
         std::sync::OnceLock::new();
@@ -2304,8 +2405,10 @@ fn diagnostics_log() -> &'static std::sync::Mutex<std::collections::VecDeque<Str
 pub(crate) fn record_diagnostic(message: &str) {
     // Keep a bounded, local session log of status/error messages. Do not record
     // notification messages or pin names, and never send logs automatically.
+    if !DIAGNOSTIC_LOGGING.load(std::sync::atomic::Ordering::Relaxed) { return; }
     let lower = message.to_ascii_lowercase();
-    if !(lower.contains("failed") || lower.contains("unavailable") || lower.contains("error")) {
+    if !(lower.contains("failed") || lower.contains("unavailable") || lower.contains("error")
+        || lower.starts_with("recovery:") || lower.starts_with("possible taskbar conflict:")) {
         return;
     }
     let mut log = diagnostics_log().lock().unwrap_or_else(|e| e.into_inner());
@@ -2387,8 +2490,13 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
         for (name, status) in compatibility_rows(info) {
             report.push_str(&format!("{name}: {status}\n"));
         }
+        report.push_str(&format!("Build revision: {}\nBuild profile: {}\n{}\n",
+            env!("CLEANDOCK_BUILD_REVISION"),
+            if cfg!(debug_assertions) { "Debug" } else { "Release" },
+            startup_summary()));
+        if let Some(warning) = conflict_warning() { report.push_str(&format!("{warning}\n")); }
         let log = diagnostics_log().lock().unwrap_or_else(|e| e.into_inner());
-        report.push_str("\nRecent session errors:\n");
+        report.push_str("\nRecent session diagnostics:\n");
         if log.is_empty() {
             report.push_str("None recorded.\n");
         } else {
@@ -2399,6 +2507,8 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
         }
         drop(log);
         ui.add(Label::new(RichText::new("Review the report before sharing. Recent errors may contain local paths. Nothing is uploaded automatically.").small().color(p.muted)).wrap());
+        ui.label(startup_summary());
+        if let Some(warning) = conflict_warning() { ui.label(RichText::new(warning).color(p.danger)); }
         ui.collapsing("View diagnostic report", |ui| {
             ui.add(Label::new(RichText::new(&report).monospace().small()).wrap());
         });
@@ -2467,12 +2577,13 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
             (InfoPage::Fourth, "Help & Support", Icon::Chevron),
             (InfoPage::Fifth, "Legal & Privacy", Icon::Gear),
         ],
-        settings.animations && !settings.reduced_motion,
+        settings.animations && !settings.reduced_motion && !settings.low_resource_mode,
     );
     match page {
         InfoPage::First => {
             settings_card(ui, p, "CleanDock", |ui| {
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.label(format!("Build: {} · {}", if cfg!(debug_assertions) { "Debug" } else { "Release" }, env!("CLEANDOCK_BUILD_REVISION")));
                 ui.label("Windows desktop enhancement");
             });
         }
@@ -2618,7 +2729,7 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
         d.insert_temp(transition, started);
         started
     });
-    if next.animations && !next.reduced_motion {
+    if next.animations && !next.reduced_motion && !next.low_resource_mode {
         let progress = ((now - started) / 0.16).clamp(0.0, 1.0) as f32;
         ui.set_opacity(0.75 + 0.25 * progress);
         if progress < 1.0 {
@@ -2700,6 +2811,10 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
         }
         GeneralPage::Taskbar => {
             settings_card(ui, p, "Taskbar integration", |ui| {
+                if let Some(warning) = conflict_warning() {
+                    ui.label(RichText::new(warning).color(p.danger));
+                }
+                msg(ui, p, "Conflict detection checks known application windows; background-only or injected customizations may not be detected.");
                 ui.radio_value(&mut next.mode, Mode::Floating, "Floating");
                 msg(ui, p, "Keep the Windows taskbar alongside CleanDock.");
                 ui.radio_value(&mut next.mode, Mode::Replacement, "Replacement");
@@ -2860,6 +2975,9 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                 );
             });
             settings_card(ui, p, "Maintenance", |ui| {
+                settings_switch(ui, p, &mut next.diagnostic_logging, "Keep session diagnostic log");
+                msg(ui, p, "Stores recent errors and recovery events in memory only. Disable to clear it; nothing is uploaded."); 
+                ui.label(startup_summary());
                 msg(ui, p, "CleanDock runs without administrator rights. Permissions are requested only when needed.");
                 settings_switch(
                     ui,
@@ -2926,6 +3044,7 @@ fn reset_general(next: &mut Settings) {
     next.notification_bounce = d.notification_bounce;
     next.notification_wiggle = d.notification_wiggle;
     next.notification_history = d.notification_history;
+    next.diagnostic_logging = d.diagnostic_logging;
     next.update_notifications = d.update_notifications;
     next.custom_notification_center = d.custom_notification_center;
     next.notification_bounce_secs = d.notification_bounce_secs;
@@ -2953,6 +3072,7 @@ fn reset_appearance(next: &mut Settings) {
     next.launch_bounce = d.launch_bounce;
     next.live_previews = d.live_previews;
     next.animations = d.animations;
+    next.low_resource_mode = d.low_resource_mode;
     next.compact_rendering = d.compact_rendering;
     next.show_running = d.show_running;
     next.show_tooltips = d.show_tooltips;
@@ -3020,7 +3140,7 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
         d.insert_temp(transition, started);
         started
     });
-    if next.animations && !next.reduced_motion {
+    if next.animations && !next.reduced_motion && !next.low_resource_mode {
         let progress = ((now - started) / 0.16).clamp(0.0, 1.0) as f32;
         ui.set_opacity(0.75 + 0.25 * progress);
         if progress < 1.0 {
@@ -3248,6 +3368,8 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
         }
         DesktopPage::Motion => {
             settings_card(ui, p, "Motion & Performance", |ui| {
+                settings_switch(ui, p, &mut next.low_resource_mode, "Low-resource mode");
+                msg(ui, p, "Pause decorative motion, live previews and native acrylic; poll background audio, radio and power state less often. Taskbar protection stays enabled.");
                 settings_switch(ui, p, &mut next.animations, "Enable animations");
                 ui.add_enabled_ui(next.animations, |ui| {
                     use crate::settings::AnimationProfile::*;
@@ -3567,7 +3689,7 @@ pub(crate) fn settings_window(
                     ui.interact(hit, Id::new(("settings-window-button", id)), Sense::click());
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, hint));
                 let hovered = response.hovered();
-                let amount = if settings.animations {
+                let amount = if settings.animations && !settings.low_resource_mode {
                     ctx.animate_bool(response.id, hovered)
                 } else if hovered {
                     1.0
@@ -3665,14 +3787,14 @@ pub(crate) fn settings_window(
                             });
                         }
                         let selected = *tab == t;
-                        let amount = if settings.animations {
+                        let amount = if settings.animations && !settings.low_resource_mode {
                             ctx.animate_bool(response.id.with("selected"), selected)
                         } else if selected {
                             1.0
                         } else {
                             0.0
                         };
-                        let hover = if settings.animations {
+                        let hover = if settings.animations && !settings.low_resource_mode {
                             ctx.animate_bool(response.id.with("hover"), response.hovered())
                         } else if response.hovered() {
                             1.0
@@ -3786,7 +3908,7 @@ pub(crate) fn settings_window(
         d.insert_temp(transition_id, (*tab, started));
         started
     });
-    let progress = if settings.animations && !settings.reduced_motion {
+    let progress = if settings.animations && !settings.reduced_motion && !settings.low_resource_mode {
         ((now - started) / (0.18 / settings.animation_profile.speed() as f64)).clamp(0.0, 1.0)
             as f32
     } else {
@@ -4654,15 +4776,40 @@ fn paint_embedded_icon(p: &Painter, rect: Rect, key: &str, bytes: &[u8]) -> bool
     false
 }
 
-/// Original CleanDock settings emblem: machined steel gear on a slate tile.
-/// Drawn at native resolution; no borrowed proprietary icon assets.
+fn settings_app_artwork(light: bool) -> (&'static str, &'static [u8]) {
+    if light {
+        (
+            "settings-artwork-light",
+            include_bytes!(concat!(env!("OUT_DIR"), "/CleanDockSettingsIcon-Dark.ico")),
+        )
+    } else {
+        (
+            "settings-artwork-dark",
+            include_bytes!(concat!(env!("OUT_DIR"), "/CleanDockSettingsIcon-White.ico")),
+        )
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn settings_artwork_follows_theme() {
+    let (light_key, light_bytes) = settings_app_artwork(true);
+    let (dark_key, dark_bytes) = settings_app_artwork(false);
+    assert_ne!(light_key, dark_key, "each theme needs its own texture cache");
+    assert_eq!(
+        light_bytes,
+        include_bytes!(concat!(env!("OUT_DIR"), "/CleanDockSettingsIcon-Dark.ico")).as_slice()
+    );
+    assert_eq!(
+        dark_bytes,
+        include_bytes!(concat!(env!("OUT_DIR"), "/CleanDockSettingsIcon-White.ico")).as_slice()
+    );
+}
+
+/// Theme-specific CleanDock settings artwork, with an original drawn gear as fallback.
 pub fn settings_app_icon(p: &Painter, rect: Rect, light: bool, shape: IconShape) {
-    if paint_embedded_icon(
-        p,
-        rect,
-        "settings-artwork",
-        include_bytes!(concat!(env!("OUT_DIR"), "/cleandock-settings.ico")),
-    ) {
+    let (key, bytes) = settings_app_artwork(light);
+    if paint_embedded_icon(p, rect, key, bytes) {
         return;
     }
     let size = rect.width().min(rect.height());
@@ -6809,6 +6956,14 @@ pub fn notification_panel(
                 msg(ui, p, "Installer open. Follow the setup instructions.");
             } else if let Some(UpdateStatus::Failed(message)) = update {
                 msg(ui, p, message);
+            }
+            if let Some(warning) = conflict_warning() {
+                settings_card(ui, p, "Taskbar compatibility", |ui| {
+                    ui.label(RichText::new(warning).color(p.danger));
+                    if ui.button("Open Settings").clicked() {
+                        out.push(Command::View(Page::Preferences));
+                    }
+                });
             }
             if rows.is_empty() && !matches!(update, Some(UpdateStatus::Available(_))) {
                 msg(ui, p, "No new app notifications.");

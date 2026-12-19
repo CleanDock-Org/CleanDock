@@ -19,14 +19,14 @@ use crate::{
 use eframe::egui::{epaint::PathShape, *};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     ffi::c_void,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::sync::broadcast::{self, error::TryRecvError};
 use windows::Win32::Foundation::HWND;
@@ -245,7 +245,11 @@ pub struct DockApp {
     items: Vec<AnimItem>,
     icons: HashMap<String, TextureHandle>,
     start_logo: Option<TextureHandle>,
-    requested: HashSet<String>,
+    requested: HashMap<String, Instant>,
+    icon_order: VecDeque<String>,
+    icon_retry_at: Instant,
+    last_wall_frame: SystemTime,
+    shell_recovery: bool,
     battery_health: Option<u8>,
     appbar_height: i32,
     appbar_edge: Option<DockEdge>,
@@ -351,6 +355,8 @@ impl DockApp {
         launcher_tx: mpsc::Sender<()>,
         file_search_tx: mpsc::Sender<platform::file_search::Request>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        platform::set_resource_mode(settings.low_resource_mode, false);
+        controls::set_diagnostic_logging(settings.diagnostic_logging);
         let hwnd = match cc.window_handle()?.as_raw() {
             RawWindowHandle::Win32(h) => HWND(h.hwnd.get() as *mut c_void),
             _ => return Err("not a Win32 window".into()),
@@ -430,7 +436,11 @@ impl DockApp {
             items: vec![],
             icons: HashMap::new(),
             start_logo,
-            requested: HashSet::new(),
+            requested: HashMap::new(),
+            icon_order: VecDeque::new(),
+            icon_retry_at: Instant::now(),
+            last_wall_frame: SystemTime::now(),
+            shell_recovery: false,
             battery_health: None,
             appbar_height: -1,
             appbar_edge: None,
@@ -673,18 +683,49 @@ impl DockApp {
             }
         }
         self.items = new;
+        self.request_missing_dock_icons();
         for it in &self.items {
-            let icon_key = key_of(&it.path);
-            if it.alive
-                && !matches!(it.kind, ItemKind::TaskView | ItemKind::Recycle)
-                && !self.icons.contains_key(&icon_key)
-                && self.requested.insert(icon_key)
-            {
-                let _ = self.icon_tx.send(it.path.clone());
-            }
             if !it.windows.is_empty() {
                 self.launching.remove(&it.key);
             }
+        }
+    }
+
+    fn request_icon(&mut self, path: PathBuf) {
+        let key = key_of(&path);
+        if self.icons.contains_key(&key) || self.requested.get(&key)
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(30)) {
+            return;
+        }
+        if self.requested.len() < 512 && self.icon_tx.send(path).is_ok() {
+            self.requested.insert(key, Instant::now());
+        }
+    }
+
+    fn request_missing_dock_icons(&mut self) {
+        self.requested.retain(|_, at| at.elapsed() < Duration::from_secs(30));
+        let paths: Vec<_> = self.items.iter().filter(|it| it.alive
+            && !matches!(it.kind, ItemKind::TaskView | ItemKind::Recycle))
+            .filter(|it| !self.icons.contains_key(&key_of(&it.path)))
+            .map(|it| it.path.clone()).collect();
+        for path in paths { self.request_icon(path); }
+    }
+
+    fn trim_icon_cache(&mut self) {
+        // Keep all dock items, and a bounded number of recently loaded other icons.
+        let limit = if self.settings.low_resource_mode { 128 } else { 256 };
+        let live: HashSet<_> = self.items.iter().filter(|it| it.alive)
+            .map(|it| key_of(&it.path)).collect();
+        let mut inspected = 0;
+        let count = self.icon_order.len();
+        while self.icons.len() > limit && inspected < count {
+            let Some(key) = self.icon_order.pop_front() else { break; };
+            if live.contains(&key) {
+                self.icon_order.push_back(key);
+            } else {
+                self.icons.remove(&key);
+            }
+            inspected += 1;
         }
     }
 
@@ -773,9 +814,8 @@ impl DockApp {
                 }
                 Ok(Event::Launcher(apps)) => {
                     self.launcher_apps = apps;
-                    // A Shell icon request can fail during early logon.
-                    // Refresh permits failed icons to be requested again.
-                    self.requested.retain(|key| self.icons.contains_key(key));
+                    // Pending or failed icons retry through the bounded backoff.
+                    self.request_missing_dock_icons();
                     self.launcher_loading = false;
                     self.launcher_refreshed = Some(Instant::now());
                 }
@@ -839,6 +879,9 @@ impl DockApp {
                     }
                 }
                 Ok(Event::Icon { key, size, rgba }) => {
+                    self.requested.remove(&key);
+                    self.icon_order.retain(|k| k != &key);
+                    self.icon_order.push_back(key.clone());
                     let img = ColorImage::from_rgba_premultiplied(size, &rgba);
                     self.icons.insert(
                         key.clone(),
@@ -881,6 +924,9 @@ impl DockApp {
                 }
             }
             self.snapshot = snapshot;
+            if let Some(message) = controls::update_conflict_warning(&self.snapshot.windows) {
+                self.notify(message);
+            }
             if changed {
                 self.rebuild();
                 let live: HashSet<String> = self
@@ -921,6 +967,7 @@ impl DockApp {
                     self.release_work_area();
                     self.shell_handle = None;
                     if self.settings.mode == Mode::Replacement {
+                        self.shell_recovery |= !self.replacement_pending;
                         self.replacement_pending = true;
                         self.replacement_attempt_at = Instant::now()
                             .checked_sub(Duration::from_secs(1))
@@ -1262,11 +1309,16 @@ impl DockApp {
     }
     fn animation_enabled(&self) -> bool {
         self.settings.animations
+            && !self.visibility.hidden
+            && !self.settings.low_resource_mode
             && !self.settings.reduced_motion
             && !(self.settings.battery_saver_mode && self.power.battery_saver)
     }
     fn magnification(&self) -> f32 {
-        if self.animation_enabled() {
+        if self.settings.animations && !self.settings.low_resource_mode
+            && !self.settings.reduced_motion
+            && !(self.settings.battery_saver_mode && self.power.battery_saver)
+        {
             self.settings.magnification
         } else {
             1.0
@@ -2107,13 +2159,16 @@ impl DockApp {
         let update_alert = self.settings.update_notifications
             && !self.safe_mode
             && matches!(self.update, UpdateStatus::Available(_));
+        let conflict_alert = controls::has_conflict_warning();
         let notification_rect = if !self.settings.do_not_disturb
-            && (update_alert
+            && (update_alert || conflict_alert
                 || (self.settings.show_notification_badges
                     && (notification_count > 0 || notification_attention)))
         {
             let label = if update_alert {
                 "↑".into()
+            } else if conflict_alert {
+                "!".into()
             } else if notification_count > 99 {
                 "99+".into()
             } else if notification_count > 0 {
@@ -2297,6 +2352,8 @@ impl DockApp {
                 7.5,
                 if update_alert {
                     Color32::from_rgb(32, 105, 210)
+                } else if conflict_alert {
+                    Color32::from_rgb(163, 91, 15)
                 } else {
                     Color32::from_rgb(206, 32, 50)
                 },
@@ -2921,8 +2978,14 @@ impl DockApp {
         self.replacement_attempt_at = Instant::now();
         // Recovery may have been deferred because the logon task began
         // before Explorer. A failed attempt never changes saved preferences.
-        match platform::taskbar::recover().and_then(|_| platform::taskbar::hide()) {
+        let result = if self.shell_recovery {
+            platform::taskbar::resume_replacement()
+        } else {
+            platform::taskbar::recover().and_then(|_| platform::taskbar::hide())
+        };
+        match result {
             Ok(()) => {
+                self.shell_recovery = false;
                 self.replacement_pending = false;
                 self.shell_handle = platform::taskbar::shell_handle();
                 self.sync_replacement_controls();
@@ -2957,6 +3020,7 @@ impl DockApp {
         match result {
             Ok(()) => {
                 self.settings.mode = mode;
+                self.shell_recovery = false;
                 self.replacement_pending = false;
                 self.sync_replacement_controls();
                 self.appbar_height = -1;
@@ -3246,12 +3310,7 @@ impl DockApp {
                 Ok(()) => self.close_panel(),
                 Err(e) => self.notify(e.to_string()),
             },
-            Control::RequestIcon(path) => {
-                let key = key_of(&path);
-                if !self.icons.contains_key(&key) && self.requested.insert(key) {
-                    let _ = self.icon_tx.send(path);
-                }
-            }
+            Control::RequestIcon(path) => self.request_icon(path),
             Control::Uri(uri) => {
                 self.close_panel();
                 shell::open_uri(uri);
@@ -3330,6 +3389,8 @@ impl DockApp {
                 platform::notifications::set_emergency_enabled(updated.emergency_restore);
                 let inspect=updated.folder_stacks && (!self.settings.folder_stacks || updated.pinned!=self.settings.pinned);
                 self.settings = updated;
+                controls::set_diagnostic_logging(self.settings.diagnostic_logging);
+                platform::set_resource_mode(self.settings.low_resource_mode, self.quick_open);
                 if reservation_changed || !self.settings.intelligent_hide {
                     self.background_overlap = false;
                     self.last_overlap_scan = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now);
@@ -3371,6 +3432,7 @@ impl DockApp {
                 match platform::taskbar::restore() {
                     Ok(()) => {
                         self.settings.mode = Mode::Floating;
+                        self.shell_recovery = false;
                         self.replacement_pending = false;
                         self.sync_replacement_controls();
                         self.save_preferences();
@@ -3821,7 +3883,7 @@ impl DockApp {
             self.previews.dismiss();
             return;
         };
-        let disabled = !self.settings.live_previews
+        let disabled = self.settings.low_resource_mode || !self.settings.live_previews
             || self.quick_open
             || self.dock_drag.is_some()
             || self.dragging.is_some()
@@ -4042,6 +4104,7 @@ impl DockApp {
             && matches!(self.page, Page::Quick | Page::Notifications)
             && !dragging
             && !self.safe_mode
+            && !self.settings.low_resource_mode
             && self.settings.control_center_blur
             && self.native_switches.pending.is_none()
             && self.last_place.2 > 0
@@ -4186,6 +4249,28 @@ impl eframe::App for DockApp {
 
     fn update(&mut self, ctx: &Context, _f: &mut eframe::Frame) {
         let now = Instant::now();
+        let wall = SystemTime::now();
+        // A long frame gap may be system resume, a clock change, or an OS stall.
+        // Refresh read-only state without treating it as permission to re-hide Explorer.
+        let resumed = now.saturating_duration_since(self.last_frame) > Duration::from_secs(15)
+            || wall.duration_since(self.last_wall_frame).is_ok_and(|gap| gap > Duration::from_secs(15));
+        self.last_wall_frame = wall;
+        platform::set_resource_mode(self.settings.low_resource_mode, self.quick_open);
+        if resumed {
+            self.previews.dismiss();
+            self.quick_acrylic.hide();
+            self.hover = Spring::at(0.0);
+            self.launching.clear();
+            self.minimizing.clear();
+            self.background_overlap = false;
+            self.refresh_monitor_selection();
+            self.refresh_controls();
+            platform::winwatch::refresh();
+            self.request_missing_dock_icons();
+            self.native_widgets = platform::widgets::enabled();
+            self.last_hit.clear();
+            controls::record_diagnostic("Recovery: resumed after a long frame gap");
+        }
         let dt = ((now - self.last_frame).as_secs_f32()
             * self.settings.animation_speed
             * self.settings.animation_profile.speed())
@@ -4193,6 +4278,12 @@ impl eframe::App for DockApp {
         self.last_frame = now;
         self.drain(ctx);
         self.drain_notifications(ctx);
+        if self.icon_retry_at.elapsed() >= Duration::from_secs(5) {
+            self.icon_retry_at = now;
+            self.request_missing_dock_icons();
+            // Avoid evicting textures in the middle of launcher scrolling.
+            if !self.quick_open { self.trim_icon_cache(); }
+        }
         // Bounded, session-local metadata history; never record message bodies.
         let badges = self.notification_badges();
         for (key, badge) in &badges {
@@ -4286,8 +4377,13 @@ impl eframe::App for DockApp {
             if shell.is_some() {
                 self.launcher_refreshed = None;
                 self.refresh_launcher();
+                self.refresh_controls();
+                platform::winwatch::refresh();
+                self.request_missing_dock_icons();
+                controls::record_diagnostic("Recovery: Explorer taskbar handle changed");
             }
             if self.settings.mode == Mode::Replacement {
+                self.shell_recovery |= !self.replacement_pending;
                 self.replacement_pending = true;
                 self.replacement_attempt_at =
                     now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
@@ -4310,6 +4406,7 @@ impl eframe::App for DockApp {
                 match platform::taskbar::relinquish() {
                     Ok(()) => {
                         self.settings.mode = Mode::Floating;
+                        self.shell_recovery = false;
                         self.replacement_pending = false;
                         self.sync_replacement_controls();
                         self.save_preferences();
@@ -4509,7 +4606,7 @@ impl eframe::App for DockApp {
             if self.settings.intelligent_hide
                 && !foreground_overlap
                 && now.saturating_duration_since(self.last_overlap_scan)
-                    >= Duration::from_millis(150)
+                    >= Duration::from_millis(if self.settings.low_resource_mode { 500 } else { 250 })
             {
                 self.last_overlap_scan = now;
                 self.background_overlap = self
@@ -4573,8 +4670,15 @@ impl eframe::App for DockApp {
         }
         if self.settings.intelligent_hide || self.settings.fullscreen_hide {
             ctx.request_repaint_after(Duration::from_millis(
-                if self.visibility.hidden && cursor.is_some_and(|p| screen.expand(2.).contains(p)) {
+                if self.visibility.hidden
+                    && cursor.is_some_and(|p| {
+                        crate::dock_features::reveal_edge(screen, hover_panel, self.settings.dock_edge, p)
+                            || hover_panel.expand(8.).contains(p)
+                    })
+                {
                     60
+                } else if self.settings.low_resource_mode {
+                    180
                 } else {
                     140
                 },
@@ -4770,10 +4874,11 @@ impl eframe::App for DockApp {
         }
         self.draw_settings_window(ctx);
         self.draw_welcome(ctx);
+        controls::record_first_frame();
         if let Some((_, created)) = self.notice.as_ref() {
             ctx.request_repaint_after(Duration::from_secs(5).saturating_sub(created.elapsed()));
         }
-        if moving {
+        if moving && !self.visibility.hidden {
             // Vsync governs presentation. A short active-frame budget allows
             // smoother motion on high refresh displays without busy idle redraws.
             ctx.request_repaint_after(Duration::from_millis(8));

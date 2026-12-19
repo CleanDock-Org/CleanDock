@@ -4,7 +4,7 @@ use crate::{
     bus::Event,
     types::{AudioOutput, AudioState},
 };
-use std::{sync::mpsc, time::Duration};
+use std::sync::mpsc;
 use tokio::sync::broadcast::Sender;
 use windows::{
     core::Result,
@@ -97,24 +97,29 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<AudioCmd> {
         let mut previous = None;
         let mut previous_outputs = None;
         let mut command: Option<AudioCmd> = None;
+        let mut outputs_at: Option<std::time::Instant> = None;
         loop {
             if let Some(cmd) = command.take() {
                 if let Err(e) = apply(cmd) {
                     let _ = bus.send(Event::Notice(format!("Audio control unavailable: {e}")));
                 }
                 previous = None; // always confirm the real endpoint after a change
+                outputs_at = None;
             }
             let current = snapshot().unwrap_or_default();
             if previous.as_ref() != Some(&current) {
                 let _ = bus.send(Event::Audio(current.clone()));
                 previous = Some(current);
             }
-            let list = outputs().unwrap_or_default();
-            if previous_outputs.as_ref() != Some(&list) {
-                let _ = bus.send(Event::AudioOutputs(list.clone()));
-                previous_outputs = Some(list);
+            if outputs_at.is_none_or(|at| at.elapsed() >= super::resource_poll(2, 10, 20)) {
+                let list = outputs().unwrap_or_default();
+                if previous_outputs.as_ref() != Some(&list) {
+                    let _ = bus.send(Event::AudioOutputs(list.clone()));
+                    previous_outputs = Some(list);
+                }
+                outputs_at = Some(std::time::Instant::now());
             }
-            match rx.recv_timeout(Duration::from_secs(1)) {
+            match rx.recv_timeout(super::resource_poll(1, 3, 6)) {
                 Ok(cmd) => command = Some(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(_) => break,

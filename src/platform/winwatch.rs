@@ -53,6 +53,12 @@ const PROCESS_PATH_BUFFER: usize = 32_768;
 /// 2. A WinEventHook message-loop thread.
 ///
 /// Window events are debounced before snapshots are published.
+pub fn refresh() {
+    if let Some(sender) = WAKE.get() {
+        let _ = sender.try_send(());
+    }
+}
+
 pub fn spawn(bus: Sender<Event>) {
     let (tx, rx) = mpsc::sync_channel::<()>(1);
 
@@ -71,7 +77,7 @@ pub fn spawn(bus: Sender<Event>) {
 
             let mut previous: Option<Snapshot> = None;
             loop {
-                match rx.recv_timeout(Duration::from_secs(5)) {
+                match rx.recv_timeout(super::resource_poll(5, 8, 15)) {
                     Ok(()) => {
                         // At most one pending signal; don't let a noisy application
                         // postpone a refresh forever.

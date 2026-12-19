@@ -1,6 +1,6 @@
 //! WinRT radio controls. Access is requested only on explicit toggle, never on startup.
 use crate::bus::Event;
-use std::{sync::mpsc, time::Duration};
+use std::sync::mpsc;
 use tokio::sync::broadcast::Sender;
 use windows::{
     core::Result,
@@ -130,7 +130,7 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<RadioCmd> {
                 let _ = bus.send(Event::Radios(s.clone()));
                 prev = Some(s);
             }
-            match rx.recv_timeout(Duration::from_secs(5)) {
+            match rx.recv_timeout(super::resource_poll(5, 10, 20)) {
                 Ok(cmd) => {
                     let result = match cmd {
                         RadioCmd::Set { kind, on, access } => set(kind, on, access),

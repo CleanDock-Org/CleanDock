@@ -51,6 +51,7 @@ fn shutdown() {
 }
 
 fn main() -> anyhow::Result<()> {
+    controls::start_measurement();
     tracing_subscriber::fmt::init();
     let args: Vec<String> = std::env::args().collect();
     let has_flag = |name: &str| args.iter().skip(1).any(|a| a == name);
@@ -135,6 +136,8 @@ fn main() -> anyhow::Result<()> {
     // An unreadable file (locked, permissions) is not known to be corrupt, so
     // never replace it with defaults at startup.
     let settings_unreadable = matches!(load_outcome, settings::LoadOutcome::Unreadable(_));
+    controls::set_diagnostic_logging(settings.diagnostic_logging);
+    platform::set_resource_mode(settings.low_resource_mode, false);
     if safe_mode {
         settings.mode = settings::Mode::Floating;
         settings.avoid_window_overlap = false;
@@ -204,6 +207,7 @@ fn main() -> anyhow::Result<()> {
             }
         }
     }
+    controls::record_workers_ready();
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_decorations(false)

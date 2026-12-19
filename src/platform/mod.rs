@@ -59,6 +59,26 @@ use windows::{
 ///
 /// Zero means the mutex has not been initialized.
 /// The handle remains open for the lifetime of the process.
+static LOW_RESOURCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PANEL_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_resource_mode(low: bool, panel_active: bool) {
+    LOW_RESOURCE.store(low, Ordering::Relaxed);
+    PANEL_ACTIVE.store(panel_active, Ordering::Relaxed);
+}
+
+/// Never use this for taskbar safety or input/reveal polling.
+pub(super) fn resource_poll(active_secs: u64, idle_secs: u64, low_secs: u64) -> std::time::Duration {
+    let secs = if PANEL_ACTIVE.load(Ordering::Relaxed) {
+        active_secs
+    } else if LOW_RESOURCE.load(Ordering::Relaxed) {
+        low_secs
+    } else {
+        idle_secs
+    };
+    std::time::Duration::from_secs(secs)
+}
+
 static INSTANCE_MUTEX: AtomicIsize = AtomicIsize::new(0);
 
 // ============================================================

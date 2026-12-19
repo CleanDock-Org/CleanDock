@@ -72,6 +72,18 @@ $version = $null
 $iscc = $null
 
 if ($Package) {
+    # Release builds must embed the same supplied artwork as cargo run.
+    $env:CLEANDOCK_REQUIRE_ICONS = '1'
+    $requiredIcons = @('CleanDock-MenuLogo.ico', 'CleanDockSettingsIcon-White.ico',
+        'CleanDockSettingsIcon-Dark.ico',
+        'SettingsGeneral-Icon.ico', 'SettingsSoftware-Icon.ico', 'SettingAbout-Icon.ico',
+        'CheckForUpdsIconWhite.ico', 'CheckForUpdsBlack.ico', 'DesktopDockWhite.ico', 'DesktopDockDark.ico')
+    foreach ($name in $requiredIcons) {
+        $path = Join-Path $PSScriptRoot "installer\$name"
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Missing release artwork: installer/$name. Add and commit the icon before releasing."
+        }
+    }
     $version = [regex]::Match(
         (Get-Content Cargo.toml -Raw),
         '(?m)^version\s*=\s*"([^"]+)"'
@@ -153,7 +165,11 @@ if ($Lint) {
 }
 
 if ($SkipTests) {
-    Write-Warning "Skipping tests (-SkipTests)."
+    Write-Warning "Skipping general tests (-SkipTests)."
+    if ($Package) {
+        Write-Step "Validating embedded release artwork..."
+        Invoke-Native cargo test --locked --target $target required_release_artwork_decodes
+    }
 }
 else {
     Write-Step "Running CleanDock tests..."

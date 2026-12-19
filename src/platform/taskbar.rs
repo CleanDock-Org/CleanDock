@@ -91,7 +91,7 @@ pub fn watch_parent(pid: u32) {
         }
     }
     if crate::platform::single_instance() {
-        for _ in 0..10 {
+        for _ in 0..30 {
             if restore().is_ok() {
                 break;
             }
@@ -207,6 +207,27 @@ pub fn set_edge_suppression(enabled: bool) -> Result<()> {
         }
     }
     super::taskbar_visibility::set_enabled(enabled)
+}
+
+/// Re-arm an existing replacement after Explorer recreates its taskbar.
+/// Preserve the pre-replacement preference journal rather than capturing the
+/// new shell's transient default as the user's original setting.
+pub fn resume_replacement() -> Result<()> {
+    if !flag().exists() {
+        return hide();
+    }
+    super::taskbar_visibility::restore()?;
+    let original: u32 = fs::read_to_string(flag())?.trim().parse()
+        .context("Invalid taskbar recovery journal")?;
+    ensure!(original & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP) == 0,
+        "Invalid taskbar state in recovery journal");
+    start_watcher()?;
+    let current = get_state()?;
+    if current & ABS_AUTOHIDE == 0 {
+        set_state(current | ABS_AUTOHIDE)?;
+    }
+    ensure!(wait_for_autohide(true), "Windows did not enable taskbar auto-hide after Explorer restart");
+    Ok(())
 }
 
 pub fn recover() -> Result<()> {
