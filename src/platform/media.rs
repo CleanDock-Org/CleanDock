@@ -1,15 +1,58 @@
 //! System media transport controls, queried off the UI thread.
-//! Resolve source identities and their real installed Windows app icons once
-//! per source; only deliver changed media state to the dock.
+//!
+//! * **Event-driven**: subscribes to SMTC manager/session events instead of polling,
+//!   so changes appear immediately and an idle dock costs ~nothing. A slow safety
+//!   refresh covers apps that forget to raise events.
+//! * **Every session is watched**, so a background player starting up wakes the dock
+//!   even when it isn't the system's "current" session.
+//! * **Commands are routed by `source_id`** to exactly the app the user clicked; if
+//!   that app is gone the click is dropped (never sent to a different app).
+//! * **No hangs**: every WinRT async call has a timeout and is cancelled on expiry.
+//! * **Source identities (name + real app icon) are cached per source id**, so
+//!   switching between players never re-extracts icons.
+//! * **Latest-value-wins delivery**: if the UI hasn't drained the channel yet, the
+//!   newest state is held and retried, and the UI is nudged to repaint, so it can
+//!   never be stuck on a stale track.
+//! * Play/Pause planning is a pure function with unit tests.
+//!
+//! Public API is unchanged: `spawn(ctx) -> (Sender<Command>, Receiver<Option<NowPlaying>>)`.
+//!
+//! Needs Rust 1.82+ (`Option::is_none_or`) and these `windows` features:
+//! `Foundation`, `Foundation_Collections`, `Media_Control`, `Win32_System_Com`.
 use std::{
+    collections::HashMap,
     path::Path,
-    sync::{mpsc, Arc},
-    time::Duration,
+    sync::{
+        mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError},
+        Arc,
+    },
+    time::{Duration, Instant},
 };
 use windows::{
-    Media::Control::*,
+    core::{Interface, Result, RuntimeType},
+    Foundation::{AsyncOperationCompletedHandler, IAsyncInfo, IAsyncOperation, TypedEventHandler},
+    Media::Control::{
+        GlobalSystemMediaTransportControlsSession as Session,
+        GlobalSystemMediaTransportControlsSessionManager as Manager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+    },
     Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
 };
+
+/// Fallback refresh when no events arrive.
+const SAFETY_REFRESH: Duration = Duration::from_secs(5);
+/// Wait this long for more events so a burst becomes a single refresh.
+const COALESCE: Duration = Duration::from_millis(25);
+const MAX_COALESCE_ROUNDS: usize = 16;
+/// Retry interval while the UI hasn't drained the previous update.
+const DELIVERY_RETRY: Duration = Duration::from_millis(40);
+/// Upper bound for any single WinRT async call.
+const OP_TIMEOUT: Duration = Duration::from_secs(2);
+/// If a source resolved without an icon, try again after this long.
+const ICON_RETRY: Duration = Duration::from_secs(30);
+const MAX_CACHED_IDENTITIES: usize = 32;
+
+// ───────────────────────────── public types ─────────────────────────────
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceIcon {
@@ -44,39 +87,92 @@ pub struct Command {
     pub action: Action,
 }
 
+// ───────────────────────────── source identity ─────────────────────────────
+
+/// A well-known player, matched against the lowercase SMTC source id.
+struct Known {
+    label: &'static str,
+    exe: &'static str,
+    /// Exact matches on the last path component.
+    names: &'static [&'static str],
+    /// Prefix matches on the last path component.
+    name_prefixes: &'static [&'static str],
+    /// Prefix matches on the whole id (packaged apps).
+    id_prefixes: &'static [&'static str],
+}
+
+const KNOWN: &[Known] = &[
+    Known {
+        label: "Spotify",
+        exe: "spotify.exe",
+        names: &["spotify", "spotify.exe"],
+        name_prefixes: &[],
+        id_prefixes: &["spotifyab.spotifymusic_"],
+    },
+    Known {
+        label: "Google Chrome",
+        exe: "chrome.exe",
+        names: &["chrome", "chrome.exe", "google chrome"],
+        name_prefixes: &["chrome."],
+        id_prefixes: &[],
+    },
+    Known {
+        label: "Microsoft Edge",
+        exe: "msedge.exe",
+        names: &["msedge", "msedge.exe", "microsoft edge"],
+        name_prefixes: &["msedge."],
+        id_prefixes: &["microsoft.microsoftedge.stable_"],
+    },
+    Known {
+        label: "Firefox",
+        exe: "firefox.exe",
+        names: &["firefox", "firefox.exe", "mozilla.firefox"],
+        name_prefixes: &["mozilla.firefox.", "firefox."],
+        id_prefixes: &[],
+    },
+    Known {
+        label: "Brave",
+        exe: "brave.exe",
+        names: &["brave", "brave.exe", "brave browser"],
+        name_prefixes: &["brave."],
+        id_prefixes: &[],
+    },
+    Known {
+        label: "VLC",
+        exe: "vlc.exe",
+        names: &["vlc", "vlc.exe", "videolan.vlc"],
+        name_prefixes: &[],
+        id_prefixes: &[],
+    },
+    Known {
+        label: "iTunes",
+        exe: "itunes.exe",
+        names: &["itunes", "itunes.exe"],
+        name_prefixes: &[],
+        id_prefixes: &["appleinc.itunes_"],
+    },
+    Known {
+        label: "Discord",
+        exe: "discord.exe",
+        names: &["discord", "discord.exe"],
+        name_prefixes: &[],
+        id_prefixes: &[],
+    },
+];
+
 /// Recognize common desktop IDs when the Shell namespace has no registered
 /// item. The logo itself is always extracted from the user's actual app.
 fn known_source(id: &str) -> Option<(&'static str, &'static str)> {
     let id = id.to_ascii_lowercase();
     let name = id.rsplit(['\\', '/']).next().unwrap_or(&id);
-    if matches!(name, "spotify" | "spotify.exe") || id.starts_with("spotifyab.spotifymusic_") {
-        Some(("Spotify", "spotify.exe"))
-    } else if matches!(name, "chrome" | "chrome.exe" | "google chrome")
-        || name.starts_with("chrome.")
-    {
-        Some(("Google Chrome", "chrome.exe"))
-    } else if matches!(name, "msedge" | "msedge.exe" | "microsoft edge")
-        || name.starts_with("msedge.")
-        || id.starts_with("microsoft.microsoftedge.stable_")
-    {
-        Some(("Microsoft Edge", "msedge.exe"))
-    } else if matches!(name, "firefox" | "firefox.exe" | "mozilla.firefox")
-        || name.starts_with("mozilla.firefox.")
-        || name.starts_with("firefox.")
-    {
-        Some(("Firefox", "firefox.exe"))
-    } else if matches!(name, "brave" | "brave.exe" | "brave browser") || name.starts_with("brave.")
-    {
-        Some(("Brave", "brave.exe"))
-    } else if matches!(name, "vlc" | "vlc.exe" | "videolan.vlc") {
-        Some(("VLC", "vlc.exe"))
-    } else if matches!(name, "itunes" | "itunes.exe") {
-        Some(("iTunes", "itunes.exe"))
-    } else if matches!(name, "discord" | "discord.exe") {
-        Some(("Discord", "discord.exe"))
-    } else {
-        None
-    }
+    KNOWN
+        .iter()
+        .find(|k| {
+            k.names.contains(&name)
+                || k.name_prefixes.iter().any(|p| name.starts_with(p))
+                || k.id_prefixes.iter().any(|p| id.starts_with(p))
+        })
+        .map(|k| (k.label, k.exe))
 }
 
 fn fallback_source_name(id: &str) -> String {
@@ -115,7 +211,9 @@ struct Identity {
     id: String,
     name: String,
     icon: Option<Arc<SourceIcon>>,
+    resolved_at: Instant,
 }
+
 impl Identity {
     fn resolve(id: String) -> Self {
         let (label, pixels) = super::icons::media_source(&id);
@@ -129,156 +227,446 @@ impl Identity {
             id,
             name,
             icon: pixels.map(|(size, rgba)| Arc::new(SourceIcon { size, rgba })),
+            resolved_at: Instant::now(),
         }
     }
 }
 
-fn source_id(session: &GlobalSystemMediaTransportControlsSession) -> String {
+// ───────────────────────────── play/pause planning ─────────────────────────────
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+    Previous,
+    Next,
+    Play,
+    Pause,
+    Toggle,
+}
+
+/// Which transport controls the app says are enabled. Unknown flags default to
+/// "enabled" (except toggle) so a flaky app is still sent a plain Play/Pause.
+#[derive(Clone, Copy, Debug)]
+struct Ctl {
+    toggle: bool,
+    play: bool,
+    pause: bool,
+}
+impl Default for Ctl {
+    fn default() -> Self {
+        Self { toggle: false, play: true, pause: true }
+    }
+}
+
+/// Decide which SMTC call realizes `action`. `playing` is `None` when the app
+/// reports no playback status. Returns `None` when the action is a no-op.
+fn plan(action: Action, playing: Option<bool>, ctl: Ctl) -> Option<Op> {
+    match action {
+        Action::Previous => Some(Op::Previous),
+        Action::Next => Some(Op::Next),
+        Action::Play if playing == Some(true) => None,
+        Action::Pause if playing == Some(false) => None,
+        // Toggle-only players (play/pause not individually enabled) need Toggle.
+        Action::Play if ctl.toggle && playing.is_some() && !ctl.play => Some(Op::Toggle),
+        Action::Pause if ctl.toggle && playing.is_some() && !ctl.pause => Some(Op::Toggle),
+        Action::Play => Some(Op::Play),
+        Action::Pause => Some(Op::Pause),
+    }
+}
+
+// ───────────────────────────── WinRT helpers ─────────────────────────────
+
+/// Waits for an async operation, but never longer than `timeout`; on expiry the
+/// operation is cancelled so a hung app can't wedge the worker.
+fn wait<T: RuntimeType + 'static>(op: Result<IAsyncOperation<T>>, timeout: Duration) -> Option<T> {
+    let op = op.ok()?;
+    let (done, finished) = mpsc::channel::<()>();
+    op.SetCompleted(&AsyncOperationCompletedHandler::new(move |_, _| {
+        let _ = done.send(());
+        Ok(())
+    }))
+    .ok()?;
+    if finished.recv_timeout(timeout).is_err() {
+        if let Ok(info) = op.cast::<IAsyncInfo>() {
+            let _ = info.Cancel();
+        }
+        return None;
+    }
+    op.GetResults().ok()
+}
+
+fn source_id(session: &Session) -> String {
     session
         .SourceAppUserModelId()
         .map(|s| s.to_string_lossy())
         .unwrap_or_default()
 }
 
-fn snapshot(
-    session: &GlobalSystemMediaTransportControlsSession,
-    identity: &mut Option<Identity>,
-) -> Option<NowPlaying> {
-    let properties = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
-    let title = properties.Title().ok()?.to_string_lossy();
-    if title.trim().is_empty() {
-        return None;
-    }
-    let id = source_id(session);
-    if identity.as_ref().is_none_or(|cached| cached.id != id) {
-        *identity = Some(Identity::resolve(id));
-    }
-    let source = identity.as_ref()?;
-    let playback = session.GetPlaybackInfo().ok();
-    let playing = playback.as_ref().and_then(|p| p.PlaybackStatus().ok())
-        == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
-    let controls = playback.as_ref().and_then(|p| p.Controls().ok());
-    let can_previous = controls
-        .as_ref()
-        .is_none_or(|c| c.IsPreviousEnabled().unwrap_or(true));
-    let can_next = controls
-        .as_ref()
-        .is_none_or(|c| c.IsNextEnabled().unwrap_or(true));
-    let can_play_pause = controls.as_ref().is_none_or(|c| {
-        c.IsPlayPauseToggleEnabled().unwrap_or(false)
-            || if playing {
-                c.IsPauseEnabled().unwrap_or(true)
-            } else {
-                c.IsPlayEnabled().unwrap_or(true)
-            }
-    });
-    Some(NowPlaying {
-        title,
-        artist: properties
-            .Artist()
-            .ok()
-            .map(|s| s.to_string_lossy())
-            .unwrap_or_default(),
-        playing,
-        source_id: source.id.clone(),
-        source_name: source.name.clone(),
-        source_icon: source.icon.clone(),
-        can_previous,
-        can_play_pause,
-        can_next,
+fn is_playing(session: &Session) -> bool {
+    session.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).ok() == Some(Status::Playing)
+}
+
+enum Msg {
+    Command(Command),
+    Refresh,
+    Shutdown,
+}
+
+/// A handler that only asks the worker to refresh.
+fn notifier<T, U>(tx: &Sender<Msg>) -> TypedEventHandler<T, U>
+where
+    T: RuntimeType + 'static,
+    U: RuntimeType + 'static,
+{
+    let tx = tx.clone();
+    TypedEventHandler::new(move |_, _| {
+        let _ = tx.send(Msg::Refresh);
+        Ok(())
     })
 }
 
-fn execute(session: &GlobalSystemMediaTransportControlsSession, command: Command) {
-    // Never send a stale button click to a newly-selected, different app.
-    if command.source_id != source_id(session) {
+/// Runs a cleanup closure on drop (used to remove event registrations).
+struct Unsub(Option<Box<dyn FnOnce()>>);
+impl Unsub {
+    fn new(f: impl FnOnce() + 'static) -> Self {
+        Self(Some(Box::new(f)))
+    }
+}
+impl Drop for Unsub {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f();
+        }
+    }
+}
+
+fn subscribe_session(s: &Session, tx: &Sender<Msg>) -> Result<Vec<Unsub>> {
+    let mut subs = Vec::with_capacity(2); // on error, earlier ones are removed by Drop
+    let token = s.MediaPropertiesChanged(&notifier(tx))?;
+    let owner = s.clone();
+    subs.push(Unsub::new(move || {
+        let _ = owner.RemoveMediaPropertiesChanged(token);
+    }));
+    let token = s.PlaybackInfoChanged(&notifier(tx))?;
+    let owner = s.clone();
+    subs.push(Unsub::new(move || {
+        let _ = owner.RemovePlaybackInfoChanged(token);
+    }));
+    Ok(subs)
+}
+
+// ───────────────────────────── worker ─────────────────────────────
+
+struct Worker {
+    manager: Manager,
+    tx: Sender<Msg>,
+    subs: HashMap<String, Vec<Unsub>>,
+    identities: HashMap<String, Identity>,
+}
+
+impl Worker {
+    /// Keep exactly one subscription set per live session.
+    fn reconcile(&mut self, sessions: &[Session]) {
+        let ids: Vec<String> = sessions.iter().map(source_id).collect();
+        self.subs.retain(|id, _| ids.contains(id));
+        for (id, s) in ids.into_iter().zip(sessions) {
+            if !self.subs.contains_key(&id) {
+                if let Ok(subs) = subscribe_session(s, &self.tx) {
+                    self.subs.insert(id, subs);
+                }
+            }
+        }
+    }
+
+    /// Resolved once per source; retried only if it came back without an icon.
+    fn identity(&mut self, id: &str) -> Identity {
+        let stale = self
+            .identities
+            .get(id)
+            .is_none_or(|i| i.icon.is_none() && i.resolved_at.elapsed() > ICON_RETRY);
+        if stale {
+            if self.identities.len() >= MAX_CACHED_IDENTITIES {
+                self.identities.clear();
+            }
+            self.identities.insert(id.to_owned(), Identity::resolve(id.to_owned()));
+        }
+        self.identities[id].clone()
+    }
+
+    fn snapshot(&mut self, session: &Session) -> Option<NowPlaying> {
+        let properties = wait(session.TryGetMediaPropertiesAsync(), OP_TIMEOUT)?;
+        let title = properties.Title().ok()?.to_string_lossy();
+        if title.trim().is_empty() {
+            return None;
+        }
+        let text = |r: Result<windows::core::HSTRING>| {
+            r.map(|s| s.to_string_lossy()).ok().filter(|s| !s.trim().is_empty())
+        };
+        let artist = text(properties.Artist())
+            .or_else(|| text(properties.AlbumArtist()))
+            .unwrap_or_default();
+
+        let source = self.identity(&source_id(session));
+        let playback = session.GetPlaybackInfo().ok();
+        let playing = playback.as_ref().and_then(|p| p.PlaybackStatus().ok()) == Some(Status::Playing);
+        let controls = playback.as_ref().and_then(|p| p.Controls().ok());
+        let can_previous = controls.as_ref().is_none_or(|c| c.IsPreviousEnabled().unwrap_or(true));
+        let can_next = controls.as_ref().is_none_or(|c| c.IsNextEnabled().unwrap_or(true));
+        let can_play_pause = controls.as_ref().is_none_or(|c| {
+            c.IsPlayPauseToggleEnabled().unwrap_or(false)
+                || if playing {
+                    c.IsPauseEnabled().unwrap_or(true)
+                } else {
+                    c.IsPlayEnabled().unwrap_or(true)
+                }
+        });
+        Some(NowPlaying {
+            title,
+            artist,
+            playing,
+            source_id: source.id,
+            source_name: source.name,
+            source_icon: source.icon,
+            can_previous,
+            can_play_pause,
+            can_next,
+        })
+    }
+
+    /// The system's current session if it has media; otherwise any playing one.
+    fn refresh(&mut self) -> Option<NowPlaying> {
+        let sessions: Vec<Session> = self
+            .manager
+            .GetSessions()
+            .map(|v| v.into_iter().collect())
+            .unwrap_or_default();
+        self.reconcile(&sessions);
+        if let Ok(current) = self.manager.GetCurrentSession() {
+            if let Some(now) = self.snapshot(&current) {
+                return Some(now);
+            }
+        }
+        sessions
+            .iter()
+            .filter(|s| is_playing(s))
+            .find_map(|s| self.snapshot(s))
+    }
+
+    /// Routed by id: the click goes to the app it was made for, or nowhere.
+    fn find_session(&self, id: &str) -> Option<Session> {
+        if id.is_empty() {
+            return self.manager.GetCurrentSession().ok();
+        }
+        self.manager.GetSessions().ok()?.into_iter().find(|s| source_id(s) == id)
+    }
+
+    fn execute(&self, command: Command) {
+        let Some(session) = self.find_session(&command.source_id) else {
+            return;
+        };
+        let info = session.GetPlaybackInfo().ok();
+        let playing = info
+            .as_ref()
+            .and_then(|i| i.PlaybackStatus().ok())
+            .map(|s| s == Status::Playing);
+        let ctl = info
+            .as_ref()
+            .and_then(|i| i.Controls().ok())
+            .map(|c| Ctl {
+                toggle: c.IsPlayPauseToggleEnabled().unwrap_or(false),
+                play: c.IsPlayEnabled().unwrap_or(true),
+                pause: c.IsPauseEnabled().unwrap_or(true),
+            })
+            .unwrap_or_default();
+        let Some(op) = plan(command.action, playing, ctl) else {
+            return;
+        };
+        let operation = match op {
+            Op::Previous => session.TrySkipPreviousAsync(),
+            Op::Next => session.TrySkipNextAsync(),
+            Op::Play => session.TryPlayAsync(),
+            Op::Pause => session.TryPauseAsync(),
+            Op::Toggle => session.TryTogglePlayPauseAsync(),
+        };
+        let _ = wait(operation, OP_TIMEOUT); // `false` = app declined; nothing to do
+    }
+}
+
+/// Latest-value-wins delivery over a 1-slot channel: only changed states are
+/// sent, and a state the UI couldn't take yet is held, replaced by newer ones,
+/// and retried.
+struct Outbox {
+    updates: SyncSender<Option<NowPlaying>>,
+    ctx: eframe::egui::Context,
+    delivered: Option<Option<NowPlaying>>,
+    pending: Option<Option<NowPlaying>>,
+}
+
+impl Outbox {
+    fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Returns `false` once the UI side has hung up.
+    fn offer(&mut self, value: Option<NowPlaying>) -> bool {
+        self.pending = (self.delivered.as_ref() != Some(&value)).then_some(value);
+        self.flush()
+    }
+
+    fn flush(&mut self) -> bool {
+        let Some(value) = self.pending.take() else {
+            return true;
+        };
+        match self.updates.try_send(value.clone()) {
+            Ok(()) => {
+                self.delivered = Some(value);
+                self.ctx.request_repaint();
+                true
+            }
+            Err(TrySendError::Full(_)) => {
+                self.pending = Some(value);
+                self.ctx.request_repaint(); // nudge the UI to drain
+                true
+            }
+            Err(TrySendError::Disconnected(_)) => false,
+        }
+    }
+}
+
+struct ComGuard;
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
+fn absorb(m: Msg, commands: &mut Vec<Command>, shutdown: &mut bool) {
+    match m {
+        Msg::Command(c) => commands.push(c),
+        Msg::Refresh => {}
+        Msg::Shutdown => *shutdown = true,
+    }
+}
+
+fn run(rx: Receiver<Msg>, tx: Sender<Msg>, mut out: Outbox) {
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
         return;
     }
-    let info = session.GetPlaybackInfo().ok();
-    let status = info.as_ref().and_then(|i| i.PlaybackStatus().ok());
-    let playing = status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
-    let controls = info.as_ref().and_then(|i| i.Controls().ok());
-    let toggle = controls
-        .as_ref()
-        .is_some_and(|c| c.IsPlayPauseToggleEnabled().unwrap_or(false));
-    let operation = match command.action {
-        Action::Previous => session.TrySkipPreviousAsync(),
-        Action::Next => session.TrySkipNextAsync(),
-        Action::Play if playing => return,
-        Action::Pause if status.is_some() && !playing => return,
-        Action::Play => {
-            if toggle
-                && status.is_some()
-                && controls
-                    .as_ref()
-                    .is_some_and(|c| !c.IsPlayEnabled().unwrap_or(true))
-            {
-                session.TryTogglePlayPauseAsync()
-            } else {
-                session.TryPlayAsync()
-            }
-        }
-        Action::Pause => {
-            if toggle
-                && controls
-                    .as_ref()
-                    .is_some_and(|c| !c.IsPauseEnabled().unwrap_or(true))
-                && status.is_some()
-            {
-                session.TryTogglePlayPauseAsync()
-            } else {
-                session.TryPauseAsync()
-            }
-        }
+    let _com = ComGuard; // declared first, so it drops last
+    let Some(manager) = wait(Manager::RequestAsync(), Duration::from_secs(10)) else {
+        return;
     };
-    let _ = operation.and_then(|op| op.get());
+
+    // Manager-level events (current session switched / sessions added or removed).
+    let mut _manager_subs = Vec::new();
+    if let Ok(t) = manager.CurrentSessionChanged(&notifier(&tx)) {
+        let m = manager.clone();
+        _manager_subs.push(Unsub::new(move || {
+            let _ = m.RemoveCurrentSessionChanged(t);
+        }));
+    }
+    if let Ok(t) = manager.SessionsChanged(&notifier(&tx)) {
+        let m = manager.clone();
+        _manager_subs.push(Unsub::new(move || {
+            let _ = m.RemoveSessionsChanged(t);
+        }));
+    }
+
+    let mut worker = Worker {
+        manager,
+        tx,
+        subs: HashMap::new(),
+        identities: HashMap::new(),
+    };
+    let mut commands = Vec::new();
+    let mut first = true;
+
+    loop {
+        let mut refresh = true;
+        let mut shutdown = false;
+
+        if !first {
+            let timeout = if out.has_pending() { DELIVERY_RETRY } else { SAFETY_REFRESH };
+            match rx.recv_timeout(timeout) {
+                Ok(m) => {
+                    absorb(m, &mut commands, &mut shutdown);
+                    // Collapse bursts, bounded so a chatty app can't starve us.
+                    for _ in 0..MAX_COALESCE_ROUNDS {
+                        match rx.recv_timeout(COALESCE) {
+                            Ok(m) => absorb(m, &mut commands, &mut shutdown),
+                            Err(_) => break,
+                        }
+                    }
+                }
+                // Only retrying delivery: no need to re-query Windows.
+                Err(mpsc::RecvTimeoutError::Timeout) => refresh = !out.has_pending(),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        first = false;
+        if shutdown {
+            break;
+        }
+
+        // Drain anything that raced in, then run commands before sampling state.
+        loop {
+            match rx.try_recv() {
+                Ok(m) => absorb(m, &mut commands, &mut shutdown),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    shutdown = true;
+                    break;
+                }
+            }
+        }
+        if !commands.is_empty() {
+            refresh = true;
+            for c in commands.drain(..) {
+                worker.execute(c);
+            }
+        }
+        if shutdown {
+            break;
+        }
+
+        let alive = if refresh { out.offer(worker.refresh()) } else { out.flush() };
+        if !alive {
+            break;
+        }
+    }
+    // `worker`, `_manager_subs` drop here (unsubscribing), then `_com`.
 }
 
 pub fn spawn(
     ctx: eframe::egui::Context,
-) -> (mpsc::Sender<Command>, mpsc::Receiver<Option<NowPlaying>>) {
-    let (tx, commands) = mpsc::channel();
+) -> (Sender<Command>, Receiver<Option<NowPlaying>>) {
+    let (tx, public_commands) = mpsc::channel::<Command>();
     let (updates, rx) = mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
-        if !initialized {
-            return;
-        }
-        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .and_then(|op| op.get());
-        if let Ok(manager) = manager {
-            let mut identity = None;
-            let mut delivered: Option<Option<NowPlaying>> = None;
-            loop {
-                let value = manager
-                    .GetCurrentSession()
-                    .ok()
-                    .and_then(|s| snapshot(&s, &mut identity));
-                if delivered.as_ref() != Some(&value) {
-                    match updates.try_send(value.clone()) {
-                        Ok(()) => {
-                            delivered = Some(value);
-                            ctx.request_repaint();
-                        }
-                        Err(mpsc::TrySendError::Full(_)) => {}
-                        Err(mpsc::TrySendError::Disconnected(_)) => break,
-                    }
-                }
-                match commands.recv_timeout(Duration::from_millis(900)) {
-                    Ok(command) => {
-                        if let Ok(session) = manager.GetCurrentSession() {
-                            execute(&session, command);
-                        }
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+    let (msg_tx, msg_rx) = mpsc::channel::<Msg>();
+
+    // Merge the public command channel with WinRT events into one wait point.
+    let forward = msg_tx.clone();
+    std::thread::Builder::new()
+        .name("smtc-commands".into())
+        .spawn(move || {
+            for command in public_commands {
+                if forward.send(Msg::Command(command)).is_err() {
+                    return;
                 }
             }
-        }
-        unsafe {
-            CoUninitialize();
-        }
-    });
+            let _ = forward.send(Msg::Shutdown); // UI dropped its Sender
+        })
+        .expect("failed to spawn media command thread");
+
+    std::thread::Builder::new()
+        .name("smtc-media".into())
+        .spawn(move || {
+            run(
+                msg_rx,
+                msg_tx,
+                Outbox { updates, ctx, delivered: None, pending: None },
+            )
+        })
+        .expect("failed to spawn media thread");
     (tx, rx)
 }
 
@@ -322,5 +710,49 @@ mod tests {
         };
         assert!(media.matches_executable(Path::new("c:\\apps\\player.exe")));
         assert!(!media.matches_executable(Path::new("D:\\Other\\player.exe")));
+    }
+
+    #[test]
+    fn known_sources_match_full_paths_and_reject_lookalikes() {
+        assert_eq!(known_source("C:\\Program Files\\VideoLAN\\VLC\\vlc.exe").map(|k| k.0), Some("VLC"));
+        assert_eq!(known_source("AppleInc.iTunes_nzyj5cx40ttqa!iTunes").map(|k| k.0), Some("iTunes"));
+        assert!(known_source("my-chrome-clone").is_none());
+        assert!(known_source("").is_none());
+    }
+
+    #[test]
+    fn unknown_package_ids_never_become_display_names() {
+        assert_eq!(fallback_source_name("Some.Vendor.App_abc123!App"), "Media player");
+    }
+
+    #[test]
+    fn play_pause_is_idempotent_when_state_is_known() {
+        let ctl = Ctl::default();
+        assert_eq!(plan(Action::Play, Some(true), ctl), None);
+        assert_eq!(plan(Action::Pause, Some(false), ctl), None);
+        assert_eq!(plan(Action::Play, Some(false), ctl), Some(Op::Play));
+        assert_eq!(plan(Action::Pause, Some(true), ctl), Some(Op::Pause));
+        // Unknown status: just send the request.
+        assert_eq!(plan(Action::Play, None, ctl), Some(Op::Play));
+        assert_eq!(plan(Action::Pause, None, ctl), Some(Op::Pause));
+    }
+
+    #[test]
+    fn toggle_only_players_get_toggle() {
+        let toggle_only = Ctl { toggle: true, play: false, pause: false };
+        assert_eq!(plan(Action::Play, Some(false), toggle_only), Some(Op::Toggle));
+        assert_eq!(plan(Action::Pause, Some(true), toggle_only), Some(Op::Toggle));
+        // Without a known state, toggling could invert the user's intent.
+        assert_eq!(plan(Action::Play, None, toggle_only), Some(Op::Play));
+        // Players with real play/pause keep using them even if toggle exists.
+        let both = Ctl { toggle: true, play: true, pause: true };
+        assert_eq!(plan(Action::Play, Some(false), both), Some(Op::Play));
+    }
+
+    #[test]
+    fn skips_are_always_forwarded() {
+        let ctl = Ctl::default();
+        assert_eq!(plan(Action::Next, Some(false), ctl), Some(Op::Next));
+        assert_eq!(plan(Action::Previous, None, ctl), Some(Op::Previous));
     }
 }
