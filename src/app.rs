@@ -825,8 +825,14 @@ impl DockApp {
                         || !matches!(status, UpdateStatus::Downloading { .. })
                     {
                         if let UpdateStatus::Available(release) = &status {
-                            if self.settings.update_notifications && !self.settings.do_not_disturb && !self.safe_mode {
-                                self.notify(format!("CleanDock {} available · Open dock notifications", release.version));
+                            if self.settings.update_notifications
+                                && !self.settings.do_not_disturb
+                                && !self.safe_mode
+                            {
+                                self.notify(format!(
+                                    "CleanDock {} available · Open dock notifications",
+                                    release.version
+                                ));
                             }
                         }
                         self.update = status;
@@ -2098,10 +2104,13 @@ impl DockApp {
             badges.values().map(|b| b.count).sum()
         };
         let notification_attention = badges.values().any(|b| b.attention);
-        let update_alert = self.settings.update_notifications && !self.safe_mode
+        let update_alert = self.settings.update_notifications
+            && !self.safe_mode
             && matches!(self.update, UpdateStatus::Available(_));
         let notification_rect = if !self.settings.do_not_disturb
-            && (update_alert || (self.settings.show_notification_badges && (notification_count > 0 || notification_attention)))
+            && (update_alert
+                || (self.settings.show_notification_badges
+                    && (notification_count > 0 || notification_attention)))
         {
             let label = if update_alert {
                 "↑".into()
@@ -2191,7 +2200,11 @@ impl DockApp {
                     fg,
                 );
             }
-            sr.on_hover_text(if update_alert { "CleanDock update available · Click the blue arrow to install" } else { "Open Control Center · Right-click for notifications" });
+            sr.on_hover_text(if update_alert {
+                "CleanDock update available · Click the blue arrow to install"
+            } else {
+                "Open Control Center · Right-click for notifications"
+            });
         } else {
             let cy = lay.status.center().y;
             draw_wifi(
@@ -2279,7 +2292,15 @@ impl DockApp {
             }
         }
         if let Some((r, label)) = notification_rect {
-            p.rect_filled(r, 7.5, if update_alert { Color32::from_rgb(32, 105, 210) } else { Color32::from_rgb(206, 32, 50) });
+            p.rect_filled(
+                r,
+                7.5,
+                if update_alert {
+                    Color32::from_rgb(32, 105, 210)
+                } else {
+                    Color32::from_rgb(206, 32, 50)
+                },
+            );
             p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
@@ -3990,7 +4011,11 @@ impl DockApp {
                     if matches!(self.page, Page::Quick | Page::Notifications) {
                         hit.push(crate::geometry::dock_hit_region(
                             q,
-                            if self.page == Page::Quick { controls::QUICK_RADIUS } else { controls::PANEL_RADIUS },
+                            if self.page == Page::Quick {
+                                controls::QUICK_RADIUS
+                            } else {
+                                controls::PANEL_RADIUS
+                            },
                             origin,
                             ppp,
                             w,
@@ -4025,7 +4050,11 @@ impl DockApp {
                 // Convert the exact popup rectangle from logical viewport coordinates
                 // into the currently installed native surface. No full-screen blur.
                 let (l, t, r, b) = crate::geometry::pixel_rect(q, origin, ppp, w, h);
-                let radius = if self.page == Page::Quick { controls::QUICK_RADIUS } else { controls::PANEL_RADIUS };
+                let radius = if self.page == Page::Quick {
+                    controls::QUICK_RADIUS
+                } else {
+                    controls::PANEL_RADIUS
+                };
                 let diameter = (2. * radius * ppp).round() as i32;
                 if area.is_some()
                     && r > l

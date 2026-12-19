@@ -1840,17 +1840,35 @@ enum InfoPage {
 
 fn themed_settings_icon(p: Palette, desktop: bool) -> (&'static str, &'static [u8]) {
     match (desktop, quick_light(p)) {
-        (true, true) => ("desktop-light", include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockDark.ico"))),
-        (true, false) => ("desktop-dark", include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockWhite.ico"))),
-        (false, true) => ("check-update-light", include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsBlack.ico"))),
-        (false, false) => ("check-update-dark", include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsIconWhite.ico"))),
+        (true, true) => (
+            "desktop-light",
+            include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockDark.ico")),
+        ),
+        (true, false) => (
+            "desktop-dark",
+            include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockWhite.ico")),
+        ),
+        (false, true) => (
+            "check-update-light",
+            include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsBlack.ico")),
+        ),
+        (false, false) => (
+            "check-update-dark",
+            include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsIconWhite.ico")),
+        ),
     }
 }
 
 fn paint_themed_settings_icon(painter: &Painter, rect: Rect, p: Palette, desktop: bool) -> bool {
     let (key, bytes) = themed_settings_icon(p, desktop);
     paint_embedded_icon(painter, rect, key, bytes)
-        || (desktop && paint_embedded_icon(painter, rect, "desktop-legacy", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsDesktop-Icon.ico"))))
+        || (desktop
+            && paint_embedded_icon(
+                painter,
+                rect,
+                "desktop-legacy",
+                include_bytes!(concat!(env!("OUT_DIR"), "/SettingsDesktop-Icon.ico")),
+            ))
 }
 
 fn info_navigation(
@@ -1899,7 +1917,14 @@ fn info_navigation(
             ui.painter()
                 .rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
             let center = pos2(rect.left() + 24.0, rect.center().y);
-            if label != "Check for Updates" || !paint_themed_settings_icon(ui.painter(), Rect::from_center_size(center, vec2(26.0, 26.0)), p, false) {
+            if label != "Check for Updates"
+                || !paint_themed_settings_icon(
+                    ui.painter(),
+                    Rect::from_center_size(center, vec2(26.0, 26.0)),
+                    p,
+                    false,
+                )
+            {
                 glyph(ui.painter(), center, icon, p.text);
             }
             text(
@@ -2097,7 +2122,10 @@ fn update_status_ui(ui: &mut Ui, p: Palette, update: &UpdateStatus, out: &mut Ve
         if !paint_themed_settings_icon(ui.painter(), icon_rect, p, false) {
             glyph(ui.painter(), icon_rect.center(), Icon::Refresh, p.text);
         }
-        if ui.add_enabled(can_check, Button::new("Check for updates")).clicked() {
+        if ui
+            .add_enabled(can_check, Button::new("Check for updates"))
+            .clicked()
+        {
             out.push(Command::CheckUpdates);
         }
     });
@@ -2140,7 +2168,12 @@ fn updates_ui(
                     &mut settings.auto_check_updates,
                     "Automatically check for updates",
                 );
-                settings_switch(ui, p, &mut settings.update_notifications, "Show update notifications on the dock");
+                settings_switch(
+                    ui,
+                    p,
+                    &mut settings.update_notifications,
+                    "Show update notifications on the dock",
+                );
                 msg(ui, p, "Shows an update indicator and an Update now button in Notifications. Quiet mode suppresses the indicator.");
             });
         }
@@ -2758,7 +2791,12 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                     out.push(Command::NotificationAccess);
                 }
                 settings_switch(ui, p, &mut next.do_not_disturb, "Quiet dock notifications");
-                settings_switch(ui, p, &mut next.update_notifications, "Show CleanDock update notifications");
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.update_notifications,
+                    "Show CleanDock update notifications",
+                );
                 settings_switch(
                     ui,
                     p,
@@ -3897,8 +3935,11 @@ fn panel(ui: &mut Ui, rect: Rect, light: bool) -> (Ui, Palette) {
 fn panel_with_glass(ui: &mut Ui, rect: Rect, light: bool, native_glass: bool) -> (Ui, Palette) {
     let mut p = Palette::new(light);
     if native_glass {
-        p.panel = if light { Color32::from_rgba_unmultiplied(240, 246, 255, 180) }
-            else { Color32::from_rgba_unmultiplied(24, 32, 45, 205) };
+        p.panel = if light {
+            Color32::from_rgba_unmultiplied(240, 246, 255, 180)
+        } else {
+            Color32::from_rgba_unmultiplied(24, 32, 45, 205)
+        };
     }
     p.paint_shell(ui.painter(), rect);
     let mut inner = ui.new_child(
@@ -6737,16 +6778,30 @@ pub fn notification_panel(
         |ui| {
             if let Some(UpdateStatus::Available(release)) = update {
                 settings_card(ui, p, "CleanDock update available", |ui| {
-                    ui.label(RichText::new(format!("Version {} is ready to install", release.version)).color(p.accent).strong());
+                    ui.label(
+                        RichText::new(format!("Version {} is ready to install", release.version))
+                            .color(p.accent)
+                            .strong(),
+                    );
                     msg(ui, p, "Save your work before installing. The installer is verified before opening.");
                     if ui.button("Update now").clicked() {
                         out.push(Command::InstallUpdate);
                     }
                 });
-            } else if let Some(UpdateStatus::Downloading { received, total, .. }) = update {
+            } else if let Some(UpdateStatus::Downloading {
+                received, total, ..
+            }) = update
+            {
                 settings_card(ui, p, "Downloading CleanDock update", |ui| {
-                    ui.add(ProgressBar::new((*received as f32 / (*total).max(1) as f32).clamp(0.0, 1.0)).show_percentage());
-                    if ui.button("Cancel download").clicked() { out.push(Command::CancelUpdate); }
+                    ui.add(
+                        ProgressBar::new(
+                            (*received as f32 / (*total).max(1) as f32).clamp(0.0, 1.0),
+                        )
+                        .show_percentage(),
+                    );
+                    if ui.button("Cancel download").clicked() {
+                        out.push(Command::CancelUpdate);
+                    }
                 });
             } else if matches!(update, Some(UpdateStatus::Cancelling)) {
                 msg(ui, p, "Cancelling update download…");
