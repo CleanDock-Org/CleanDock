@@ -41,6 +41,8 @@ Write-Host "Built $exe"
 if ($Package) {
     cargo build --locked --release --bin downloader --target $target
     if ($LASTEXITCODE -ne 0) { throw "Downloader build failed" }
+    cargo build --locked --release --bin web_installer --target $target
+    if ($LASTEXITCODE -ne 0) { throw "Web installer build failed" }
     $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Packaging expects a stable x.y.z Cargo version." }
     $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
@@ -49,14 +51,16 @@ if ($Package) {
     $dist = New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot "dist") -Force
     $setup = Join-Path $dist.FullName "CleanDock-Setup-$version.exe"
     $downloader = Join-Path $dist.FullName "CleanDock-Downloader.exe"
+    $web_installer = Join-Path $dist.FullName "CleanDock-Web-Installer.exe"
     $portable = Join-Path $dist.FullName "cleandock-v$version-$target.zip"
     & $iscc "/DAppVersion=$version" "/DSourceExe=$exe" "/DRepo=$Repo" "installer\cleandock.iss"
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $setup)) { throw "Installer compilation failed" }
     Copy-Item "target\$target\release\downloader.exe" $downloader -Force
+    Copy-Item "target\$target\release\web_installer.exe" $web_installer -Force
     Compress-Archive -LiteralPath $exe -DestinationPath $portable -Force
-    @($setup, $downloader, $portable) | ForEach-Object {
+    @($setup, $downloader, $web_installer, $portable) | ForEach-Object {
         "$((Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_))"
     } | Set-Content (Join-Path $dist.FullName "SHA256SUMS.txt") -Encoding ascii
-    Write-Host "Created installer, downloader, portable ZIP and checksums in $($dist.FullName)"
+    Write-Host "Created installer, downloader, web installer, portable ZIP and checksums in $($dist.FullName)"
 }
 if ($Run) { Start-Process $exe }

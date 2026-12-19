@@ -189,6 +189,9 @@ pub struct DockApp {
     hover: Spring,
     quick: Spring,
     quick_open: bool,
+    settings_open: bool,
+    settings_focus: bool,
+    settings_tab: controls::SettingsTab,
     page: Page,
     panel_input: PanelInput,
     popup_x: Option<f32>,
@@ -320,6 +323,9 @@ impl DockApp {
             hover: Spring::at(0.0),
             quick: Spring::at(0.0),
             quick_open: false,
+            settings_open: false,
+            settings_focus: false,
+            settings_tab: controls::SettingsTab::default(),
             page: Page::Quick,
             panel_input: PanelInput::default(),
             popup_x: None,
@@ -930,7 +936,7 @@ impl DockApp {
             Sense::click(),
         );
         controls::settings_app_icon(&p, lay.settings_app, light);
-        if self.quick_open && self.page == Page::Preferences {
+        if self.settings_open {
             p.rect_filled(
                 Rect::from_center_size(
                     pos2(lay.settings_app.center().x, lay.panel.bottom() - 4.5),
@@ -1316,12 +1322,64 @@ impl DockApp {
         }
     }
     fn open_panel(&mut self, settings: bool) {
-        self.open_page(if settings {
-            Page::Preferences
+        if settings {
+            if self.quick_open {
+                self.close_panel();
+            }
+            self.settings_open = true;
+            self.settings_focus = true;
         } else {
-            Page::Quick
-        });
+            self.open_page(Page::Quick);
+        }
     }
+
+    fn draw_settings_window(&mut self, ctx: &Context) {
+        if !self.settings_open {
+            return;
+        }
+        let id = ViewportId::from_hash_of("cleandock-settings-window");
+        let mut commands = Vec::new();
+        let mut closed = false;
+        let focus = std::mem::take(&mut self.settings_focus);
+        ctx.show_viewport_immediate(
+            id,
+            ViewportBuilder::default()
+                .with_title("CleanDock Settings")
+                .with_inner_size([800.0, 600.0])
+                .with_min_inner_size([600.0, 400.0])
+                .with_decorations(true)
+                .with_transparent(false)
+                .with_resizable(true)
+                .with_taskbar(true),
+            |child, class| {
+                if class == ViewportClass::Embedded {
+                    closed = true;
+                    return;
+                }
+                if child.input(|i| i.viewport().close_requested()) {
+                    closed = true;
+                    return;
+                }
+                if focus {
+                    child.send_viewport_cmd(ViewportCommand::Minimized(false));
+                    child.send_viewport_cmd(ViewportCommand::Focus);
+                }
+                controls::settings_window(
+                    child, &self.settings, self.light, self.monitors.len(),
+                    self.startup, self.notice.as_ref().map(|(s, _)| s.as_str()),
+                    &self.update, &mut self.settings_tab, &mut commands,
+                );
+            },
+        );
+        if closed {
+            self.settings_open = false;
+        }
+        // Dispatch through the dock context, so Quit and theme changes target the root.
+        for command in commands {
+            self.control(command, ctx);
+        }
+    }
+
     fn close_panel(&mut self) {
         self.quick_open = false;
         // Preserve the anchor throughout the closing animation.
@@ -1420,8 +1478,8 @@ impl DockApp {
             })
         });
     }
-    fn open_updates(&mut self, ctx: &Context) {
-        ctx.data_mut(|d| d.insert_temp(Id::new("cleandock_settings_tab"), 2_usize));
+    fn open_updates(&mut self, _ctx: &Context) {
+        self.settings_tab = controls::SettingsTab::Updates;
         self.open_panel(true);
         if matches!(self.update, UpdateStatus::Idle) {
             self.check_updates();
@@ -1433,7 +1491,7 @@ impl DockApp {
         }
         self.update_at = Instant::now();
     }
-    fn handle_update_timer(&mut self, ctx: &Context) {
+    fn handle_update_timer(&mut self, _ctx: &Context) {
         if !self.settings.auto_check_updates || REPO.is_empty() {
             return;
         }
@@ -1716,11 +1774,7 @@ impl DockApp {
             Action::Control(cmd) => self.control(cmd, ctx),
             Action::Start => self.toggle_launcher(),
             Action::SettingsApp => {
-                if self.quick_open && self.page == Page::Preferences {
-                    self.close_panel();
-                } else {
-                    self.open_panel(true);
-                }
+                self.open_panel(true);
             }
             Action::MoveDock(pt, start, end) => {
                 let pt = self.drag_pointer(pt, ctx.pixels_per_point());
@@ -2348,6 +2402,7 @@ impl eframe::App for DockApp {
         }
 
         self.update_native_surface(ctx, &lay, area, ppp, viewport);
+        self.draw_settings_window(ctx);
         if moving {
             ctx.request_repaint();
         } else {

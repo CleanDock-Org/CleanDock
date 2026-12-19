@@ -1,13 +1,32 @@
-//! Validated settings, forward-compatible via `#[serde(default)]`, written atomically.
+//! Validated, self-healing settings, written atomically.
+//!
+//! * Forward-compatible: unknown keys are ignored and missing keys take their
+//!   defaults (`#[serde(default)]`).
+//! * Self-healing: a single invalid value never costs the user the rest of
+//!   their file; only the bad values are reset (see [`LoadOutcome`]).
+//! * Safe to lose power during a save: the file is replaced atomically.
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use std::{
     fs,
     io::{self, Write},
+    ops::RangeInclusive,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 pub const SCHEMA_VERSION: u32 = 3;
+
+/// Version assumed for a file that has no `version` key at all, i.e. one
+/// written before versioning existed. Without this, serde would fill the gap
+/// with [`SCHEMA_VERSION`] and silently skip every migration.
+const LEGACY_VERSION: u32 = 1;
+
+/// Valid ranges, shared with the settings UI so sliders and validation can
+/// never disagree.
+pub const ICON_SIZE: RangeInclusive<f32> = 28.0..=80.0;
+pub const MAGNIFICATION: RangeInclusive<f32> = 1.0..=1.8;
+pub const OPACITY: RangeInclusive<u8> = 60..=100;
 
 const DEFAULT_ICON_SIZE: f32 = 48.0;
 const DEFAULT_MAGNIFICATION: f32 = 1.35;
@@ -15,13 +34,27 @@ const DEFAULT_OPACITY: u8 = 88;
 const DEFAULT_DOCK_X: f32 = 0.5;
 const DEFAULT_DOCK_Y: f32 = 1.0;
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+/// Highest number of numbered `.bad.N` backups kept before the oldest slot is reused.
+const MAX_BACKUPS: u32 = 99;
+
+/// Serializes saves so two threads never fight over the same temp file.
+static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Mode {
     /// Floating dock; Windows taskbar untouched.
     #[default]
     Floating,
     /// Windows taskbar set to auto-hide (documented ABM_SETSTATE); restored on exit.
     Replacement,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -32,23 +65,20 @@ pub struct PinnedApp {
     pub args: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
-pub enum Theme {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(default = "legacy_version")]
     pub version: u32,
     pub mode: Mode,
+    #[serde(serialize_with = "short_f32")]
     pub icon_size: f32,
+    #[serde(serialize_with = "short_f32")]
     pub magnification: f32,
     pub monitor: usize,
+    #[serde(serialize_with = "short_f32")]
     pub dock_x: f32,
+    #[serde(serialize_with = "short_f32")]
     pub dock_y: f32,
     pub theme: Theme,
     pub opacity: u8,
@@ -64,9 +94,33 @@ pub struct Settings {
     pub pinned: Vec<PinnedApp>,
 }
 
+fn legacy_version() -> u32 {
+    LEGACY_VERSION
+}
+
+/// Write an `f32` as its shortest decimal form. toml widens `f32` to `f64`
+/// first, which would turn `1.35` into `1.350000023841858` in the user's file.
+fn short_f32<S: Serializer>(v: &f32, s: S) -> std::result::Result<S::Ok, S::Error> {
+    s.serialize_f64(v.to_string().parse().unwrap_or_else(|_| f64::from(*v)))
+}
+
+fn default_pins() -> Vec<PinnedApp> {
+    let win = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()));
+    [
+        ("File Explorer", "explorer.exe"),
+        ("Notepad", "notepad.exe"),
+    ]
+    .into_iter()
+    .map(|(name, exe)| PinnedApp {
+        name: name.into(),
+        path: win.join(exe),
+        args: String::new(),
+    })
+    .collect()
+}
+
 impl Default for Settings {
     fn default() -> Self {
-        let win = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
         Self {
             version: SCHEMA_VERSION,
             mode: Mode::Floating,
@@ -86,32 +140,22 @@ impl Default for Settings {
             show_tooltips: true,
             show_clock: true,
             auto_check_updates: true,
-            pinned: vec![
-                PinnedApp {
-                    name: "File Explorer".into(),
-                    path: PathBuf::from(format!("{win}\\explorer.exe")),
-                    args: String::new(),
-                },
-                PinnedApp {
-                    name: "Notepad".into(),
-                    path: PathBuf::from(format!("{win}\\notepad.exe")),
-                    args: String::new(),
-                },
-            ],
+            pinned: default_pins(),
         }
     }
 }
 
+/// Where the settings live (`%APPDATA%\CleanDock` on Windows).
 pub fn dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("CleanDock")
 }
 
-/// Clamp `v` into `[lo, hi]`, or return `fallback` if it is NaN/infinite.
-fn clamp_finite(v: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+/// Clamp `v` into `range`, or return `fallback` if it is NaN/infinite.
+fn clamp_finite(v: f32, range: &RangeInclusive<f32>, fallback: f32) -> f32 {
     if v.is_finite() {
-        v.clamp(lo, hi)
+        v.clamp(*range.start(), *range.end())
     } else {
         fallback
     }
@@ -140,71 +184,258 @@ fn replace_file(from: &Path, to: &Path) -> Result<()> {
     fs::rename(from, to).context("atomic settings replace")
 }
 
-/// Move an unreadable settings file aside so it is never silently overwritten.
-fn quarantine(p: &Path) {
-    let bad = p.with_extension("toml.bad");
-    if let Err(e) = fs::rename(p, &bad) {
-        tracing::warn!("could not back up corrupt settings to {}: {e}", bad.display());
+/// Write `bytes` to `path` so that readers see either the old or the new
+/// file, never a partial one.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = path.parent().context("settings path has no parent")?;
+    fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    let tmp = path.with_extension("toml.tmp");
+    let result = (|| -> Result<()> {
+        let mut f = fs::File::create(&tmp).context("create tmp")?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        replace_file(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
+    result
+}
+
+/// First unused `settings.toml.bad`, `settings.toml.bad.1`, … so an earlier
+/// backup is never overwritten by a later one.
+fn backup_path(p: &Path) -> PathBuf {
+    let base = p.with_extension("toml.bad");
+    if !base.exists() {
+        return base;
+    }
+    (1..=MAX_BACKUPS)
+        .map(|n| {
+            let mut name = base.clone().into_os_string();
+            name.push(format!(".{n}"));
+            PathBuf::from(name)
+        })
+        .find(|candidate| !candidate.exists())
+        .unwrap_or(base)
+}
+
+/// Run a file operation into a fresh backup path, logging (not failing) on error.
+fn make_backup(
+    p: &Path,
+    op: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    verb: &str,
+) -> Option<PathBuf> {
+    let bad = backup_path(p);
+    match op(p, &bad) {
+        Ok(()) => Some(bad),
+        Err(error) => {
+            tracing::warn!(backup = %bad.display(), %error, "could not {verb} settings");
+            None
+        }
+    }
+}
+
+/// What happened when settings were loaded. Nothing here is fatal: the app
+/// always gets a usable [`Settings`]; this says how much of the file survived.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadOutcome {
+    /// Read and validated normally.
+    Loaded,
+    /// No settings file yet (first run); defaults are in use.
+    Missing,
+    /// The file parsed but some values were invalid. Those were reset; every
+    /// other setting was kept. A copy of the original was saved.
+    Salvaged {
+        dropped: Vec<String>,
+        backup: Option<PathBuf>,
+    },
+    /// The file was not usable at all. It was moved aside and defaults are in use.
+    Reset {
+        reason: String,
+        backup: Option<PathBuf>,
+    },
+    /// The file exists but could not be read (locked, permissions). It was left
+    /// untouched and defaults are in use; saving would overwrite it.
+    Unreadable(String),
+}
+
+impl LoadOutcome {
+    /// A short, user-facing explanation, or `None` when nothing needs saying.
+    pub fn user_message(&self) -> Option<String> {
+        let kept = |backup: &Option<PathBuf>| match backup {
+            Some(path) => format!(" The original was kept as {}.", path.display()),
+            None => String::new(),
+        };
+        match self {
+            Self::Loaded | Self::Missing => None,
+            Self::Salvaged { dropped, backup } => Some(format!(
+                "Some saved settings were invalid and were reset: {}.{}",
+                dropped.join(", "),
+                kept(backup)
+            )),
+            Self::Reset { reason, backup } => Some(format!(
+                "Your settings file could not be used ({reason}), so defaults are active.{}",
+                kept(backup)
+            )),
+            Self::Unreadable(error) => Some(format!(
+                "Your settings file could not be read ({error}); using defaults for now."
+            )),
+        }
+    }
+}
+
+/// Keep only the elements of `value` (an array of pins) that deserialize.
+fn retain_valid_pins(value: toml::Value, dropped: &mut Vec<String>) -> toml::Value {
+    let toml::Value::Array(items) = value else {
+        return value;
+    };
+    let kept = items
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, item)| match item.clone().try_into::<PinnedApp>() {
+            Ok(_) => Some(item),
+            Err(_) => {
+                dropped.push(format!("pinned[{i}]"));
+                None
+            }
+        })
+        .collect();
+    toml::Value::Array(kept)
+}
+
+/// Rebuild settings from a table that failed strict parsing, keeping every
+/// key that is individually valid. Returns the settings and the dropped keys.
+fn salvage(user: toml::Table) -> (Settings, Vec<String>) {
+    let mut dropped = Vec::new();
+    let mut kept = toml::Table::new();
+    for (key, value) in user {
+        let value = if key == "pinned" {
+            retain_valid_pins(value, &mut dropped)
+        } else {
+            value
+        };
+        let mut candidate = kept.clone();
+        candidate.insert(key.clone(), value.clone());
+        if candidate.try_into::<Settings>().is_ok() {
+            kept.insert(key, value);
+        } else {
+            dropped.push(key);
+        }
+    }
+    (kept.try_into().unwrap_or_default(), dropped)
 }
 
 impl Settings {
     pub fn edge_suppression_enabled(&self) -> bool {
         self.mode == Mode::Replacement && self.hide_native_taskbar
     }
+
     pub fn windows_key_enabled(&self) -> bool {
         self.mode == Mode::Replacement && self.remap_windows_key
     }
+
     pub fn path() -> PathBuf {
         dir().join("settings.toml")
     }
 
+    /// Clamp everything into range, drop junk pins and apply migrations.
     fn validate(mut self) -> Self {
-        self.icon_size = clamp_finite(self.icon_size, 28.0, 80.0, DEFAULT_ICON_SIZE);
-        self.magnification = clamp_finite(self.magnification, 1.0, 1.8, DEFAULT_MAGNIFICATION);
-        self.opacity = self.opacity.clamp(60, 100);
-        self.dock_x = clamp_finite(self.dock_x, 0.0, 1.0, DEFAULT_DOCK_X);
-        self.dock_y = clamp_finite(self.dock_y, 0.0, 1.0, DEFAULT_DOCK_Y);
+        self.icon_size = clamp_finite(self.icon_size, &ICON_SIZE, DEFAULT_ICON_SIZE);
+        self.magnification =
+            clamp_finite(self.magnification, &MAGNIFICATION, DEFAULT_MAGNIFICATION);
+        self.opacity = self.opacity.clamp(*OPACITY.start(), *OPACITY.end());
+        self.dock_x = clamp_finite(self.dock_x, &(0.0..=1.0), DEFAULT_DOCK_X);
+        self.dock_y = clamp_finite(self.dock_y, &(0.0..=1.0), DEFAULT_DOCK_Y);
 
         let mut seen = std::collections::HashSet::new();
         self.pinned.retain(|p| {
             !p.path.as_os_str().is_empty() && seen.insert(crate::types::key_of(&p.path))
         });
+        for pin in &mut self.pinned {
+            if pin.name.trim().is_empty() {
+                pin.name = pin
+                    .path
+                    .file_stem()
+                    .map_or_else(|| "App".into(), |s| s.to_string_lossy().into_owned());
+            }
+        }
 
-        // Old default reserved a full-width strip, which exposed wallpaper
-        // around the floating dock. Opt in again if that behavior is desired.
+        self.migrate();
+        self
+    }
+
+    fn migrate(&mut self) {
+        if self.version > SCHEMA_VERSION {
+            tracing::warn!(
+                found = self.version,
+                supported = SCHEMA_VERSION,
+                "settings were written by a newer CleanDock; unknown fields are ignored"
+            );
+        }
+        // v3: the old default reserved a full-width strip, which exposed
+        // wallpaper around the floating dock. Opt in again if desired.
         if self.version < 3 {
             self.reserve_space = false;
         }
         self.version = SCHEMA_VERSION;
-        self
     }
 
+    /// Load settings, discarding the outcome (it is logged).
     pub fn load() -> Self {
+        let (settings, outcome) = Self::load_detailed();
+        if let Some(message) = outcome.user_message() {
+            tracing::warn!("{message}");
+        }
+        settings
+    }
+
+    /// Load settings and report what happened, so the UI can tell the user
+    /// when something was reset.
+    pub fn load_detailed() -> (Self, LoadOutcome) {
         Self::load_from(&Self::path())
     }
 
-    fn load_from(p: &Path) -> Self {
+    fn reset(p: &Path, reason: impl Into<String>) -> (Self, LoadOutcome) {
+        let reason = reason.into();
+        tracing::warn!(%reason, "settings unusable; backing up and using defaults");
+        let backup = make_backup(p, |from, to| fs::rename(from, to), "back up");
+        (Self::default(), LoadOutcome::Reset { reason, backup })
+    }
+
+    fn load_from(p: &Path) -> (Self, LoadOutcome) {
         let text = match fs::read_to_string(p) {
             Ok(t) => t,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Self::default(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return (Self::default(), LoadOutcome::Missing)
+            }
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                tracing::warn!("settings not valid UTF-8; backing up and using defaults");
-                quarantine(p);
-                return Self::default();
+                return Self::reset(p, "not valid UTF-8")
             }
             Err(e) => {
                 // Unreadable but not provably corrupt (locked, permissions): leave the file alone.
-                tracing::warn!("settings unreadable ({e}); using defaults");
-                return Self::default();
+                tracing::warn!(error = %e, "settings unreadable; using defaults");
+                return (Self::default(), LoadOutcome::Unreadable(e.to_string()));
             }
         };
-        match toml::from_str::<Settings>(&text) {
-            Ok(s) => s.validate(),
-            Err(e) => {
-                tracing::warn!("settings corrupt ({e}); backing up and using defaults");
-                quarantine(p);
-                Self::default()
+        let table = match text.parse::<toml::Table>() {
+            Ok(t) => t,
+            Err(e) => return Self::reset(p, format!("invalid TOML: {}", e.message())),
+        };
+        match table.clone().try_into::<Settings>() {
+            Ok(s) => (s.validate(), LoadOutcome::Loaded),
+            Err(strict) => {
+                let (settings, dropped) = salvage(table);
+                if dropped.is_empty() {
+                    return Self::reset(p, strict.message().to_owned());
+                }
+                tracing::warn!(?dropped, "invalid settings values reset; keeping the rest");
+                let backup = make_backup(p, |from, to| fs::copy(from, to).map(drop), "copy");
+                (
+                    settings.validate(),
+                    LoadOutcome::Salvaged { dropped, backup },
+                )
             }
         }
     }
@@ -215,20 +446,8 @@ impl Settings {
 
     fn save_to(&self, p: &Path) -> Result<()> {
         // Serialize first so a failure never leaves a stray temp file.
-        let text = toml::to_string_pretty(self)?;
-        fs::create_dir_all(p.parent().context("settings path has no parent")?)?;
-        let tmp = p.with_extension("toml.tmp");
-        let result = (|| -> Result<()> {
-            let mut f = fs::File::create(&tmp).context("create tmp")?;
-            f.write_all(text.as_bytes())?;
-            f.sync_all()?;
-            drop(f);
-            replace_file(&tmp, p)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        result
+        let text = toml::to_string_pretty(self).context("serialize settings")?;
+        write_atomic(p, text.as_bytes())
     }
 }
 
@@ -236,11 +455,32 @@ impl Settings {
 mod tests {
     use super::*;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cleandock-test-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+    /// A unique scratch directory removed on drop, even if the test panics.
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let d =
+                std::env::temp_dir().join(format!("cleandock-test-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&d);
+            fs::create_dir_all(&d).unwrap();
+            Self(d)
+        }
+        fn file(&self) -> PathBuf {
+            self.0.join("settings.toml")
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn pin(path: &str) -> PinnedApp {
+        PinnedApp {
+            name: "x".into(),
+            path: PathBuf::from(path),
+            args: String::new(),
+        }
     }
 
     #[test]
@@ -264,58 +504,123 @@ path='C:\Example.exe'
         assert!(migrated.windows_key_enabled());
         assert!(migrated.edge_suppression_enabled());
     }
+
+    #[test]
+    fn file_without_a_version_key_is_treated_as_legacy() {
+        // Regression: serde used to fill the gap with SCHEMA_VERSION, skipping migrations.
+        let s: Settings = toml::from_str("reserve_space = true\n").unwrap();
+        assert_eq!(s.version, LEGACY_VERSION);
+        assert!(!s.validate().reserve_space);
+        // ...while a brand-new default is current and keeps the opt-in.
+        let fresh = Settings {
+            reserve_space: true,
+            ..Settings::default()
+        };
+        assert!(fresh.validate().reserve_space);
+    }
+
     #[test]
     fn invalid_preferences_are_clamped() {
-        let mut s = Settings::default();
-        s.icon_size = f32::NAN;
-        s.magnification = 9.0;
-        s.opacity = 0;
-        let s = s.validate();
+        let s = Settings {
+            icon_size: f32::NAN,
+            magnification: 9.0,
+            opacity: 0,
+            ..Settings::default()
+        }
+        .validate();
         assert_eq!(s.icon_size, DEFAULT_ICON_SIZE);
-        assert_eq!(s.magnification, 1.8);
-        assert_eq!(s.opacity, 60);
+        assert_eq!(s.magnification, *MAGNIFICATION.end());
+        assert_eq!(s.opacity, *OPACITY.start());
     }
+
+    #[test]
+    fn ranges_are_inclusive_and_defaults_are_inside_them() {
+        assert!(ICON_SIZE.contains(&DEFAULT_ICON_SIZE));
+        assert!(MAGNIFICATION.contains(&DEFAULT_MAGNIFICATION));
+        assert!(OPACITY.contains(&DEFAULT_OPACITY));
+        let low = Settings {
+            icon_size: 1.0,
+            magnification: 0.1,
+            opacity: 255,
+            ..Settings::default()
+        }
+        .validate();
+        assert_eq!(low.icon_size, *ICON_SIZE.start());
+        assert_eq!(low.magnification, *MAGNIFICATION.start());
+        assert_eq!(low.opacity, *OPACITY.end());
+    }
+
     #[test]
     fn non_finite_values_fall_back_to_defaults() {
-        let mut s = Settings::default();
-        s.magnification = f32::INFINITY;
-        s.dock_x = f32::NAN;
-        s.dock_y = f32::NEG_INFINITY;
-        let s = s.validate();
+        let s = Settings {
+            magnification: f32::INFINITY,
+            dock_x: f32::NAN,
+            dock_y: f32::NEG_INFINITY,
+            ..Settings::default()
+        }
+        .validate();
         assert_eq!(s.magnification, DEFAULT_MAGNIFICATION);
         assert_eq!(s.dock_x, DEFAULT_DOCK_X);
         assert_eq!(s.dock_y, DEFAULT_DOCK_Y);
     }
+
     #[test]
     fn dock_position_is_clamped() {
-        let mut s = Settings::default();
-        s.dock_x = -3.0;
-        s.dock_y = 7.0;
-        let s = s.validate();
+        let s = Settings {
+            dock_x: -3.0,
+            dock_y: 7.0,
+            ..Settings::default()
+        }
+        .validate();
         assert_eq!((s.dock_x, s.dock_y), (0.0, 1.0));
     }
+
     #[test]
     fn legacy_versions_reset_reserve_space_only() {
-        let mut s = Settings::default();
-        s.version = 2;
-        s.reserve_space = true;
-        assert!(!s.validate().reserve_space);
+        let old = Settings {
+            version: 2,
+            reserve_space: true,
+            ..Settings::default()
+        };
+        assert!(!old.validate().reserve_space);
 
-        let mut s = Settings::default();
-        s.reserve_space = true;
-        assert!(s.validate().reserve_space);
+        let current = Settings {
+            reserve_space: true,
+            ..Settings::default()
+        };
+        assert!(current.validate().reserve_space);
     }
+
+    #[test]
+    fn newer_files_load_known_fields_and_are_marked_current() {
+        let s: Settings =
+            toml::from_str("version = 99\nicon_size = 60\nfuture_flag = true\n").unwrap();
+        let s = s.validate();
+        assert_eq!((s.version, s.icon_size), (SCHEMA_VERSION, 60.0));
+    }
+
     #[test]
     fn pins_are_deduped_and_empty_paths_dropped() {
-        let mut s = Settings::default();
-        let pin = |p: &str| PinnedApp {
-            name: "x".into(),
-            path: PathBuf::from(p),
-            args: String::new(),
+        let s = Settings {
+            pinned: vec![pin("C:\\a.exe"), pin("C:\\a.exe"), pin("")],
+            ..Settings::default()
         };
-        s.pinned = vec![pin("C:\\a.exe"), pin("C:\\a.exe"), pin("")];
         assert_eq!(s.validate().pinned.len(), 1);
     }
+
+    #[test]
+    fn nameless_pins_get_a_name_from_their_file() {
+        let s = Settings {
+            pinned: vec![PinnedApp {
+                name: "   ".into(),
+                ..pin("C:/Tools/Calc.exe")
+            }],
+            ..Settings::default()
+        }
+        .validate();
+        assert_eq!(s.pinned[0].name, "Calc");
+    }
+
     #[test]
     fn windows_key_remapping_requires_replacement_and_opt_in_setting() {
         let mut s = Settings::default();
@@ -329,6 +634,7 @@ path='C:\Example.exe'
             .unwrap()
             .windows_key_enabled());
     }
+
     #[test]
     fn edge_suppression_requires_replacement() {
         let mut s = Settings::default();
@@ -340,39 +646,204 @@ path='C:\Example.exe'
         s.mode = Mode::Floating;
         assert!(!s.edge_suppression_enabled());
     }
+
     #[test]
     fn preferences_roundtrip() {
         let s = Settings::default();
         let encoded = toml::to_string_pretty(&s).unwrap();
         assert_eq!(toml::from_str::<Settings>(&encoded).unwrap(), s);
     }
+
+    #[test]
+    fn floats_are_written_in_their_shortest_form_and_roundtrip_exactly() {
+        let s = Settings {
+            icon_size: 47.5,
+            magnification: 1.35,
+            dock_x: 0.1,
+            ..Settings::default()
+        };
+        let encoded = toml::to_string_pretty(&s).unwrap();
+        assert!(encoded.contains("magnification = 1.35\n"), "{encoded}");
+        assert!(encoded.contains("dock_x = 0.1\n"), "{encoded}");
+        assert_eq!(toml::from_str::<Settings>(&encoded).unwrap(), s);
+    }
+
     #[test]
     fn save_then_load_roundtrips_and_leaves_no_tmp() {
-        let d = temp_dir("roundtrip");
-        let p = d.join("settings.toml");
-        let mut s = Settings::default();
-        s.theme = Theme::Dark;
-        s.opacity = 70;
+        let d = TempDir::new("roundtrip");
+        let p = d.file();
+        let s = Settings {
+            theme: Theme::Dark,
+            opacity: 70,
+            ..Settings::default()
+        };
         s.save_to(&p).unwrap();
         s.save_to(&p).unwrap(); // overwrite path
-        assert_eq!(Settings::load_from(&p), s);
+        assert_eq!(Settings::load_from(&p), (s, LoadOutcome::Loaded));
         assert!(!p.with_extension("toml.tmp").exists());
-        let _ = fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn concurrent_saves_never_corrupt_the_file() {
+        let d = TempDir::new("concurrent");
+        let p = d.file();
+        std::thread::scope(|scope| {
+            for i in 0..8_u8 {
+                let p = &p;
+                scope.spawn(move || {
+                    for _ in 0..10 {
+                        Settings {
+                            opacity: 60 + i,
+                            ..Settings::default()
+                        }
+                        .save_to(p)
+                        .unwrap();
+                    }
+                });
+            }
+        });
+        let (loaded, outcome) = Settings::load_from(&p);
+        assert_eq!(outcome, LoadOutcome::Loaded);
+        assert!(OPACITY.contains(&loaded.opacity));
+        assert!(!p.with_extension("toml.tmp").exists());
+    }
+
     #[test]
     fn missing_file_yields_defaults() {
-        let d = temp_dir("missing");
-        assert_eq!(Settings::load_from(&d.join("settings.toml")), Settings::default());
-        let _ = fs::remove_dir_all(&d);
+        let d = TempDir::new("missing");
+        let (s, outcome) = Settings::load_from(&d.file());
+        assert_eq!(
+            (s, outcome.clone()),
+            (Settings::default(), LoadOutcome::Missing)
+        );
+        assert_eq!(outcome.user_message(), None);
     }
+
+    #[test]
+    fn empty_file_is_valid_and_yields_defaults() {
+        let d = TempDir::new("empty");
+        fs::write(d.file(), "").unwrap();
+        let (s, outcome) = Settings::load_from(&d.file());
+        assert_eq!(outcome, LoadOutcome::Loaded);
+        assert_eq!(s, Settings::default());
+    }
+
     #[test]
     fn corrupt_file_is_backed_up_and_defaults_used() {
-        let d = temp_dir("corrupt");
-        let p = d.join("settings.toml");
+        let d = TempDir::new("corrupt");
+        let p = d.file();
         fs::write(&p, "mode = [[[ not toml").unwrap();
-        assert_eq!(Settings::load_from(&p), Settings::default());
+        let (s, outcome) = Settings::load_from(&p);
+        assert_eq!(s, Settings::default());
         assert!(!p.exists());
         assert!(p.with_extension("toml.bad").exists());
-        let _ = fs::remove_dir_all(&d);
+        assert!(matches!(
+            outcome,
+            LoadOutcome::Reset {
+                backup: Some(_),
+                ..
+            }
+        ));
+        assert!(outcome
+            .user_message()
+            .unwrap()
+            .contains("settings.toml.bad"));
+    }
+
+    #[test]
+    fn non_utf8_file_is_backed_up() {
+        let d = TempDir::new("binary");
+        let p = d.file();
+        fs::write(&p, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        let (s, outcome) = Settings::load_from(&p);
+        assert_eq!(s, Settings::default());
+        assert!(matches!(outcome, LoadOutcome::Reset { .. }));
+        assert!(p.with_extension("toml.bad").exists());
+    }
+
+    #[test]
+    fn repeated_corruption_keeps_every_backup() {
+        // Regression: the second backup used to overwrite the first.
+        let d = TempDir::new("backups");
+        let p = d.file();
+        for round in ["FIRST", "SECOND", "THIRD"] {
+            fs::write(&p, format!("{round} [[[")).unwrap();
+            let _ = Settings::load_from(&p);
+        }
+        let read = |name: &str| fs::read_to_string(d.0.join(name)).unwrap();
+        assert!(read("settings.toml.bad").starts_with("FIRST"));
+        assert!(read("settings.toml.bad.1").starts_with("SECOND"));
+        assert!(read("settings.toml.bad.2").starts_with("THIRD"));
+    }
+
+    #[test]
+    fn one_invalid_value_does_not_reset_the_rest() {
+        // Regression: an unknown enum value used to discard the whole file.
+        let d = TempDir::new("salvage");
+        let p = d.file();
+        let original =
+            "theme = \"HighContrast\"\nicon_size = 70\nopacity = 75\nanimations = false\n";
+        fs::write(&p, original).unwrap();
+        let (s, outcome) = Settings::load_from(&p);
+        assert_eq!(s.icon_size, 70.0);
+        assert_eq!(s.opacity, 75);
+        assert!(!s.animations);
+        assert_eq!(s.theme, Theme::System, "only the bad value falls back");
+        let LoadOutcome::Salvaged { dropped, backup } = outcome else {
+            panic!("expected Salvaged");
+        };
+        assert_eq!(dropped, ["theme"]);
+        // The user's file stays in place, and a copy of the original is kept.
+        assert_eq!(fs::read_to_string(&p).unwrap(), original);
+        assert_eq!(fs::read_to_string(backup.unwrap()).unwrap(), original);
+    }
+
+    #[test]
+    fn wrong_types_are_dropped_individually() {
+        let d = TempDir::new("types");
+        fs::write(
+            d.file(),
+            "icon_size = \"big\"\nmonitor = -1\nshow_clock = false\n",
+        )
+        .unwrap();
+        let (s, outcome) = Settings::load_from(&d.file());
+        assert!(!s.show_clock);
+        assert_eq!(s.icon_size, DEFAULT_ICON_SIZE);
+        assert_eq!(s.monitor, 0);
+        let LoadOutcome::Salvaged { mut dropped, .. } = outcome else {
+            panic!("expected Salvaged");
+        };
+        dropped.sort();
+        assert_eq!(dropped, ["icon_size", "monitor"]);
+    }
+
+    #[test]
+    fn a_broken_pin_is_dropped_but_good_pins_survive() {
+        let d = TempDir::new("pins");
+        fs::write(
+            d.file(),
+            "[[pinned]]\nname = \"Good\"\npath = 'C:\\good.exe'\n\n[[pinned]]\nname = \"No path\"\n\n[[pinned]]\nname = \"Also good\"\npath = 'C:\\also.exe'\n",
+        )
+        .unwrap();
+        let (s, outcome) = Settings::load_from(&d.file());
+        let names: Vec<_> = s.pinned.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Good", "Also good"]);
+        assert!(
+            matches!(&outcome, LoadOutcome::Salvaged { dropped, .. } if dropped == &["pinned[1]"])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_file_is_left_alone() {
+        // A directory where the file should be: unreadable, but not "corrupt".
+        let d = TempDir::new("unreadable");
+        let p = d.file();
+        fs::create_dir(&p).unwrap();
+        let (s, outcome) = Settings::load_from(&p);
+        assert_eq!(s, Settings::default());
+        assert!(matches!(outcome, LoadOutcome::Unreadable(_)));
+        assert!(p.is_dir(), "must not be moved or deleted");
+        assert!(!p.with_extension("toml.bad").exists());
     }
 }
