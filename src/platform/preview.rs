@@ -47,6 +47,7 @@ struct Layout {
     cards: Vec<RECT>,
     images: Vec<RECT>,
     titles: Vec<RECT>,
+    close_buttons: Vec<RECT>,
     previous: RECT,
     next: RECT,
     page_label: RECT,
@@ -93,14 +94,24 @@ impl Layout {
         let mut cards = Vec::with_capacity(per_page);
         let mut images = Vec::with_capacity(per_page);
         let mut titles = Vec::with_capacity(per_page);
+        let mut close_buttons = Vec::with_capacity(per_page);
         for n in 0..per_page {
             let left = pad + n as i32 * (card_w + gap);
             let card = rect(left, pad, left + card_w, pad + card_h);
             cards.push(card);
+            // Reserve a generous DPI-scaled hit area in the header, outside
+            // both the title and the live DWM thumbnail.
+            let close = rect(
+                card.right - px(28.),
+                pad,
+                card.right - px(3.),
+                pad + title_h,
+            );
+            close_buttons.push(close);
             titles.push(rect(
                 left + px(10.),
                 pad,
-                card.right - px(10.),
+                close.left - px(3.),
                 pad + title_h,
             ));
             images.push(rect(
@@ -118,6 +129,7 @@ impl Layout {
             cards,
             images,
             titles,
+            close_buttons,
             previous: rect(pad, fy, pad + button, h - pad),
             next: rect(w - pad - button, fy, w - pad, h - pad),
             page_label: rect(pad + button, fy, w - pad - button, h - pad),
@@ -181,6 +193,7 @@ impl Drop for Thumbnail {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
     Window(isize),
+    Close(isize),
     Previous,
     Next,
 }
@@ -197,8 +210,12 @@ impl Content {
         &self.windows[start..(start + self.layout.per_page).min(self.windows.len())]
     }
     fn hit(&self, point: POINT) -> Option<Hit> {
-        for (card, window) in self.layout.cards.iter().zip(self.visible()) {
-            if contains(*card, point) {
+        for (i, window) in self.visible().iter().enumerate() {
+            // Closing takes precedence over activating the containing card.
+            if contains(self.layout.close_buttons[i], point) {
+                return Some(Hit::Close(window.hwnd));
+            }
+            if contains(self.layout.cards[i], point) {
                 return Some(Hit::Window(window.hwnd));
             }
         }
@@ -251,6 +268,33 @@ unsafe fn text(dc: HDC, label: &str, mut r: RECT, fg: COLORREF, align: DRAW_TEXT
     }
 }
 
+/// A macOS-inspired red window close control. Its clickable header slot
+/// is larger than the visible circle, so it remains easy to hit at any DPI.
+unsafe fn close_dot(dc: HDC, slot: RECT, scale: f32, hovered: bool, pressed: bool) {
+    let diameter = (16.0 * scale).round().max(1.0) as i32;
+    let diameter = diameter.min(width(slot)).min(height(slot));
+    let x = slot.left + (width(slot) - diameter) / 2;
+    let y = slot.top + (height(slot) - diameter) / 2;
+    let circle = rect(x, y, x + diameter, y + diameter);
+    let red = if pressed {
+        color(224, 64, 58)
+    } else if hovered {
+        color(255, 113, 104)
+    } else {
+        color(255, 95, 87)
+    };
+    let brush = CreateSolidBrush(red);
+    if !brush.0.is_null() {
+        let old_brush = SelectObject(dc, HGDIOBJ(brush.0));
+        let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+        let _ = Ellipse(dc, circle.left, circle.top, circle.right, circle.bottom);
+        SelectObject(dc, old_pen);
+        SelectObject(dc, old_brush);
+        let _ = DeleteObject(HGDIOBJ(brush.0));
+    }
+    text(dc, "×", circle, color(113, 26, 22), DT_CENTER);
+}
+
 unsafe fn paint(hwnd: HWND, state: &State) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut ps);
@@ -296,7 +340,9 @@ unsafe fn paint(hwnd: HWND, state: &State) {
             SetBkMode(dc, TRANSPARENT);
             for (i, window) in c.visible().iter().enumerate() {
                 let r = c.layout.cards[i];
-                let hot = state.hovered.get() == Some(Hit::Window(window.hwnd));
+                let close_hit = Hit::Close(window.hwnd);
+                let close_hot = state.hovered.get() == Some(close_hit);
+                let hot = state.hovered.get() == Some(Hit::Window(window.hwnd)) || close_hot;
                 fill(dc, r, if hot { hover } else { card });
                 border(dc, r, if hot { color(87, 152, 225) } else { frame });
                 fill(dc, c.layout.images[i], image_bg);
@@ -306,6 +352,13 @@ unsafe fn paint(hwnd: HWND, state: &State) {
                     window.title.clone()
                 };
                 text(dc, &title, c.layout.titles[i], fg, DT_LEFT);
+                close_dot(
+                    dc,
+                    c.layout.close_buttons[i],
+                    c.layout.scale,
+                    close_hot,
+                    close_hot && state.pressed.get() == Some(close_hit),
+                );
                 if !c.available.get(i).copied().unwrap_or(false) {
                     text(
                         dc,
@@ -386,21 +439,37 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             WM_LBUTTONDOWN => {
                 state.pressed.set(hit());
+                let _ = InvalidateRect(hwnd, None, false);
                 return LRESULT(0);
             }
             WM_LBUTTONUP => {
                 let selected = state.pressed.take();
                 if selected.is_some() && selected == hit() {
-                    state.event.set(selected);
-                    if let Some(Hit::Window(target)) = selected {
-                        // Activate using the actual click (not a delayed timer, which
-                        // could lose Windows' foreground activation permission).
-                        let _ = ShowWindow(hwnd, SW_HIDE);
-                        if IsWindow(HWND(target as *mut c_void)).as_bool() {
-                            super::shell::activate(target);
+                    match selected {
+                        Some(Hit::Close(target)) => {
+                            // Normal WM_CLOSE: the application can prompt to
+                            // save changes. Never kill the process or activate
+                            // the window as a side effect of the close click.
+                            if IsWindow(HWND(target as *mut c_void)).as_bool() {
+                                super::shell::close(target);
+                            }
+                            // Keep the other previews open; the existing
+                            // window snapshot refresh removes the closed card.
                         }
+                        Some(Hit::Window(target)) => {
+                            state.event.set(selected);
+                            // Activate on the actual click, retaining foreground
+                            // activation permission from Windows.
+                            let _ = ShowWindow(hwnd, SW_HIDE);
+                            if IsWindow(HWND(target as *mut c_void)).as_bool() {
+                                super::shell::activate(target);
+                            }
+                        }
+                        Some(Hit::Previous | Hit::Next) => state.event.set(selected),
+                        None => {}
                     }
                 }
+                let _ = InvalidateRect(hwnd, None, false);
                 return LRESULT(0);
             }
             WM_MOUSEWHEEL => {
@@ -906,6 +975,52 @@ mod tests {
                 }),
                 Some(Hit::Window(expected)),
             );
+        }
+    }
+
+    #[test]
+    fn close_buttons_target_only_their_own_window_at_every_scale_and_page() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let layout = Layout::new(
+                rect(0, 0, 1920, 1080),
+                rect(900, 960, 970, 1040),
+                12,
+                scale,
+            )
+            .unwrap();
+            let windows = (1..=12)
+                .map(|hwnd| AppWindow {
+                    hwnd,
+                    title: format!("Window {hwnd}"),
+                    exe: "test.exe".into(),
+                    minimized: hwnd % 2 == 0,
+                })
+                .collect::<Vec<_>>();
+            for page in 0..layout.pages {
+                let content = Content {
+                    layout: layout.clone(),
+                    windows: windows.clone(),
+                    available: vec![],
+                    page,
+                    light: page % 2 == 0,
+                };
+                for (i, window) in content.visible().iter().enumerate() {
+                    let close = layout.close_buttons[i];
+                    let title = layout.titles[i];
+                    let image = layout.images[i];
+                    let card = layout.cards[i];
+                    let center = |r: RECT| POINT {
+                        x: (r.left + r.right) / 2,
+                        y: (r.top + r.bottom) / 2,
+                    };
+                    assert!(close.left >= title.right);
+                    assert!(close.bottom <= image.top);
+                    assert!(close.right <= card.right);
+                    assert_eq!(content.hit(center(close)), Some(Hit::Close(window.hwnd)));
+                    assert_eq!(content.hit(center(title)), Some(Hit::Window(window.hwnd)));
+                    assert_eq!(content.hit(center(image)), Some(Hit::Window(window.hwnd)));
+                }
+            }
         }
     }
 

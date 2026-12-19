@@ -17,7 +17,7 @@ mod win_key_state;
 
 use bus::{Bus, Event};
 use eframe::egui;
-use settings::{Mode, Settings};
+use settings::Settings;
 use std::time::Duration;
 
 const INSTANCE_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -62,6 +62,12 @@ fn main() -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("--watch-taskbar requires a numeric process id"))?;
         platform::taskbar::watch_parent(pid);
         return Ok(());
+    }
+    if has_flag("--enable-startup") {
+        return platform::autostart::set(true);
+    }
+    if has_flag("--disable-startup") {
+        return platform::autostart::set(false);
     }
     if has_flag("--prepare-maintenance") {
         return platform::maintenance::prepare();
@@ -114,26 +120,28 @@ fn main() -> anyhow::Result<()> {
     // Receivers must exist before any worker can publish its initial state.
     let rx = bus.subscribe();
 
-    let mut settings = Settings::load();
-    // Write back migrated/validated settings while the user's chosen mode is still intact.
+    let settings = Settings::load();
     persist(&settings);
-    // Runtime-only fallbacks below are deliberately not saved here, so a transient
-    // failure does not overwrite the user's saved mode.
-    if recovery.is_err() {
-        settings.mode = Mode::Floating;
-    }
-    if settings.mode == Mode::Replacement {
-        if let Err(e) = platform::taskbar::hide() {
-            tracing::warn!("replacement unavailable: {e}");
-            settings.mode = Mode::Floating;
-        }
-    }
+    // Don't delay the first dock frame waiting for Explorer. The UI retries
+    // replacement when the taskbar becomes available, preserving saved mode.
+    let migration_tx = bus.sender();
+    let _ = std::thread::Builder::new()
+        .name("cleandock-startup-migration".into())
+        .spawn(move || {
+            if let Err(e) = platform::autostart::migrate() {
+                let message = format!("Could not migrate startup to Task Scheduler: {e}. The existing startup entry was kept.");
+                tracing::warn!("{message}");
+                let _ = migration_tx.send(Event::Notice(message));
+            }
+        });
 
     let tx = bus.sender();
     if let Err(e) = &recovery {
-        let _ = tx.send(Event::Notice(format!(
-            "Taskbar recovery incomplete: {e}. Close CleanDock and run --restore-taskbar if needed."
-        )));
+        if platform::taskbar::shell_handle().is_some() {
+            let _ = tx.send(Event::Notice(format!(
+                "Taskbar recovery incomplete: {e}. Close CleanDock and run --restore-taskbar if needed."
+            )));
+        }
     }
     platform::taskbar_visibility::spawn(tx.clone());
     platform::winwatch::spawn(tx.clone());

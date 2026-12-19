@@ -75,9 +75,6 @@ Name: "{autodesktop}\CleanDock"; Filename: "{app}\cleandock.exe"; Tasks: desktop
 
 Name: "{autoprograms}\Uninstall CleanDock"; Filename: "{uninstallexe}"
 
-[Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CleanDock"; ValueData: """{app}\cleandock.exe"""; Flags: uninsdeletevalue; Tasks: autostart
-
 [Run]
 Filename: "{app}\cleandock.exe"; Description: "Launch CleanDock"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\cleandock.exe"; Flags: nowait skipifnotsilent
@@ -87,22 +84,37 @@ var
   RemovePreferences: Boolean;
   TasksInitialized: Boolean;
 
+function StartupEnabled: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{userappdata}\CleanDock\startup-task.txt')) or
+    RegValueExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'CleanDock');
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if (CurPageID = wpSelectTasks) and not TasksInitialized then
   begin
     TasksInitialized := True;
-
-    // Preserve the startup setting used by CleanDock.
-    if RegValueExists(
-      HKCU,
-      'Software\Microsoft\Windows\CurrentVersion\Run',
-      'CleanDock'
-    ) then
+    if StartupEnabled then
       WizardSelectTasks('autostart')
     else
       WizardSelectTasks('!autostart');
   end;
+end;
+
+function ConfigureStartup(Enabled: Boolean): Boolean;
+var
+  ExitCode: Integer;
+  Argument: String;
+begin
+  if Enabled then
+    Argument := '--enable-startup'
+  else
+    Argument := '--disable-startup';
+  Result := False;
+  if Exec(ExpandConstant('{app}\cleandock.exe'), Argument, '', SW_HIDE,
+      ewWaitUntilTerminated, ExitCode) then
+    Result := ExitCode = 0;
 end;
 
 function SafeMaintenance(const Exe: String): Boolean;
@@ -150,12 +162,14 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    if not WizardSilent and not WizardIsTaskSelected('autostart') then
-      RegDeleteValue(
-        HKCU,
-        'Software\Microsoft\Windows\CurrentVersion\Run',
-        'CleanDock'
-      );
+    // Silent updates preserve the user's existing startup preference.
+    if WizardSilent then
+    begin
+      if StartupEnabled and not ConfigureStartup(True) then
+        Log('Could not refresh CleanDock logon task.');
+    end
+    else if not ConfigureStartup(WizardIsTaskSelected('autostart')) then
+      MsgBox('CleanDock was installed, but Windows rejected the startup registration. Check the startup setting inside CleanDock.', mbInformation, MB_OK);
 
     if not WizardSilent and not WizardIsTaskSelected('desktopicon') then
       DeleteFile(
@@ -200,6 +214,12 @@ begin
     Exit;
   end;
 
+  if not ConfigureStartup(False) then
+  begin
+    if not UninstallSilent then
+      MsgBox('CleanDock could not remove its startup registration. Try disabling startup in CleanDock before uninstalling.', mbError, MB_OK);
+    Exit;
+  end;
   Result := True;
 end;
 

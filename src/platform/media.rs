@@ -8,8 +8,8 @@
 //! * **Commands are routed by `source_id`** to exactly the app the user clicked; if
 //!   that app is gone the click is dropped (never sent to a different app).
 //! * **No hangs**: every WinRT async call has a timeout and is cancelled on expiry.
-//! * **Source identities (name + real app icon) are cached per source id**, so
-//!   switching between players never re-extracts icons.
+//! * **Source names are cached per source id; artwork is cached per track**, so
+//!   playback state changes do not repeatedly decode images.
 //! * **Latest-value-wins delivery**: if the UI hasn't drained the channel yet, the
 //!   newest state is held and retried, and the UI is nudged to repaint, so it can
 //!   never be stuck on a stale track.
@@ -18,7 +18,8 @@
 //! Public API is unchanged: `spawn(ctx) -> (Sender<Command>, Receiver<Option<NowPlaying>>)`.
 //!
 //! Needs Rust 1.82+ (`Option::is_none_or`) and these `windows` features:
-//! `Foundation`, `Foundation_Collections`, `Media_Control`, `Win32_System_Com`.
+//! `Foundation`, `Foundation_Collections`, `Media_Control`, `Graphics_Imaging`,
+//! `Storage_Streams`, `Win32_System_Com`.
 use std::{
     collections::HashMap,
     path::Path,
@@ -34,8 +35,14 @@ use windows::{
     Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session,
         GlobalSystemMediaTransportControlsSessionManager as Manager,
+        GlobalSystemMediaTransportControlsSessionMediaProperties as Properties,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     },
+    Graphics::Imaging::{
+        BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, BitmapTransform,
+        ColorManagementMode, ExifOrientationMode,
+    },
+    Storage::Streams::IRandomAccessStream,
     Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
 };
 
@@ -48,14 +55,14 @@ const MAX_COALESCE_ROUNDS: usize = 16;
 const DELIVERY_RETRY: Duration = Duration::from_millis(40);
 /// Upper bound for any single WinRT async call.
 const OP_TIMEOUT: Duration = Duration::from_secs(2);
-/// If a source resolved without an icon, try again after this long.
-const ICON_RETRY: Duration = Duration::from_secs(30);
+/// Retry if the player exposes artwork after its metadata arrives.
+const ART_RETRY: Duration = Duration::from_secs(5);
 const MAX_CACHED_IDENTITIES: usize = 32;
 
 // ───────────────────────────── public types ─────────────────────────────
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SourceIcon {
+pub struct Artwork {
     pub size: [usize; 2],
     pub rgba: Vec<u8>,
 }
@@ -67,7 +74,7 @@ pub struct NowPlaying {
     pub playing: bool,
     pub source_id: String,
     pub source_name: String,
-    pub source_icon: Option<Arc<SourceIcon>>,
+    pub artwork: Option<Arc<Artwork>>,
     pub can_previous: bool,
     pub can_play_pause: bool,
     pub can_next: bool,
@@ -190,8 +197,8 @@ fn fallback_source_name(id: &str) -> String {
 }
 
 impl NowPlaying {
-    /// The dock can reuse an already-loaded real executable icon if the
-    /// AppsFolder lookup failed. Match exact IDs/names, not arbitrary substrings.
+    /// Match exact player identities in tests, never arbitrary substrings.
+    #[cfg(test)]
     pub fn matches_executable(&self, exe: &Path) -> bool {
         let Some(name) = exe.file_name().and_then(|s| s.to_str()) else {
             return false;
@@ -210,25 +217,18 @@ impl NowPlaying {
 struct Identity {
     id: String,
     name: String,
-    icon: Option<Arc<SourceIcon>>,
-    resolved_at: Instant,
 }
 
 impl Identity {
     fn resolve(id: String) -> Self {
-        let (label, pixels) = super::icons::media_source(&id);
+        let label = super::icons::media_source_name(&id);
         let name = label
             .filter(|name| {
                 !name.to_ascii_lowercase().ends_with(".exe")
                     && !(name.eq_ignore_ascii_case(&id) && (id.contains('!') || id.contains('_')))
             })
             .unwrap_or_else(|| fallback_source_name(&id));
-        Self {
-            id,
-            name,
-            icon: pixels.map(|(size, rgba)| Arc::new(SourceIcon { size, rgba })),
-            resolved_at: Instant::now(),
-        }
+        Self { id, name }
     }
 }
 
@@ -296,6 +296,51 @@ fn wait<T: RuntimeType + 'static>(op: Result<IAsyncOperation<T>>, timeout: Durat
         return None;
     }
     op.GetResults().ok()
+}
+
+struct ArtworkCache {
+    key: (String, String, String, String),
+    image: Option<Arc<Artwork>>,
+    at: Instant,
+}
+
+/// Decode the content thumbnail provided by GSMTC, not the player's app icon.
+/// Bound the size and decode time; keep aspect ratio for video thumbnails.
+fn decode_artwork(properties: &Properties) -> Option<Artwork> {
+    let reference = properties.Thumbnail().ok()?;
+    let stream = wait(reference.OpenReadAsync(), OP_TIMEOUT)?;
+    let stream: IRandomAccessStream = stream.cast().ok()?;
+    if stream.Size().ok()? > 16 * 1024 * 1024 {
+        return None;
+    }
+    let decoder = wait(BitmapDecoder::CreateAsync(&stream), OP_TIMEOUT)?;
+    let width = decoder.PixelWidth().ok()?;
+    let height = decoder.PixelHeight().ok()?;
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 64_000_000 {
+        return None;
+    }
+    let scale = (256.0 / width.max(height) as f64).min(1.0);
+    let w = (width as f64 * scale).round().max(1.0) as u32;
+    let h = (height as f64 * scale).round().max(1.0) as u32;
+    let transform = BitmapTransform::new().ok()?;
+    transform.SetScaledWidth(w).ok()?;
+    transform.SetScaledHeight(h).ok()?;
+    let pixels = wait(
+        decoder.GetPixelDataTransformedAsync(
+            BitmapPixelFormat::Rgba8,
+            BitmapAlphaMode::Premultiplied,
+            &transform,
+            ExifOrientationMode::IgnoreExifOrientation,
+            ColorManagementMode::ColorManageToSRgb,
+        ),
+        OP_TIMEOUT,
+    )?;
+    let rgba = pixels.DetachPixelData().ok()?.to_vec();
+    let size = [w as usize, h as usize];
+    if rgba.len() != size[0] * size[1] * 4 {
+        return None;
+    }
+    Some(Artwork { size, rgba })
 }
 
 fn source_id(session: &Session) -> String {
@@ -369,6 +414,7 @@ struct Worker {
     tx: Sender<Msg>,
     subs: HashMap<String, Vec<Unsub>>,
     identities: HashMap<String, Identity>,
+    artwork: Option<ArtworkCache>,
 }
 
 impl Worker {
@@ -385,20 +431,33 @@ impl Worker {
         }
     }
 
-    /// Resolved once per source; retried only if it came back without an icon.
+    /// Resolve the display name once per source.
     fn identity(&mut self, id: &str) -> Identity {
-        let stale = self
-            .identities
-            .get(id)
-            .is_none_or(|i| i.icon.is_none() && i.resolved_at.elapsed() > ICON_RETRY);
-        if stale {
+        if !self.identities.contains_key(id) {
             if self.identities.len() >= MAX_CACHED_IDENTITIES {
                 self.identities.clear();
             }
-            self.identities
-                .insert(id.to_owned(), Identity::resolve(id.to_owned()));
+            self.identities.insert(id.to_owned(), Identity::resolve(id.to_owned()));
         }
         self.identities[id].clone()
+    }
+
+    fn artwork(
+        &mut self,
+        key: (String, String, String, String),
+        properties: &Properties,
+    ) -> Option<Arc<Artwork>> {
+        let stale = self.artwork.as_ref().is_none_or(|cache| {
+            cache.key != key || (cache.image.is_none() && cache.at.elapsed() >= ART_RETRY)
+        });
+        if stale {
+            self.artwork = Some(ArtworkCache {
+                key,
+                image: decode_artwork(properties).map(Arc::new),
+                at: Instant::now(),
+            });
+        }
+        self.artwork.as_ref().and_then(|cache| cache.image.clone())
     }
 
     fn snapshot(&mut self, session: &Session) -> Option<NowPlaying> {
@@ -417,6 +476,11 @@ impl Worker {
             .unwrap_or_default();
 
         let source = self.identity(&source_id(session));
+        let album = text(properties.AlbumTitle()).unwrap_or_default();
+        let artwork = self.artwork(
+            (source.id.clone(), title.clone(), artist.clone(), album),
+            &properties,
+        );
         let playback = session.GetPlaybackInfo().ok();
         let playing =
             playback.as_ref().and_then(|p| p.PlaybackStatus().ok()) == Some(Status::Playing);
@@ -441,7 +505,7 @@ impl Worker {
             playing,
             source_id: source.id,
             source_name: source.name,
-            source_icon: source.icon,
+            artwork,
             can_previous,
             can_play_pause,
             can_next,
@@ -461,10 +525,14 @@ impl Worker {
                 return Some(now);
             }
         }
-        sessions
+        let current = sessions
             .iter()
             .filter(|s| is_playing(s))
-            .find_map(|s| self.snapshot(s))
+            .find_map(|s| self.snapshot(s));
+        if current.is_none() {
+            self.artwork = None;
+        }
+        current
     }
 
     /// Routed by id: the click goes to the app it was made for, or nowhere.
@@ -596,6 +664,7 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>, mut out: Outbox) {
         tx,
         subs: HashMap::new(),
         identities: HashMap::new(),
+        artwork: None,
     };
     let mut commands = Vec::new();
     let mut first = true;

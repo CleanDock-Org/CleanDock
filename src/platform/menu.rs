@@ -33,7 +33,7 @@
 use crate::platform::wide;
 use std::{cell::Cell, mem::size_of, sync::Once};
 use windows::{
-    core::{s, w, PCSTR, PCWSTR, PWSTR},
+    core::{s, w, PCSTR, PWSTR},
     Win32::{
         Foundation::*,
         Graphics::Gdi::HBITMAP,
@@ -346,7 +346,7 @@ unsafe fn build<T>(items: Vec<Item<T>>, values: &mut Vec<T>) -> Option<OwnedMenu
             cbSize: size_of::<MENUITEMINFOW>() as u32,
             ..Default::default()
         };
-        let mut text: Vec<u16> = Vec::new(); // must outlive InsertMenuItemW below
+        let mut text: Vec<u16>; // must outlive InsertMenuItemW below
         let mut child: Option<OwnedMenu> = None;
         let mut pushed = false;
 

@@ -175,6 +175,8 @@ pub struct DockApp {
     requested: HashSet<String>,
     battery_health: Option<u8>,
     appbar_height: i32,
+    replacement_pending: bool,
+    replacement_attempt_at: Instant,
     power: PowerState,
     audio: AudioState,
     net: NetState,
@@ -192,7 +194,7 @@ pub struct DockApp {
     media_tx: mpsc::Sender<platform::media::Command>,
     media_rx: mpsc::Receiver<Option<platform::media::NowPlaying>>,
     media: Option<platform::media::NowPlaying>,
-    media_logo: Option<TextureHandle>,
+    media_artwork: Option<TextureHandle>,
     settings_open: bool,
     settings_focus: bool,
     settings_tab: controls::SettingsTab,
@@ -296,6 +298,7 @@ impl DockApp {
         } else {
             Visuals::dark()
         });
+        let replacement_pending = settings.mode == Mode::Replacement;
         let mut this = Self {
             hwnd,
             rx,
@@ -311,6 +314,10 @@ impl DockApp {
             requested: HashSet::new(),
             battery_health: None,
             appbar_height: -1,
+            replacement_pending,
+            replacement_attempt_at: Instant::now()
+                .checked_sub(Duration::from_millis(350))
+                .unwrap_or_else(Instant::now),
             power: PowerState::default(),
             audio: AudioState::default(),
             net: NetState::default(),
@@ -332,7 +339,7 @@ impl DockApp {
             media_tx,
             media_rx,
             media: None,
-            media_logo: None,
+            media_artwork: None,
             settings_open: false,
             settings_focus: false,
             settings_tab: controls::SettingsTab::default(),
@@ -377,6 +384,7 @@ impl DockApp {
             monitors_at: Instant::now(),
         };
         this.rebuild(); // pinned icons exist even before window enumeration publishes
+        this.refresh_launcher(); // catalogue and icons are loaded off the first menu interaction
         this.sync_replacement_controls();
         if this.settings.auto_check_updates && !REPO.is_empty() {
             this.check_updates();
@@ -540,6 +548,9 @@ impl DockApp {
                 }
                 Ok(Event::Launcher(apps)) => {
                     self.launcher_apps = apps;
+                    // A Shell icon request can fail during early logon.
+                    // Refresh permits failed icons to be requested again.
+                    self.requested.retain(|key| self.icons.contains_key(key));
                     self.launcher_loading = false;
                     self.launcher_refreshed = Some(Instant::now());
                 }
@@ -553,7 +564,7 @@ impl DockApp {
                 Ok(Event::BatteryHealth(h)) => self.battery_health = h,
                 Ok(Event::ClickAway) => self.close_panel(),
                 Ok(Event::WindowsKeyTap) => {
-                    if self.settings.windows_key_enabled() {
+                    if self.settings.windows_key_enabled() && !self.replacement_pending {
                         let opening = !self.quick_open || self.page != Page::Launcher;
                         if opening {
                             self.launcher_previous_foreground = appearance::foreground_window();
@@ -1183,20 +1194,20 @@ impl DockApp {
             self.flyout_h(),
         )
     }
-    /// Load a media-source texture only when the underlying icon changes.
+    /// Upload artwork only when the worker publishes new pixels.
     fn receive_media(&mut self, ctx: &Context) {
         while let Ok(media) = self.media_rx.try_recv() {
-            let old_icon = self.media.as_ref().and_then(|m| m.source_icon.as_ref());
-            let new_icon = media.as_ref().and_then(|m| m.source_icon.as_ref());
+            let old_icon = self.media.as_ref().and_then(|m| m.artwork.as_ref());
+            let new_icon = media.as_ref().and_then(|m| m.artwork.as_ref());
             let changed = match (old_icon, new_icon) {
                 (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
                 (None, None) => false,
                 _ => true,
             };
             if changed {
-                self.media_logo = new_icon.map(|icon| {
+                self.media_artwork = new_icon.map(|icon| {
                     ctx.load_texture(
-                        "media-source-logo",
+                        "media-track-artwork",
                         ColorImage::from_rgba_premultiplied(icon.size, &icon.rgba),
                         TextureOptions::LINEAR,
                     )
@@ -1206,32 +1217,6 @@ impl DockApp {
         }
     }
 
-    /// Some desktop applications report a simple EXE ID instead of a Shell
-    /// AppsFolder item. Reuse the real executable icon from the dock cache,
-    /// or ask the existing icon worker once. Never block the UI for an icon.
-    fn media_source_logo(&mut self) -> Option<TextureHandle> {
-        if let Some(logo) = &self.media_logo {
-            return Some(logo.clone());
-        }
-        let media = self.media.as_ref()?;
-        let path = self
-            .snapshot
-            .windows
-            .iter()
-            .map(|w| &w.exe)
-            .chain(self.launcher_apps.iter().map(|app| &app.target))
-            .find(|path| media.matches_executable(path))
-            .cloned()?;
-        let key = key_of(&path);
-        if let Some(logo) = self.icons.get(&key) {
-            return Some(logo.clone());
-        }
-        if self.requested.insert(key) {
-            let _ = self.icon_tx.send(path);
-        }
-        None
-    }
-
     fn draw_quick(&mut self, ui: &mut Ui, lay: &DockLayout, actions: &mut Vec<Action>) {
         let mut rect = self.quick_rect(lay);
         if self.page == Page::Quick
@@ -1239,12 +1224,12 @@ impl DockApp {
             && rect.width() >= 200.
             && rect.height() >= controls::MEDIA_HEIGHT + controls::MEDIA_GAP + 100.
         {
-            let logo = self.media_source_logo();
+            let artwork = self.media_artwork.clone();
             if let Some(media) = &self.media {
                 let card =
                     Rect::from_min_size(rect.min, vec2(rect.width(), controls::MEDIA_HEIGHT));
                 if let Some(action) =
-                    controls::media_card(ui, card, self.light, media, logo.as_ref())
+                    controls::media_card(ui, card, self.light, media, artwork.as_ref())
                 {
                     let _ = self.media_tx.send(platform::media::Command {
                         source_id: media.source_id.clone(),
@@ -1405,6 +1390,7 @@ impl DockApp {
         }
         self.quick_open = true;
         self.page = page;
+        platform::win_key::set_launcher_open(page == Page::Launcher);
         self.detail_refresh_at = Instant::now();
         appearance::set_interactive(
             self.hwnd,
@@ -1501,6 +1487,7 @@ impl DockApp {
 
     fn close_panel(&mut self) {
         self.quick_open = false;
+        platform::win_key::set_launcher_open(false);
         // Preserve the anchor throughout the closing animation.
         self.panel_input.clear_sensitive();
         appearance::set_interactive(self.hwnd, false);
@@ -1516,15 +1503,48 @@ impl DockApp {
         }
     }
     fn sync_replacement_controls(&mut self) {
-        platform::win_key::set_enabled(self.settings.windows_key_enabled());
-        if let Err(e) =
-            platform::taskbar::set_edge_suppression(self.settings.edge_suppression_enabled())
-        {
+        platform::win_key::set_enabled(
+            self.settings.windows_key_enabled() && !self.replacement_pending,
+        );
+        if let Err(e) = platform::taskbar::set_edge_suppression(
+            self.settings.edge_suppression_enabled() && !self.replacement_pending,
+        ) {
             self.notify(format!("Taskbar visibility: {e}"));
+        }
+    }
+    fn retry_replacement(&mut self, ctx: &Context) {
+        if !self.replacement_pending || self.settings.mode != Mode::Replacement {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
+        if self.replacement_attempt_at.elapsed() < Duration::from_millis(500)
+            || platform::taskbar::shell_handle().is_none()
+        {
+            return;
+        }
+        self.replacement_attempt_at = Instant::now();
+        // Recovery may have been deferred because the logon task began
+        // before Explorer. A failed attempt never changes saved preferences.
+        match platform::taskbar::recover().and_then(|_| platform::taskbar::hide()) {
+            Ok(()) => {
+                self.replacement_pending = false;
+                self.shell_handle = platform::taskbar::shell_handle();
+                self.sync_replacement_controls();
+                self.appbar_height = -1;
+                self.appbar_monitor = None;
+            }
+            Err(e) => tracing::warn!("Waiting for taskbar replacement: {e}"),
         }
     }
     fn set_mode(&mut self, mode: Mode) -> bool {
         if self.settings.mode == mode {
+            return true;
+        }
+        if mode == Mode::Replacement && platform::taskbar::shell_handle().is_none() {
+            self.settings.mode = mode;
+            self.replacement_pending = true;
+            self.replacement_attempt_at = Instant::now();
+            self.sync_replacement_controls();
             return true;
         }
         let result = if mode == Mode::Replacement {
@@ -1537,6 +1557,7 @@ impl DockApp {
         match result {
             Ok(()) => {
                 self.settings.mode = mode;
+                self.replacement_pending = false;
                 self.sync_replacement_controls();
                 self.appbar_height = -1;
                 self.appbar_monitor = None;
@@ -1771,11 +1792,10 @@ impl DockApp {
             Control::Quick => self.open_panel(false),
             Control::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
             Control::Startup(v) => {
-                platform::autostart::set(v);
-                self.startup = platform::autostart::is_enabled();
-                if v != self.startup {
-                    self.notify("Windows did not change startup registration.".into());
+                if let Err(e) = platform::autostart::set(v) {
+                    self.notify(format!("Startup registration: {e}"));
                 }
+                self.startup = platform::autostart::is_enabled();
             }
             Control::Apply(mut updated) => {
                 updated.ensure_dock_fit();
@@ -1820,6 +1840,7 @@ impl DockApp {
                 match platform::taskbar::restore() {
                     Ok(()) => {
                         self.settings.mode = Mode::Floating;
+                        self.replacement_pending = false;
                         self.sync_replacement_controls();
                         self.save_preferences();
                         self.notify("Original Windows taskbar state restored.".into());
@@ -2335,8 +2356,18 @@ impl eframe::App for DockApp {
                 platform::appbar::unregister();
                 self.appbar_height = -1;
                 self.shell_handle = shell;
+                if shell.is_some() {
+                    self.launcher_refreshed = None;
+                    self.refresh_launcher();
+                }
+                if self.settings.mode == Mode::Replacement {
+                    self.replacement_pending = true;
+                    self.replacement_attempt_at = now;
+                    self.sync_replacement_controls();
+                }
             }
             if self.settings.mode == Mode::Replacement
+                && !self.replacement_pending
                 && platform::taskbar::is_auto_hidden() == Some(false)
             {
                 platform::appbar::unregister();
@@ -2344,6 +2375,7 @@ impl eframe::App for DockApp {
                 match platform::taskbar::relinquish() {
                     Ok(()) => {
                         self.settings.mode = Mode::Floating;
+                        self.replacement_pending = false;
                         self.sync_replacement_controls();
                         self.save_preferences();
                         self.notify("Windows taskbar restored · floating mode".into());
@@ -2351,7 +2383,8 @@ impl eframe::App for DockApp {
                     Err(e) => self.notify(e.to_string()),
                 }
             }
-            if self.settings.edge_suppression_enabled()
+            if !self.replacement_pending
+                && self.settings.edge_suppression_enabled()
                 && platform::taskbar::is_auto_hidden() == Some(true)
             {
                 // Re-arm the watchdog if it exited unexpectedly. Don't tie
@@ -2362,6 +2395,7 @@ impl eframe::App for DockApp {
             }
             self.startup = platform::autostart::is_enabled();
         }
+        self.retry_replacement(ctx);
         if self
             .notice
             .as_ref()
@@ -2420,7 +2454,7 @@ impl eframe::App for DockApp {
             .or(self.monitors.first())
             .copied();
         let area = mon.map(|m| {
-            if self.settings.mode == Mode::Replacement {
+            if self.settings.mode == Mode::Replacement && !self.replacement_pending {
                 m.full
             } else {
                 m.work
@@ -2524,6 +2558,7 @@ impl eframe::App for DockApp {
 
         // Replacement optionally reserves just the dock strip, never the flyout height.
         if self.settings.mode == Mode::Replacement
+            && !self.replacement_pending
             && self.settings.reserve_space
             && self.settings.dock_y >= 0.985
             && self.dock_drag.is_none()

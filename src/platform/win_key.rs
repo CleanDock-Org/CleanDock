@@ -28,6 +28,7 @@ use windows::Win32::{
 };
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+static LAUNCHER_OPEN: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static TX: OnceLock<Sender<Event>> = OnceLock::new();
 const SYNC_HOOK: u32 = WM_APP + 0x43;
@@ -47,7 +48,12 @@ pub fn set_enabled(enabled: bool) {
     }
 }
 
+pub fn set_launcher_open(open: bool) {
+    LAUNCHER_OPEN.store(open, Ordering::Release);
+}
+
 pub fn stop() {
+    set_launcher_open(false);
     set_enabled(false);
     let id = THREAD.load(Ordering::Acquire);
     if id != 0 {
@@ -173,7 +179,7 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 || (!held(VK_CONTROL)
                     && !held(VK_SHIFT)
                     && !held(VK_MENU)
-                    && ordinary_foreground()
+                    && (LAUNCHER_OPEN.load(Ordering::Acquire) || ordinary_foreground())
                     && TX.get().is_some_and(|tx| tx.receiver_count() > 0));
             match update_state(|s| s.down(key, can_defer)) {
                 Down::Pass => {}

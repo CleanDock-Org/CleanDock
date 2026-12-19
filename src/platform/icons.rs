@@ -7,8 +7,13 @@ use std::{
 };
 use tokio::sync::broadcast::Sender;
 use windows::{
-    core::{Interface, PCWSTR},
-    Win32::{Foundation::SIZE, Graphics::Gdi::*, System::Com::*, UI::Shell::*},
+    core::PCWSTR,
+    Win32::{
+        Foundation::SIZE,
+        Graphics::Gdi::*,
+        System::Com::*,
+        UI::Shell::{Common::ITEMIDLIST, *},
+    },
 };
 
 pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<PathBuf> {
@@ -34,7 +39,7 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<PathBuf> {
 /// A source identity from the Windows media session is either a registered
 /// AppsFolder application ID or, for some desktop players, a local EXE path.
 /// Never interpret arbitrary source IDs as shell commands or network paths.
-pub(super) fn media_source(id: &str) -> (Option<String>, Option<([usize; 2], Vec<u8>)>) {
+pub(super) fn media_source_name(id: &str) -> Option<String> {
     let path = Path::new(id);
     let bytes = id.as_bytes();
     let local_exe = bytes.len() >= 3
@@ -55,36 +60,41 @@ pub(super) fn media_source(id: &str) -> (Option<String>, Option<([usize; 2], Vec
     {
         format!("shell:AppsFolder\\{id}")
     } else {
-        return (None, None);
+        return None;
     };
     unsafe {
         let parsing = wide(parsing);
         let item: IShellItem =
             match SHCreateItemFromParsingName(PCWSTR(parsing.as_ptr()), None::<&IBindCtx>) {
                 Ok(item) => item,
-                Err(_) => return (None, None),
+                Err(_) => return None,
             };
-        let name = item
+        item
             .GetDisplayName(SIGDN_NORMALDISPLAY)
             .ok()
             .and_then(|name| {
                 let result = name.to_string().ok();
                 CoTaskMemFree(Some(name.0 as *const _));
                 result.filter(|s| !s.trim().is_empty())
-            });
-        let image = item
-            .cast::<IShellItemImageFactory>()
-            .ok()
-            .and_then(|factory| load_image(&factory, 96).map(|(w, h, rgba)| ([w, h], rgba)));
-        (name, image)
+            })
     }
 }
 
 fn load(path: &Path, px: i32) -> Option<(usize, usize, Vec<u8>)> {
     unsafe {
-        let w = wide(path);
+        let w = super::launcher::parsing_name(path);
         let item: IShellItemImageFactory =
-            SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None::<&IBindCtx>).ok()?;
+            match SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None::<&IBindCtx>) {
+                Ok(factory) => factory,
+                Err(_) => {
+                    let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+                    SHParseDisplayName(PCWSTR(w.as_ptr()), None::<&IBindCtx>, &mut pidl, 0, None).ok()?;
+                    let factory: windows::core::Result<IShellItemImageFactory> =
+                        SHCreateItemFromIDList(pidl);
+                    CoTaskMemFree(Some(pidl as *const _));
+                    factory.ok()?
+                }
+            };
         load_image(&item, px)
     }
 }

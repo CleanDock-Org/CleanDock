@@ -265,26 +265,26 @@ impl Palette {
         } else {
             Color32::from_rgb(57, 69, 87)
         };
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, self.text);
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, self.text);
         v.widgets.noninteractive.bg_fill = track;
         v.widgets.noninteractive.weak_bg_fill = track;
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, track);
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, self.text);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, track);
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, self.text);
         v.widgets.inactive.bg_fill = track;
         v.widgets.inactive.weak_bg_fill = self.tile;
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, track);
-        v.widgets.hovered.fg_stroke = Stroke::new(1.5, self.text);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, track);
+        v.widgets.hovered.fg_stroke = Stroke::new(1.5_f32, self.text);
         v.widgets.hovered.bg_fill = hover;
         v.widgets.hovered.weak_bg_fill = hover;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, self.accent);
-        v.widgets.active.fg_stroke = Stroke::new(1.5, self.text);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, self.accent);
+        v.widgets.active.fg_stroke = Stroke::new(1.5_f32, self.text);
         v.widgets.active.bg_fill = hover;
         v.widgets.active.weak_bg_fill = hover;
-        v.widgets.active.bg_stroke = Stroke::new(1.0, self.accent);
-        v.widgets.open.fg_stroke = Stroke::new(1.0, self.text);
+        v.widgets.active.bg_stroke = Stroke::new(1.0_f32, self.accent);
+        v.widgets.open.fg_stroke = Stroke::new(1.0_f32, self.text);
         v.widgets.open.bg_fill = hover;
         v.widgets.open.weak_bg_fill = hover;
-        v.widgets.open.bg_stroke = Stroke::new(1.0, self.accent);
+        v.widgets.open.bg_stroke = Stroke::new(1.0_f32, self.accent);
         v.extreme_bg_color = self.tile;
         v.faint_bg_color = hover;
         v.panel_fill = self.panel;
@@ -696,7 +696,7 @@ struct MediaLayout {
 }
 impl MediaLayout {
     fn new(rect: Rect) -> Self {
-        let logo = Rect::from_min_size(rect.min + vec2(14., 14.), vec2(52., 52.));
+        let logo = Rect::from_min_size(rect.min + vec2(13., 9.), vec2(64., 64.));
         let x = logo.right() + 12.;
         let line = |y: f32, h: f32| {
             Rect::from_min_max(
@@ -839,7 +839,7 @@ pub fn media_card(
     rect: Rect,
     light: bool,
     media: &crate::platform::media::NowPlaying,
-    logo: Option<&TextureHandle>,
+    artwork: Option<&TextureHandle>,
 ) -> Option<crate::platform::media::Action> {
     use crate::platform::media::Action;
     if rect.width() < 200. || rect.height() < MEDIA_HEIGHT {
@@ -850,32 +850,31 @@ pub fn media_card(
     let mut child = sub_ui(ui, rect);
     let painter = child.painter();
     painter.rect_filled(rect, 15., palette.tile);
-    painter.rect_stroke(rect, 15., Stroke::new(1., palette.border));
+    painter.rect_stroke(rect, 15., Stroke::new(1_f32, palette.border));
 
     painter.rect_filled(layout.logo, 12., palette.panel);
-    if let Some(logo) = logo {
-        let [w, h] = logo.size();
-        let area = layout.logo.shrink(7.);
+    if let Some(artwork) = artwork {
+        let [w, h] = artwork.size();
+        let area = layout.logo;
         let scale = (area.width() / w.max(1) as f32).min(area.height() / h.max(1) as f32);
         let image = Rect::from_center_size(area.center(), vec2(w as f32 * scale, h as f32 * scale));
         painter.image(
-            logo.id(),
+            artwork.id(),
             image,
             Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
             Color32::WHITE,
         );
     } else {
-        // Neutral fallback, never invent another company's logo if Windows
-        // does not expose an icon for the active source.
+        // Neutral fallback when a player does not expose content artwork.
         let c = layout.logo.center();
         painter.circle_filled(c + vec2(-2., 7.), 4.8, palette.muted);
         painter.line_segment(
             [c + vec2(2., 7.), c + vec2(2., -12.)],
-            Stroke::new(2.8, palette.muted),
+            Stroke::new(2.8_f32, palette.muted),
         );
         painter.line_segment(
             [c + vec2(2., -12.), c + vec2(11., -8.)],
-            Stroke::new(2.8, palette.muted),
+            Stroke::new(2.8_f32, palette.muted),
         );
     }
 
@@ -1808,7 +1807,7 @@ pub(crate) fn settings_window(
             );
             ui.painter().line_segment(
                 [rect.left_bottom(), rect.right_bottom()],
-                Stroke::new(1.0, p.border),
+                Stroke::new(1.0_f32, p.border),
             );
         });
     SidePanel::left("settings-navigation")
@@ -1949,7 +1948,7 @@ pub(crate) fn settings_window(
                     }
                     Frame::none()
                         .fill(p.tile)
-                        .stroke(Stroke::new(1.0, p.border))
+                        .stroke(Stroke::new(1.0_f32, p.border))
                         .rounding(12.0)
                         .inner_margin(18.0)
                         .show(ui, |ui| {
@@ -2808,7 +2807,7 @@ fn app_icon(
     ui: &Ui,
     p: Palette,
     r: Rect,
-    name: &str,
+    _name: &str,
     target: &Path,
     icons: &HashMap<String, TextureHandle>,
     out: &mut Vec<Command>,
@@ -2821,15 +2820,15 @@ fn app_icon(
             Color32::WHITE,
         );
     } else {
-        // Placeholder initial while the shell icon is requested.
-        ui.painter().rect_filled(r, 5.0, p.tile);
-        text(
-            ui.painter(),
-            r.center(),
-            Align2::CENTER_CENTER,
-            &name.chars().next().unwrap_or('?').to_string(),
-            15.0,
-            p.text,
+        // A neutral application-window placeholder, never a numbered or
+        // lettered tile. The actual Shell icon replaces it when available.
+        let painter = ui.painter();
+        painter.rect_filled(r, 5.0, p.tile);
+        let window = r.shrink(4.0);
+        painter.rect_stroke(window, 2.0, Stroke::new(1.4_f32, p.muted));
+        painter.line_segment(
+            [window.left_top() + vec2(0.0, 5.0), window.right_top() + vec2(0.0, 5.0)],
+            Stroke::new(1.2_f32, p.muted),
         );
         out.push(Command::RequestIcon(target.to_owned()));
     }
@@ -2839,7 +2838,18 @@ fn app_icon(
 fn rank_apps<'a>(apps: &'a [LauncherEntry], query: &str) -> Vec<&'a LauncherEntry> {
     let mut matching: Vec<_> = apps
         .iter()
-        .filter_map(|e| crate::file_search::app_rank(&e.name, query).map(|rank| (rank, e)))
+        .filter_map(|e| {
+            crate::file_search::app_rank(&e.name, query)
+                .or_else(|| {
+                    let exe = e.target.file_stem()?.to_str()?;
+                    if e.target.extension()?.eq_ignore_ascii_case("exe") {
+                        crate::file_search::app_rank(exe, query)
+                    } else {
+                        None
+                    }
+                })
+                .map(|rank| (rank, e))
+        })
         .collect();
     matching.sort_by_cached_key(|(rank, e)| (*rank, e.name.to_lowercase()));
     matching.into_iter().map(|(_, e)| e).collect()
@@ -2902,7 +2912,7 @@ fn launcher_apps_section(
     apps_empty: bool,
     settings: &Settings,
     icons: &HashMap<String, TextureHandle>,
-    input: &mut PanelInput,
+    _input: &mut PanelInput,
     out: &mut Vec<Command>,
 ) {
     let query_empty = v.query.is_empty();
@@ -2943,12 +2953,7 @@ fn launcher_apps_section(
     if v.matching.is_empty() && !loading && !v.settings_match {
         msg(ui, p, "No matching applications.");
     }
-    let max_apps = if query_empty || v.kind == SearchKind::Apps {
-        usize::MAX
-    } else {
-        8
-    };
-    for e in v.matching.iter().take(max_apps) {
+    for e in v.matching {
         let pinned = settings
             .pinned
             .iter()
@@ -2969,9 +2974,6 @@ fn launcher_apps_section(
             icons,
             out,
         );
-    }
-    if v.matching.len() > max_apps && ui.small_button("Show all matching apps").clicked() {
-        input.search_kind = SearchKind::Apps;
     }
 }
 

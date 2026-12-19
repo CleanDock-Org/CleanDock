@@ -94,6 +94,15 @@ mod tests {
         }
     }
     #[test]
+    fn two_standalone_taps_both_toggle_without_native_start() {
+        let mut state = TapState::default();
+        for key in [WinKey::Left, WinKey::Left, WinKey::Right, WinKey::Right] {
+            assert_eq!(state.down(key, true), Down::Hold);
+            assert_eq!(state.up(key), Up::Launch);
+            assert!(state.pending().is_none());
+        }
+    }
+    #[test]
     fn repeated_down_is_held_until_one_release() {
         let mut s = TapState::default();
         for _ in 0..20 {

@@ -61,6 +61,8 @@ features = [
   "Devices_Bluetooth",
   "Devices_Enumeration",
   "Media_Control",
+  "Graphics_Imaging",
+  "Storage_Streams",
   "Foundation",
   "Foundation_Collections",
 ]

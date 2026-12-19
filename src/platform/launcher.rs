@@ -7,10 +7,10 @@ use std::{
 };
 use tokio::sync::broadcast::Sender;
 use windows::{
-    core::{w, PCWSTR},
+    core::{w, PCWSTR, PWSTR},
     Win32::{
-        Foundation::HANDLE,
-        System::Com::*,
+        Foundation::{HANDLE, ERROR_SUCCESS, ERROR_NO_MORE_ITEMS},
+        System::{Com::*, Registry::*},
         UI::Shell::{Common::ITEMIDLIST, *},
         UI::WindowsAndMessaging::SW_SHOWNORMAL,
     },
@@ -44,14 +44,18 @@ unsafe fn catalogue() -> anyhow::Result<Vec<LauncherEntry>> {
             continue;
         };
         if !label.is_empty() && !target.is_empty() {
+            // Qualify bare AppUserModelIDs, including unpackaged desktop
+            // IDs without a '!'. Store the actual namespace target.
+            let target = if !target.contains(['\\', '/', ':']) {
+                format!("shell:AppsFolder\\{target}")
+            } else {
+                target
+            };
             list.push(LauncherEntry {
                 name: label,
                 target: PathBuf::from(target),
                 args: String::new(),
             });
-        }
-        if list.len() > 4000 {
-            break;
         }
     }
     Ok(list)
@@ -79,6 +83,7 @@ fn shortcuts(root: &Path, entries: &mut Vec<LauncherEntry>, depth: usize) {
                     .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
                 {
                     super::shell::resolve_lnk(&path)
+                        .filter(|(target, _)| target.is_file() || target.is_dir())
                         .unwrap_or_else(|| (path.clone(), String::new()))
                 } else {
                     (path.clone(), String::new())
@@ -90,6 +95,96 @@ fn shortcuts(root: &Path, entries: &mut Vec<LauncherEntry>, depth: usize) {
                 });
             }
         }
+    }
+}
+
+/// System namespace items aren't all part of AppsFolder. Use their actual
+/// Shell parsing names, so opening them and extracting their icons both work.
+fn system_entries() -> Vec<LauncherEntry> {
+    [
+        ("Recycle Bin", "shell:RecycleBinFolder"),
+        ("This PC", "shell:MyComputerFolder"),
+        ("Control Panel", "shell:ControlPanelFolder"),
+        ("Network", "shell:NetworkPlacesFolder"),
+    ]
+    .into_iter()
+    .map(|(name, target)| LauncherEntry {
+        name: name.to_owned(),
+        target: PathBuf::from(target),
+        args: String::new(),
+    })
+    .collect()
+}
+
+const APP_PATHS: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths");
+
+/// Win32 applications may register their executable without a Start shortcut.
+/// Enumerate both registry views for both machine-wide and per-user apps.
+unsafe fn registered_apps(entries: &mut Vec<LauncherEntry>) {
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
+            let mut key = HKEY::default();
+            if RegOpenKeyExW(root, APP_PATHS, 0, KEY_READ | view, &mut key) != ERROR_SUCCESS {
+                continue;
+            }
+            for index in 0.. {
+                let mut sub = [0u16; 256];
+                let mut length = sub.len() as u32;
+                let result = RegEnumKeyExW(
+                    key,
+                    index,
+                    PWSTR(sub.as_mut_ptr()),
+                    &mut length,
+                    None,
+                    PWSTR::null(),
+                    None,
+                    None,
+                );
+                if result == ERROR_NO_MORE_ITEMS {
+                    break;
+                }
+                if result != ERROR_SUCCESS {
+                    break;
+                }
+                let filename = String::from_utf16_lossy(&sub[..length as usize]);
+                let subkey = wide(&filename);
+                let mut value = vec![0u16; 32768];
+                let mut bytes = (value.len() * 2) as u32;
+                if RegGetValueW(
+                    key, PCWSTR(subkey.as_ptr()), PCWSTR::null(),
+                    RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+                    None, Some(value.as_mut_ptr().cast()), Some(&mut bytes),
+                ) != ERROR_SUCCESS {
+                    continue;
+                }
+                let target = String::from_utf16_lossy(&value[..(bytes / 2) as usize]);
+                let target = PathBuf::from(target.trim_matches('\0').trim().trim_matches('"'));
+                if !target.is_absolute()
+                    || !target.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                    || !target.is_file()
+                    || entries.iter().any(|e| crate::types::key_of(&e.target) == crate::types::key_of(&target))
+                {
+                    continue;
+                }
+                entries.push(LauncherEntry {
+                    name: crate::types::display_name(Path::new(&filename)),
+                    target,
+                    args: String::new(),
+                });
+            }
+            let _ = RegCloseKey(key);
+        }
+    }
+}
+
+/// AppsFolder may return a bare application model ID. Use the same parsing
+/// name for icons and execution, not a relative filesystem path.
+pub(super) fn parsing_name(target: &Path) -> Vec<u16> {
+    let value = target.to_string_lossy();
+    if value.contains('!') && !value.contains(['\\', '/']) && !value.starts_with("shell:") {
+        wide(format!("shell:AppsFolder\\{value}"))
+    } else {
+        wide(target)
     }
 }
 
@@ -108,8 +203,8 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<()> {
             // tracking uses the executable path). Packaged apps keep their namespace target.
             let mut start = Vec::new();
             for id in [
-                &FOLDERID_Programs,
-                &FOLDERID_CommonPrograms,
+                &FOLDERID_StartMenu,
+                &FOLDERID_CommonStartMenu,
                 &FOLDERID_Desktop,
                 &FOLDERID_PublicDesktop,
             ] {
@@ -137,7 +232,29 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<()> {
                     entries.push(shortcut);
                 }
             }
-            entries.sort_by_key(|e| e.name.to_lowercase());
+            registered_apps(&mut entries);
+            if !entries.iter().any(|e| e.name.eq_ignore_ascii_case("File Explorer")) {
+                if let Some(root) = std::env::var_os("SystemRoot") {
+                    let target = PathBuf::from(root).join("explorer.exe");
+                    if target.is_file() {
+                        entries.push(LauncherEntry {
+                            name: "File Explorer".into(),
+                            target,
+                            args: String::new(),
+                        });
+                    }
+                }
+            }
+            for system in system_entries() {
+                if let Some(existing) = entries.iter_mut().find(|e| e.name.eq_ignore_ascii_case(&system.name)) {
+                    if system.name == "Recycle Bin" {
+                        *existing = system;
+                    }
+                } else {
+                    entries.push(system);
+                }
+            }
+            entries.sort_by_cached_key(|e| e.name.to_lowercase());
             let mut seen = std::collections::HashSet::new();
             entries.retain(|e| seen.insert((crate::types::key_of(&e.target), e.args.clone())));
             let _ = bus.send(Event::Launcher(entries));
@@ -173,17 +290,7 @@ pub fn launch(target: &Path, args: &str) -> anyhow::Result<()> {
             return Ok(());
         }
         let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
-        // Some AppsFolder items return a bare AUMID rather than an absolute
-        // desktop parsing name; explicitly qualify it as a Shell namespace.
-        let target_string = target.to_string_lossy();
-        let parsing = if target_string.contains('!')
-            && !target_string.contains('\\')
-            && !target_string.starts_with("shell:")
-        {
-            wide(format!("shell:AppsFolder\\{target_string}"))
-        } else {
-            s
-        };
+        let parsing = parsing_name(target);
         SHParseDisplayName(
             PCWSTR(parsing.as_ptr()),
             None::<&IBindCtx>,
@@ -203,5 +310,25 @@ pub fn launch(target: &Path, args: &str) -> anyhow::Result<()> {
         CoTaskMemFree(Some(pidl as *const _));
         result?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recycle_bin_is_a_launchable_shell_item() {
+        let entries = system_entries();
+        assert!(entries.iter().any(|entry| {
+            entry.name == "Recycle Bin" && entry.target == Path::new("shell:RecycleBinFolder")
+        }));
+    }
+
+    #[test]
+    fn packaged_apps_use_shell_parsing_names() {
+        let id = "Vendor.Product_abc!App";
+        assert_eq!(parsing_name(Path::new(id)), wide(format!("shell:AppsFolder\\{id}")));
+        assert_eq!(parsing_name(Path::new("shell:RecycleBinFolder")), wide("shell:RecycleBinFolder"));
     }
 }
