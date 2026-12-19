@@ -94,11 +94,7 @@ fn main() -> anyhow::Result<()> {
     platform::maintenance::register()?;
     let logon_start = has_flag("--startup");
     let deferred_recovery = logon_start && platform::taskbar::shell_handle().is_none();
-    let recovery = if deferred_recovery {
-        Ok(())
-    } else {
-        platform::taskbar::recover()
-    }; // undo previous crash
+    let recovery = if deferred_recovery { Ok(()) } else { platform::taskbar::recover() }; // undo previous crash
     if let Err(e) = &recovery {
         tracing::warn!("Taskbar recovery incomplete: {e}");
     }
@@ -127,29 +123,19 @@ fn main() -> anyhow::Result<()> {
     // Receivers must exist before any worker can publish its initial state.
     let rx = bus.subscribe();
 
-    let safe_mode = has_flag("--safe-mode");
+    let safe_mode=has_flag("--safe-mode");
     let mut settings = Settings::load();
     if safe_mode {
-        settings.mode = settings::Mode::Floating;
-        settings.avoid_window_overlap = false;
-        settings.intelligent_hide = false;
-        settings.fullscreen_hide = false;
-        settings.animations = false;
-        settings.auto_check_updates = false;
-        settings.show_notification_badges = false;
-        settings.show_recent_apps = false;
-        settings.show_minimized_windows = false;
-        settings.show_recycle_bin = false;
-        settings.folder_stacks = false;
-        settings.spring_loaded_folders = false;
-        settings.show_media = false;
-        settings.compact_rendering = false;
+        settings.mode=settings::Mode::Floating;
+        settings.avoid_window_overlap=false; settings.intelligent_hide=false; settings.fullscreen_hide=false;
+        settings.animations=false; settings.auto_check_updates=false; settings.show_notification_badges=false;
+        settings.show_recent_apps=false; settings.show_minimized_windows=false; settings.show_recycle_bin=false;
+        settings.folder_stacks=false; settings.spring_loaded_folders=false; settings.show_media=false;
+        settings.compact_rendering=false;
     }
     // Saving can flush to disk; defer it off the logon critical path.
     // Existing files are written by the app on changes and clean exit.
-    if !logon_start && !safe_mode {
-        persist(&settings);
-    }
+    if !logon_start && !safe_mode { persist(&settings); }
     // Start the catalogue and system workers while Explorer initializes.
     // No fixed post-logon delay, nor any administrator-only startup action.
     let migration_tx = bus.sender();
@@ -205,6 +191,7 @@ fn main() -> anyhow::Result<()> {
             .with_inner_size([520.0, 220.0]),
         ..Default::default()
     };
+    let manual_launch = !logon_start && !has_flag("--wait-for-instance");
     let result = eframe::run_native(
         "CleanDock",
         opts,
@@ -216,6 +203,7 @@ fn main() -> anyhow::Result<()> {
                 rx,
                 settings,
                 safe_mode,
+                manual_launch,
                 icon_tx,
                 audio_tx,
                 radio_tx,

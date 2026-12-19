@@ -1,10 +1,14 @@
 param(
     [Parameter(Mandatory=$true)][string]$Directory,
-    [Parameter(Mandatory=$true)][string]$Version
+    [Parameter(Mandatory=$true)][string]$Version,
+    [switch]$PreviewPackage
 )
 $ErrorActionPreference = "Stop"
-if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
-    throw "Invalid stable package version."
+$stablePattern = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'
+$previewPattern = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-(beta|rc)\.(0|[1-9]\d*)$'
+if (($PreviewPackage -and $Version -notmatch $previewPattern) -or
+    (-not $PreviewPackage -and $Version -notmatch $stablePattern)) {
+    throw "Invalid package version for selected channel."
 }
 $names = @(
     "CleanDock-Setup-$Version.exe",

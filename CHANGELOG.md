@@ -94,6 +94,10 @@
 
 ## Fixes & Stability
 - Improved dock positioning, work-area reservation, popup placement, and fullscreen behavior.
+- Fixed a source compatibility issue that prevented builds when the updated Settings interface referenced missing welcome-screen and beta-update preferences.
+- Restored the application command handlers for opening the welcome screen, creating settings backups, and restoring pre-update backups.
+- Fixed a test helper visibility issue in the Control Center panel-boundary regression tests, preserving the existing test coverage.
+- Synchronized the Settings, application, updater, startup, smart-hide, and packaging changes to prevent mismatches between the updated source files.
 - Addressed 31 floating-point compiler warnings by explicitly typing drawing widths.
 - Addressed unused-code and Windows toggle naming warnings from the latest compiler report.
 - Removed obsolete private drawing helpers and consolidated notification animation timing without changing its configured duration.
@@ -111,4 +115,4 @@
 - Published release dates and remote history require corresponding public GitHub release metadata. Embedded changelogs remain available offline.
 - The preview channel is opt-in and requires appropriately tagged public prereleases with matching Windows installer assets and SHA-256 checksums. Stable publishing remains unchanged.
 - Code signing requires a valid developer-owned certificate. The outer graphical setup wrapper remains unsigned to preserve its embedded payload format.
-- The earlier Windows cargo check completed successfully. The newer patches have undergone static source and archive checks, but still require fresh Windows compilation, installer verification, and live compatibility testing.
+- Windows compilation (cargo check) succeeded on CleanDock v0.5.17 after applying the coordinated source fixes. The full Windows test suite, installer verification, and live compatibility testing must still be completed before publishing.

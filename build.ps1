@@ -3,6 +3,8 @@ param(
     [switch]$Package,
     [switch]$SkipTests,
     [switch]$Lint,
+    [switch]$PreviewPackage,
+    [string]$SigningThumbprint = $env:CLEANDOCK_SIGNING_THUMBPRINT,
     [string]$Repo = $env:CLEANDOCK_UPDATE_REPO
 )
 
@@ -75,8 +77,11 @@ if ($Package) {
         '(?m)^version\s*=\s*"([^"]+)"'
     ).Groups[1].Value
 
-    if ($version -notmatch '^\d+\.\d+\.\d+$') {
-        throw "Packaging expects a stable x.y.z Cargo version."
+    $stablePattern = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'
+    $previewPattern = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-(beta|rc)\.(0|[1-9]\d*)$'
+    if (($PreviewPackage -and $version -notmatch $previewPattern) -or
+        (-not $PreviewPackage -and $version -notmatch $stablePattern)) {
+        throw "Use a stable x.y.z version, or explicitly use -PreviewPackage with x.y.z-beta.N or x.y.z-rc.N."
     }
 
     if (-not (Test-Path -LiteralPath "installer\cleandock.iss" -PathType Leaf)) {
@@ -189,6 +194,28 @@ foreach ($bin in $bins) {
 
 Write-Host "Built: $exe" -ForegroundColor Green
 
+# Optional signing with an existing current-user code-signing certificate.
+# Never create/import a certificate or request elevated privileges.
+$signingCertificate = $null
+if ($SigningThumbprint) {
+    $thumb = ($SigningThumbprint -replace '\s', '').ToUpperInvariant()
+    if ($thumb -notmatch '^[0-9A-F]{40}$') { throw "Invalid signing certificate thumbprint." }
+    $signingCertificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$thumb" -ErrorAction Stop
+    if (-not $signingCertificate.HasPrivateKey) { throw "Signing certificate has no private key." }
+}
+function Sign-CleanDockFile([string]$Path) {
+    if ($null -eq $signingCertificate) { return }
+    $signature = Set-AuthenticodeSignature -LiteralPath $Path -Certificate $signingCertificate -HashAlgorithm SHA256
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
+        throw "Signing failed for $Path ($($signature.Status))."
+    }
+}
+Sign-CleanDockFile $exe
+if ($Package) {
+    Sign-CleanDockFile (Join-Path $PSScriptRoot "target\$target\release\downloader.exe")
+    Sign-CleanDockFile (Join-Path $PSScriptRoot "target\$target\release\web_installer.exe")
+}
+
 # ── Package release files ────────────────────────────────────────────────────
 
 if ($Package) {
@@ -228,6 +255,12 @@ if ($Package) {
     # Embed installation engine into custom Rust installer
     Write-Host "Creating custom graphical installer..." -ForegroundColor Cyan
 
+    # Sign the embedded Inno engine before wrapping it. Do not sign the
+    # outer wrapper: Authenticode appends data after its final CDSETUP1 marker.
+    Sign-CleanDockFile $setup
+    if ($null -ne $signingCertificate) {
+        Write-Host "Outer graphical setup remains unsigned to preserve its payload marker." -ForegroundColor Yellow
+    }
     $engine = [IO.File]::ReadAllBytes($setup)
 
     Copy-Item `

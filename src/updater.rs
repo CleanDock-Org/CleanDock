@@ -69,23 +69,25 @@ fn get_small(c: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
     );
     Ok(bytes)
 }
-fn release_version(rel: &serde_json::Value) -> Result<(&str, &str, semver::Version)> {
-    ensure!(
-        !rel["draft"].as_bool().unwrap_or(false) && !rel["prerelease"].as_bool().unwrap_or(false),
-        "No stable release available"
-    );
+fn release_version_for_channel(rel: &serde_json::Value, beta: bool) -> Result<(&str, &str, semver::Version)> {
+    ensure!(rel["draft"].as_bool() == Some(false), "Draft release");
+    let prerelease = rel["prerelease"].as_bool().context("Missing release type")?;
+    ensure!(!prerelease || beta, "No stable release available");
     let tag = rel["tag_name"].as_str().context("Release missing tag")?;
     let version = tag.strip_prefix('v').unwrap_or(tag);
     let parsed = semver::Version::parse(version)?;
-    ensure!(
-        parsed.pre.is_empty() && parsed.build.is_empty(),
-        "Expected a stable version tag"
-    );
+    ensure!(parsed.build.is_empty() && prerelease == !parsed.pre.is_empty(), "Invalid release version");
+    ensure!(tag.len() <= 100, "Version tag too long");
     Ok((tag, version, parsed))
 }
-
+fn release_version(rel: &serde_json::Value) -> Result<(&str, &str, semver::Version)> {
+    release_version_for_channel(rel, false)
+}
 fn parse_release(rel: &serde_json::Value) -> Result<Release> {
-    let (tag, version, _) = release_version(rel)?;
+    parse_release_for_channel(rel, false)
+}
+fn parse_release_for_channel(rel: &serde_json::Value, beta: bool) -> Result<Release> {
+    let (tag, version, _) = release_version_for_channel(rel, beta)?;
     let setup_name = format!("CleanDock-Setup-{version}.exe");
     let assets = rel["assets"].as_array().context("Release missing assets")?;
     let asset = assets
@@ -162,6 +164,33 @@ pub fn check() -> Status {
             }
         }
     }
+}
+
+/// Opt-in preview channel. Stable releases remain eligible; never downgrade
+/// or execute a draft, invalid tag, or a release lacking verified assets.
+#[allow(dead_code)] // shared with the stable-only downloader binary
+pub fn check_beta() -> Status {
+    if REPO.is_empty() { return Status::Unconfigured; }
+    let result = (|| -> Result<Status> {
+        ensure!(valid_repo(REPO), "GitHub repository not configured");
+        let installed = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
+        let json: serde_json::Value = serde_json::from_slice(&get_small(&client()?,
+            &format!("https://api.github.com/repos/{REPO}/releases?per_page=20"))?)?;
+        let rows = json.as_array().context("Invalid release list")?;
+        let mut candidates = Vec::new();
+        for row in rows.iter().take(20) {
+            if let Ok((_, _, version)) = release_version_for_channel(row, true) {
+                if version > installed { candidates.push((version,row)); }
+            }
+        }
+        candidates.sort_by(|a,b| b.0.cmp(&a.0));
+        if let Some((_,row)) = candidates.first() {
+            // Fail closed if the newest candidate is incomplete rather than
+            // silently offering an older installer.
+            Ok(Status::Available(parse_release_for_channel(row,true)?))
+        } else { Ok(Status::Current) }
+    })();
+    match result { Ok(status) => status, Err(e) => Status::Failed(format!("Preview update check failed: {e:#}")) }
 }
 
 fn expected_hash(sums: &str, name: &str) -> Result<String> {
@@ -352,6 +381,16 @@ mod tests {
     }
 
     #[test]
+    fn preview_requires_opt_in_and_matching_public_tag() {
+        let beta = serde_json::json!({"tag_name":"v1.2.4-beta.1","draft":false,"prerelease":true,
+            "assets":[{"name":"CleanDock-Setup-1.2.4-beta.1.exe","size":100},{"name":"SHA256SUMS.txt"}]});
+        assert!(parse_release(&beta).is_err());
+        assert!(parse_release_for_channel(&beta,true).is_ok());
+        let mut draft = beta.clone(); draft["draft"] = true.into();
+        assert!(parse_release_for_channel(&draft,true).is_err());
+    }
+
+    #[test]
     fn checksum_requires_exact_unique_filename() {
         let h = "a".repeat(64);
         assert_eq!(
@@ -364,7 +403,7 @@ mod tests {
     }
     #[test]
     fn release_requires_matching_installer_and_sums() {
-        let mut r = serde_json::json!({"tag_name":"v1.2.3","assets":[
+        let mut r = serde_json::json!({"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":[
             {"name":"CleanDock-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}
         ]});
         assert_eq!(parse_release(&r).unwrap().version, "1.2.3");
