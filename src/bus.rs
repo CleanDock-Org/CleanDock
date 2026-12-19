@@ -20,6 +20,13 @@
 //!
 //! Caveat: the cache tap is itself a receiver. `Sender::receiver_count()`
 //! therefore includes it; use [`Bus::listeners`] for "is anyone actually listening".
+
+// Most of the richer API (subscriptions, filtering, cached state, stats) is not
+// called by the rest of the app yet, and everything else in this module only
+// exists to support it, so rustc flags the whole chain as dead code. Remove this
+// once the UI starts using `Bus::subscription*`.
+#![allow(dead_code)]
+
 use crate::types::*;
 use std::{
     collections::VecDeque,

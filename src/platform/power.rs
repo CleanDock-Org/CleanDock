@@ -1,4 +1,4 @@
-//! Read-only power status. Initial and periodic snapshots survive missed notifications,
+//! Power status and explicit Windows power actions. Initial and periodic snapshots survive missed notifications,
 //! Explorer restarts, resume, and subscription timing.
 use crate::{bus::Event, types::PowerState};
 use std::time::Duration;
@@ -96,6 +96,14 @@ pub fn spawn(tx: Sender<Event>) {
 mod tests {
     use super::*;
     #[test]
+    fn power_actions_present_each_requested_option() {
+        assert_eq!(
+            PowerAction::ALL.map(PowerAction::label),
+            ["Lock", "Sleep", "Shut down", "Restart", "Sign out"]
+        );
+    }
+
+    #[test]
     fn unknown_is_not_charging_or_no_battery() {
         let s = decode(SYSTEM_POWER_STATUS {
             BatteryFlag: 255,
@@ -129,5 +137,181 @@ mod tests {
         });
         assert_eq!(s.percent, Some(72));
         assert!(s.charging);
+    }
+}
+
+// System actions are separate from status polling. No operation is triggered
+// until the user explicitly chooses a power menu entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerAction {
+    Lock,
+    Sleep,
+    Shutdown,
+    Restart,
+    SignOut,
+}
+
+impl PowerAction {
+    pub const ALL: [Self; 5] = [
+        Self::Lock,
+        Self::Sleep,
+        Self::Shutdown,
+        Self::Restart,
+        Self::SignOut,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lock => "Lock",
+            Self::Sleep => "Sleep",
+            Self::Shutdown => "Shut down",
+            Self::Restart => "Restart",
+            Self::SignOut => "Sign out",
+        }
+    }
+
+    /// Request a graceful Windows session/power transition. Never use force
+    /// flags: Windows and other apps retain their normal save/cancel behavior.
+    pub fn execute(self) -> anyhow::Result<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use windows::Win32::System::Shutdown::{
+            ExitWindowsEx, LockWorkStation, EWX_LOGOFF, EWX_POWEROFF, EWX_REBOOT,
+            SHTDN_REASON_FLAG_PLANNED,
+        };
+
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        anyhow::ensure!(
+            BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok(),
+            "A power action is already in progress."
+        );
+        struct BusyGuard;
+        impl Drop for BusyGuard {
+            fn drop(&mut self) {
+                BUSY.store(false, Ordering::Release);
+            }
+        }
+        let _busy = BusyGuard;
+        unsafe {
+            match self {
+                Self::Lock => {
+                    LockWorkStation()?;
+                    Ok(())
+                }
+                Self::SignOut => {
+                    ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_FLAG_PLANNED)?;
+                    Ok(())
+                }
+                Self::Sleep => with_shutdown_privilege(|| {
+                    if SetSuspendState(0, 0, 0) == 0 {
+                        anyhow::bail!(
+                            "Windows could not enter sleep: {}",
+                            windows::core::Error::from_win32()
+                        )
+                    } else {
+                        Ok(())
+                    }
+                }),
+                Self::Shutdown | Self::Restart => with_shutdown_privilege(|| {
+                    let flags = if self == Self::Shutdown {
+                        EWX_POWEROFF
+                    } else {
+                        EWX_REBOOT
+                    };
+                    ExitWindowsEx(flags, SHTDN_REASON_FLAG_PLANNED)?;
+                    Ok(())
+                }),
+            }
+        }
+    }
+}
+
+// SetSuspendState uses Win32 BOOLEAN (one byte), not BOOL (four bytes).
+// Link to the documented Windows power API without relying on a wrapper's
+// BOOLEAN conversion; all three false values request ordinary sleep.
+#[link(name = "PowrProf")]
+extern "system" {
+    fn SetSuspendState(hibernate: u8, force_critical: u8, disable_wake_event: u8) -> u8;
+}
+
+/// Temporarily enable only the shutdown privilege already assigned to the
+/// current user. Restore its original state and close the handle on every path.
+fn with_shutdown_privilege(f: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+    use windows::{
+        core::w,
+        Win32::{
+            Foundation::{CloseHandle, GetLastError, ERROR_NOT_ALL_ASSIGNED, HANDLE, LUID},
+            Security::{
+                AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES,
+                SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+            },
+            System::Threading::{GetCurrentProcess, OpenProcessToken},
+        },
+    };
+
+    struct Token(HANDLE);
+    impl Drop for Token {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+    struct Restore<'a> {
+        token: &'a Token,
+        previous: TOKEN_PRIVILEGES,
+    }
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = AdjustTokenPrivileges(
+                    self.token.0,
+                    false,
+                    Some(&self.previous),
+                    0,
+                    None,
+                    None,
+                );
+            }
+        }
+    }
+
+    unsafe {
+        let mut handle = HANDLE::default();
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            &mut handle,
+        )?;
+        let token = Token(handle);
+        let mut luid = LUID::default();
+        LookupPrivilegeValueW(None, w!("SeShutdownPrivilege"), &mut luid)?;
+        let requested = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES {
+                Luid: luid,
+                Attributes: SE_PRIVILEGE_ENABLED,
+            }],
+        };
+        let mut previous = TOKEN_PRIVILEGES::default();
+        let mut returned = 0;
+        AdjustTokenPrivileges(
+            token.0,
+            false,
+            Some(&requested),
+            std::mem::size_of::<TOKEN_PRIVILEGES>() as u32,
+            Some(&mut previous),
+            Some(&mut returned),
+        )?;
+        let assigned = GetLastError() != ERROR_NOT_ALL_ASSIGNED;
+        let _restore = Restore {
+            token: &token,
+            previous,
+        };
+        anyhow::ensure!(
+            assigned,
+            "Windows has not granted this account the shutdown privilege."
+        );
+        f()
     }
 }

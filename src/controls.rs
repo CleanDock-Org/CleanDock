@@ -138,6 +138,7 @@ pub enum Command {
         args: String,
     },
     LauncherRefresh,
+    PowerMenu,
     SearchFiles {
         query: String,
         refresh: bool,
@@ -397,6 +398,7 @@ enum Icon {
     Battery,
     Captions,
     Chevron,
+    Power,
 }
 
 /// `steps + 1` points along an arc starting at `start` radians.
@@ -504,6 +506,10 @@ fn glyph(p: &Painter, c: Pos2, icon: Icon, color: Color32) {
         Icon::Captions => {
             p.rect_stroke(Rect::from_center_size(c, vec2(22.0, 16.0)), 3.0, s);
             text(p, c, Align2::CENTER_CENTER, "CC", 9.0, color);
+        }
+        Icon::Power => {
+            p.add(Shape::line(arc(c, 8.0, -0.95, 5.04, 24), s));
+            line(vec2(0.0, -10.0), vec2(0.0, -1.5));
         }
         Icon::Chevron => {
             line(vec2(-3.0, -5.0), vec2(3.0, 0.0));
@@ -3106,7 +3112,7 @@ pub fn launcher(
     let show_apps = view.kind != SearchKind::Files;
     let show_files = view.kind != SearchKind::Apps;
 
-    let mut footer = scroll_body(&mut ui, bounds, 36.0, "launcher-scroll-v4", |ui| {
+    let mut footer = scroll_body(&mut ui, bounds, 46.0, "launcher-scroll-v4", |ui| {
         if let Some(n) = notice {
             msg(ui, p, n);
         }
@@ -3146,14 +3152,27 @@ pub fn launcher(
     }
 
     footer.separator();
-    footer.horizontal_wrapped(|ui| {
+    launcher_footer(&mut footer, p, out);
+}
+
+fn launcher_footer(ui: &mut Ui, p: Palette, out: &mut Vec<Command>) -> Rect {
+    ui.horizontal(|ui| {
         if ui.small_button("Settings").clicked() {
             out.push(Command::Settings);
         }
         if ui.small_button("Windows settings").clicked() {
             out.push(Command::Uri(uri::SETTINGS));
         }
-    });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(34.0, 32.0), Sense::hover());
+            if tiny_button(ui, r, p, "launcher-power", Icon::Power, "Power options") {
+                out.push(Command::PowerMenu);
+            }
+            r
+        })
+        .inner
+    })
+    .inner
 }
 
 // ---------------------------------------------------------------------------
@@ -3323,6 +3342,41 @@ mod tests {
         };
         frame(vec![Event::PointerMoved(position), button(true)]);
         frame(vec![button(false)]);
+    }
+
+    #[test]
+    fn launcher_power_button_is_click_only_in_both_themes() {
+        for light in [false, true] {
+            let ctx = Context::default();
+            let mut commands = Vec::new();
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(418.0, 80.0));
+            let frame = |events: Vec<Event>, commands: &mut Vec<Command>| {
+                let mut button = Rect::NOTHING;
+                let _ = ctx.run(
+                    RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default()
+                            .frame(Frame::none())
+                            .show(ctx, |ui| {
+                                button = launcher_footer(ui, Palette::new(light), commands);
+                            });
+                    },
+                );
+                button
+            };
+            let r = frame(vec![], &mut commands);
+            assert!(commands.is_empty());
+            frame(vec![Event::PointerMoved(r.center())], &mut commands);
+            assert!(commands.is_empty());
+            click(r.center(), |events| {
+                frame(events, &mut commands);
+            });
+            assert!(matches!(commands.as_slice(), [Command::PowerMenu]));
+        }
     }
 
     fn simulate_quick(ctx: &Context, events: Vec<Event>, commands: &mut Vec<Command>, light: bool) {

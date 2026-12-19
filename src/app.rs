@@ -1723,6 +1723,7 @@ impl DockApp {
                 }
             }
             Control::LauncherRefresh => self.refresh_launcher(),
+            Control::PowerMenu => self.show_power_menu(ctx),
             Control::SearchFiles { query, refresh } => {
                 let query = query.trim().to_owned();
                 if !refresh
@@ -1902,7 +1903,7 @@ impl DockApp {
                     }
                 }
             }
-            Action::ContextItem(i) => self.item_menu(i),
+            Action::ContextItem(i) => self.item_menu(i, ctx.pixels_per_point()),
             Action::ContextDock => self.dock_menu(ctx),
             Action::ToggleQuick => {
                 if self.quick_open && self.page == Page::Quick {
@@ -1995,7 +1996,63 @@ impl DockApp {
         }
     }
 
-    fn item_menu(&mut self, i: usize) {
+    fn show_power_menu(&mut self, ctx: &Context) {
+        use menu::Glyph;
+        use platform::power::PowerAction;
+
+        let entries: Vec<_> = PowerAction::ALL
+            .into_iter()
+            .map(|action| {
+                let glyph = match action {
+                    PowerAction::Lock => Glyph::Lock,
+                    PowerAction::Sleep => Glyph::Sleep,
+                    PowerAction::Shutdown => Glyph::Power,
+                    PowerAction::Restart => Glyph::Restart,
+                    PowerAction::SignOut => Glyph::SignOut,
+                };
+                (action.label().to_owned(), action, glyph)
+            })
+            .collect();
+        platform::clickaway::set_active(false);
+        let choice = menu::modern_popup(self.hwnd, &entries, self.light, ctx.pixels_per_point());
+        let Some(action) = choice else {
+            platform::clickaway::set_active(self.quick_open);
+            return;
+        };
+        self.save_preferences();
+        self.close_panel();
+        // Power transitions may block (sleep can return only after resume).
+        // Keep the dock responsive and surface denied actions to the user.
+        let tx = self.bus_tx.clone();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            if let Err(err) = action.execute() {
+                let message = format!("{} failed: {err}", action.label());
+                let _ = tx.send(Event::Notice(message.clone()));
+                repaint.request_repaint();
+                // The launcher is now closed. Report an explicit failure even
+                // if the user doesn't immediately reopen a dock panel.
+                use windows::{
+                    core::{w, PCWSTR},
+                    Win32::UI::WindowsAndMessaging::{
+                        MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
+                    },
+                };
+                let message = platform::wide(&message);
+                unsafe {
+                    let _ = MessageBoxW(
+                        None,
+                        PCWSTR(message.as_ptr()),
+                        w!("CleanDock power options"),
+                        MB_OK | MB_ICONWARNING | MB_SETFOREGROUND,
+                    );
+                }
+            }
+        });
+    }
+
+    fn item_menu(&mut self, i: usize, scale: f32) {
+        use menu::Glyph;
         let Some(it) = self.items.get(i) else { return };
         let (path, args, pinned, key, name) = (
             it.path.clone(),
@@ -2005,15 +2062,16 @@ impl DockApp {
             it.name.clone(),
         );
         let wins = it.windows.clone();
-        let mut e: Vec<(String, ItemMenu)> = vec![];
+        let mut e: Vec<(String, ItemMenu, Glyph)> = vec![];
         for w in wins.iter().take(8) {
             e.push((
                 w.title.chars().take(52).collect(),
                 ItemMenu::Activate(w.hwnd),
+                Glyph::Window,
             ));
         }
         if !wins.is_empty() {
-            e.push(("-".into(), ItemMenu::None));
+            e.push(("-".into(), ItemMenu::None, Glyph::Separator));
         }
         e.push((
             if wins.is_empty() {
@@ -2022,8 +2080,13 @@ impl DockApp {
                 "New window".into()
             },
             ItemMenu::Launch,
+            Glyph::Open,
         ));
-        e.push(("Run as administrator…".into(), ItemMenu::LaunchElevated));
+        e.push((
+            "Run as administrator…".into(),
+            ItemMenu::LaunchElevated,
+            Glyph::Shield,
+        ));
         e.push((
             if pinned {
                 "Unpin from dock".into()
@@ -2031,12 +2094,17 @@ impl DockApp {
                 "Pin to dock".into()
             },
             ItemMenu::TogglePin,
+            if pinned { Glyph::Unpin } else { Glyph::Pin },
         ));
-        e.push(("-".into(), ItemMenu::None));
-        e.push(("Show in folder".into(), ItemMenu::ShowInFolder));
-        e.push(("Properties".into(), ItemMenu::Properties));
+        e.push(("-".into(), ItemMenu::None, Glyph::Separator));
+        e.push((
+            "Show in folder".into(),
+            ItemMenu::ShowInFolder,
+            Glyph::Folder,
+        ));
+        e.push(("Properties".into(), ItemMenu::Properties, Glyph::Info));
         if !wins.is_empty() {
-            e.push(("-".into(), ItemMenu::None));
+            e.push(("-".into(), ItemMenu::None, Glyph::Separator));
             e.push((
                 if wins.len() > 1 {
                     "Close all windows".into()
@@ -2044,9 +2112,14 @@ impl DockApp {
                     "Close window".into()
                 },
                 ItemMenu::CloseAll,
+                Glyph::Close,
             ));
         }
-        match menu::popup(self.hwnd, &e) {
+        self.previews.dismiss();
+        platform::clickaway::set_active(false);
+        let choice = menu::modern_popup(self.hwnd, &e, self.light, scale);
+        platform::clickaway::set_active(self.quick_open);
+        match choice {
             Some(ItemMenu::Activate(h)) => shell::activate(h),
             Some(ItemMenu::Launch) => {
                 let _ = launcher::launch(&path, &args);

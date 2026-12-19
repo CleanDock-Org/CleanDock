@@ -1,20 +1,20 @@
 param([Parameter(Position=0)][string]$Version = 'patch')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-function Git-Checked {
+function Invoke-GitChecked {
     & git @args
     if ($LASTEXITCODE -ne 0) { throw "git failed: $args" }
 }
-$branch = Git-Checked branch --show-current
+$branch = Invoke-GitChecked branch --show-current
 if ($branch -ne 'main') { throw 'Run releases from main.' }
-Git-Checked fetch origin main --tags
-Git-Checked merge-base --is-ancestor origin/main HEAD
+Invoke-GitChecked fetch origin main --tags
+Invoke-GitChecked merge-base --is-ancestor origin/main HEAD
 $pattern = '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"'
 $manifest = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Cargo.toml'))
 $m = [regex]::Match($manifest, $pattern)
 if (-not $m.Success) { throw 'Stable Cargo version not found.' }
 $base = [version]$m.Groups[1].Value
-foreach ($tag in (Git-Checked tag --list 'v*')) {
+foreach ($tag in (Invoke-GitChecked tag --list 'v*')) {
     if ($tag -match '^v(\d+\.\d+\.\d+)$') {
         $candidate = [version]$Matches[1]
         if ($candidate -gt $base) { $base = $candidate }
@@ -43,13 +43,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Cargo check failed. No release pushed.' }
 & cargo fmt --all
 if ($LASTEXITCODE -ne 0) { throw 'Formatting failed.' }
 # Stage tracked changes and the release helper; new source files must be staged by the developer.
-Git-Checked add -u
-Git-Checked add -- release.ps1 .gitignore
-Git-Checked status --short
-$untracked = @(Git-Checked ls-files --others --exclude-standard)
+Invoke-GitChecked add -u
+Invoke-GitChecked add -- release.ps1 .gitignore
+Invoke-GitChecked status --short
+$untracked = @(Invoke-GitChecked ls-files --others --exclude-standard)
 if ($untracked.Count -gt 0) { throw 'Untracked files remain. Stage intended source files or ignore them, then retry with the desired version.' }
-Git-Checked commit -m "Release $tag"
-Git-Checked tag -a $tag -m "CleanDock $tag"
-Git-Checked push --atomic origin 'HEAD:refs/heads/main' "refs/tags/$tag"
+Invoke-GitChecked commit -m "Release $tag"
+Invoke-GitChecked tag -a $tag -m "CleanDock $tag"
+Invoke-GitChecked push --atomic origin 'HEAD:refs/heads/main' "refs/tags/$tag"
 Write-Host "Pushed $tag. GitHub Actions will build and publish the release." -ForegroundColor Green
 Write-Host 'https://github.com/Aidenthebest6789/CleanDock/actions'

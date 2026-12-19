@@ -1,177 +1,477 @@
-# CleanDock 0.5.1
+# CleanDock
 
-A user-space Windows 11 dock in Rust, with a distinct, macOS-inspired floating application shelf and a custom control center. It can coexist with Explorer's taskbar or use a reversible replacement mode.
+A modern, macOS-inspired dock and control center for **Windows 11**, built with Rust and egui. CleanDock brings application launching, live window previews, media controls, system settings and a customizable floating dock together in one place.
 
-## What's new in 0.5.1
+Use it alongside the Windows taskbar or enable reversible **Replacement mode** for a cleaner desktop.
 
-- Compact rendering uses a dock-sized native surface rather than a monitor-sized transparent window, expanding for the open panel or an active drag. Appearance → Compact rendering can restore the full-monitor compatibility mode.
-- Coalesced window events, deduplicated snapshots, cached process lookups during enumeration, and idle animation settling reduce unnecessary work.
-- CleanDock Settings is a permanent built-in pinned tile, also available through launcher search. The launcher button uses a four-pane Windows logo.
-- A missing public stable release now produces a clearer update-check message.
+**[Download CleanDock for Windows](https://github.com/Aidenthebest6789/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe)** · [All releases](https://github.com/Aidenthebest6789/CleanDock/releases) · [Report an issue](https://github.com/Aidenthebest6789/CleanDock/issues)
 
-Windows hardware testing is still required, especially for monitor DPI transitions, native resize/drag behavior and actual GPU/frame-rate measurements.
+## Features
 
-## Build and run on Windows
+- **Customizable dock:** pin apps, see running windows, reorder icons, move the dock, adjust icon size, dock height, icon spacing, hover magnification and opacity independently, and choose light, dark or Windows theme.
+- **Live window previews:** hover over a running app to preview its windows. Click a thumbnail to switch to that window, or use its red close button to close only that window.
+- **Searchable app launcher:** find installed applications, Windows system items such as Recycle Bin and This PC, files and folders. Pin or unpin applications directly from search.
+- **Control center:** access Wi-Fi, Bluetooth, audio, brightness, battery information, clock and media playback controls. Open Windows notifications from the status area.
+- **Now playing:** see the current song or video's title, artist, playback artwork when provided by the player, and previous, play/pause and next controls.
+- **Integrated settings:** a separate settings window with System, Appearance and Updates in a sidebar, animated transitions and macOS-inspired window controls.
+- **Startup and replacement:** launch at user sign-in, restore the selected dock mode and use the physical Windows key to toggle CleanDock's launcher in Replacement mode.
+- **Automatic update checks:** check the public GitHub release feed at launch and every two minutes when enabled.
+- **Performance-conscious rendering:** compact native rendering surfaces, event-driven system updates, cached icons and artwork, and native DWM thumbnails rather than continuous screen capture.
 
-1. Install the current stable Rust toolchain and **Visual Studio Build Tools** with the Desktop development with C++ workload and Windows SDK.
-2. Extract this ZIP to a separate directory or copy its source into your existing CleanDock Git project (keep your own `.git` folder).
-3. From the project root in PowerShell:
+## Installation
 
-   ```powershell
-   rustup default stable
-   rustup target add x86_64-pc-windows-msvc
-   cargo test --locked --target x86_64-pc-windows-msvc
-   cargo run --locked --release --bin cleandock --target x86_64-pc-windows-msvc
-   ```
+### Requirements
 
-For a standalone release binary, use `cargo build --locked --release --bin cleandock --target x86_64-pc-windows-msvc`. The result is `target\x86_64-pc-windows-msvc\release\cleandock.exe`. The release build has no console window. This archive contains **source code**, not a prebuilt installer or executable.
+- Windows 11, version 21H2 (build 22000) or later.
+- A 64-bit Windows PC. Published builds target x86-64.
+- Internet access for the online installer and update checker.
+- Administrator rights are not normally required.
 
-## Build installer, downloader and uninstaller
+### Recommended: install with the web installer
 
-Install **Inno Setup 6** from https://jrsoftware.org/isinfo.php as well as the Rust and Windows C++ tools above. Then run:
+1. [Download CleanDock-Web-Installer.exe](https://github.com/Aidenthebest6789/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe).
+2. Open the downloaded file. The online installer checks GitHub for the newest stable version.
+3. Select **Download & install**, wait for verification, and confirm **Install CleanDock** when setup opens.
+4. Open CleanDock from the Windows Start menu if it does not launch automatically.
+
+The main download link always points to the `CleanDock-Web-Installer.exe` asset in the latest public release. You do not need to update the link when publishing a new version, provided that the asset keeps the same name.
+
+For an offline installation, open [All releases](https://github.com/Aidenthebest6789/CleanDock/releases) and download the versioned `CleanDock-Setup-<version>.exe` asset instead.
+
+The default installation directory is:
+
+```text
+%LOCALAPPDATA%\Programs\CleanDock
+```
+
+Existing pinned apps, dock layout and preferences are preserved during upgrades.
+
+The distributed installers are unsigned unless a separate signing workflow is configured. Verify the source of the download and its SHA-256 checksum before running an installer.
+
+### Portable version
+
+Download `cleandock-v<version>-x86_64-pc-windows-msvc.zip` from the release assets, extract it to a permanent directory and open `cleandock.exe`.
+
+Do not run the portable app directly from inside the ZIP. If you enable startup, keep the executable in a stable location so the logon task can find it. The in-app updater uses the installer-based upgrade path; download the newer portable ZIP separately if you want to remain portable.
+
+## Getting started
+
+1. Click the pinned **CleanDock Settings** icon, or open the control center and select its settings gear.
+2. Open **System** and choose a taskbar mode:
+   - **Floating:** keep the Windows taskbar and use CleanDock alongside it.
+   - **Replacement:** hide the Windows taskbar and use CleanDock instead.
+3. Enable **Launch when I sign in** if you want CleanDock to start automatically.
+4. In Replacement mode, keep **Prevent native taskbar edge reveal** and **Windows key opens CleanDock launcher** enabled for the intended replacement experience.
+5. Open **Appearance** to personalize the dock. Your changes are saved automatically.
+
+### Launch at sign-in
+
+CleanDock uses a per-user Windows Task Scheduler logon task with no intentional delay, instead of relying solely on the older registry Run entry. The task is designed to work on battery power without elevation. Existing enabled Run entries are migrated when possible.
+
+When Replacement mode is saved, CleanDock retries taskbar replacement once Explorer becomes available instead of discarding your preference during early startup.
+
+Windows applications with interactive desktop UIs cannot display before you sign in. Actual startup timing depends on Windows, Explorer and system load; the native taskbar may appear briefly.
+
+To stop CleanDock from opening at sign-in, turn off **Launch when I sign in** in the System settings.
+
+## Dock and launcher controls
+
+| Action | Result |
+| --- | --- |
+| Click the Windows logo | Open or close CleanDock's app and file launcher |
+| Press the physical Windows key in Replacement mode | Toggle the CleanDock launcher when Windows-key remapping is enabled |
+| Click an app that is not running | Launch the app |
+| Click an app with one window | Activate it, or minimize it if it is already active |
+| Click an app with multiple windows | Open its window picker |
+| Hover over a running app | Show live window previews; single-window previews depend on the tooltip setting |
+| Click a window preview | Activate that specific window |
+| Click the red × in a preview's top-right corner | Request that specific window to close normally |
+| Middle-click an app | Launch another instance, if the application supports it |
+| Right-click an app | Open its context menu with applicable launch, window and pin actions |
+| Drag an executable or shortcut onto the dock | Pin the app |
+| Drag a pinned icon | Reorder it, or drag it off the dock to unpin |
+| Drag the dock grip or empty dock surface | Reposition the dock |
+| Scroll over a crowded dock | Browse additional icons |
+| Click the status cluster | Open CleanDock's control center |
+| Right-click the status cluster | Open Windows notifications |
+| Right-click empty dock space | Access settings, taskbar options, native Windows features, startup, updates and Quit |
+
+When a preview close button is clicked, the application receives a normal window-close request. The app may ask you to save unsaved work. CleanDock does not forcibly terminate it.
+
+### Searching for apps and files
+
+Open the launcher, type a search and choose **All**, **Apps** or **Files**. Click a result or press Enter to open the best match.
+
+- Applications are discovered through Windows AppsFolder, per-user and shared Start Menu/Desktop shortcuts, and registered Win32 App Paths.
+- System entries include Recycle Bin, File Explorer, This PC, Control Panel and Network.
+- App icons are extracted from the Windows Shell where available; a neutral icon is used if extraction fails.
+- Choose **Pin** or **Unpin** beside an application to manage its dock shortcut.
+- Choose **Location** next to a file to open its location in File Explorer.
+- **Refresh** rebuilds the application list and can refresh file search results.
+
+File search indexes names and paths in the current user's Desktop, Documents, Downloads, Pictures, Music and Videos. It does not read file contents. The bounded index skips hidden/system files and nested reparse-point directories, and supports exact absolute local paths.
+
+CleanDock cannot guarantee discovery of every portable executable or application hidden from Windows' registered application sources. Use file search for a known executable or drag it onto the dock manually.
+
+### Control center
+
+| Control | What it does |
+| --- | --- |
+| Wi-Fi | View nearby networks, connection state and saved profiles; connect, disconnect or forget supported networks |
+| Bluetooth | View paired or discoverable devices, request pairing/removal and toggle radio state when permitted |
+| Volume | Adjust the real default audio endpoint and mute/unmute |
+| Sound output | View available devices and open Windows sound settings when necessary |
+| Brightness | Adjust compatible displays supported by Windows' brightness provider |
+| Battery | View percentage, charging state, battery saver and remaining time or battery health when reported |
+| Media | View song/video information and thumbnail artwork; skip, play or pause the active media session |
+| Accessibility, airplane mode, night light | Open available controls and relevant native Windows settings |
+
+Radio access, network information, pairing, brightness and battery health depend on hardware, drivers and Windows permissions. External monitors may require their own brightness controls. Windows may ask for Wi-Fi location consent or Bluetooth pairing confirmation. Media artwork depends on what Spotify, browsers or other media applications expose through Windows' media-session API.
+
+## Settings
+
+### System
+
+- Floating or Replacement mode.
+- Prevent native taskbar edge reveal.
+- Reserve a bottom work-area strip (optional).
+- Windows-key launcher remapping.
+- Launch when I sign in.
+- Restore taskbar, refresh system status and quit CleanDock.
+
+### Appearance
+
+- Follow Windows, Light or Dark theme.
+- Dock height, icon size and icon spacing.
+- Hover zoom and dock opacity.
+- Smooth animations and compact rendering.
+- Running application visibility, app-name tooltips and clock.
+- Display selection, reset dock position and reset appearance.
+
+Dock height and icon size have separate controls. The minimum dock height follows the icon dimensions so the icons cannot be clipped by an undersized dock. Use **Compact dock (minimum fit)** for the smallest supported height with your current icon size.
+
+### Updates
+
+- View the installed version.
+- Enable or disable automatic update checks.
+- Check GitHub for a newer stable release.
+- Download and install an available update.
+
+## Replacement mode and recovery
+
+CleanDock enables Windows' native auto-hide state through the AppBar API. With edge suppression enabled, a visibility guard attempts to keep Explorer's primary and secondary taskbar windows hidden using DWM cloaking or reversible hide operations.
+
+The app does **not** replace the Windows shell, kill Explorer, install a driver, or permanently change undocumented taskbar configuration. Suppression and keyboard remapping are best-effort and depend on Windows compatibility.
+
+- Native taskbar state and owned visibility changes are recorded before modification.
+- Switching to Floating mode or quitting CleanDock restores the original taskbar state.
+- A separate watchdog helps recover taskbar visibility after an unexpected process exit.
+- If you explicitly turn off native auto-hide in Windows Settings, CleanDock relinquishes Replacement mode.
+- The optional bottom-strip reservation changes usable work area only when appropriate. It is off by default to avoid a full-width wallpaper band.
+
+If the native taskbar does not return, open **CleanDock Settings → System → Restore taskbar** or quit CleanDock. If needed, run the following for an installed copy after quitting the app:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\CleanDock\cleandock.exe" --restore-taskbar
+```
+
+For a portable installation, run `cleandock.exe --restore-taskbar` using its actual path. If Explorer is unresponsive, restart Windows Explorer through Task Manager and retry.
+
+The Windows-key hook consumes standalone left/right Windows-key taps in the supported replacement configuration and replays key combinations on a best-effort basis. Protected/elevated foreground apps, secure desktops, remote sessions and third-party keyboard remappers can affect its behavior. Turn off the remapping setting if you prefer the native Windows Start menu.
+
+## Software updates
+
+CleanDock checks for updates on startup and approximately every two minutes when automatic checks are enabled. An available release remains listed until you act on it or check again.
+
+1. Open **CleanDock Settings → Updates**.
+2. Choose **Check for updates** if needed.
+3. When a newer version is available, select **Download & install**.
+4. Confirm through the custom installer. CleanDock cooperatively shuts down, restores the taskbar as needed and the installer replaces the app and relaunches it.
+
+Automatic checking is not the same as unattended installation: the current in-app update flow requires user confirmation.
+
+Only public, stable GitHub releases with a newer version are eligible. Downloads are validated against the exact installer filename, declared size, SHA-256 checksum and GitHub asset digest when available. The HTTPS download is restricted to supported GitHub endpoints.
+
+No GitHub access token is required for the public release feed. Checksums validate integrity against the configured repository; they are not a substitute for Authenticode signatures.
+
+## Uninstall
+
+Use **Windows Settings → Apps → Installed apps → CleanDock → Uninstall**, or the **Uninstall CleanDock** Start menu shortcut.
+
+The installed uninstaller requests a cooperative shutdown, restores the Windows taskbar, removes the startup registration, installed files and shortcuts, and offers to remove saved settings. Recovery failures are reported instead of blindly removing files.
+
+For the portable version, disable startup, restore the taskbar and quit CleanDock before deleting the extracted application directory.
+
+Settings and pins are stored in:
+
+```text
+%APPDATA%\CleanDock\settings.toml
+```
+
+The same folder contains taskbar recovery journals and the startup-task registration marker. Do not delete recovery journals while the native taskbar is hidden.
+
+---
+
+## Developer guide
+
+### Prerequisites
+
+Install:
+
+- [Rust](https://rustup.rs/) using the current stable MSVC toolchain.
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++** and the Windows SDK.
+- [Git](https://git-scm.com/) for repository and release operations.
+- [Inno Setup 6](https://jrsoftware.org/isdl.php) for packaging installers.
+
+Clone the source:
+
+```powershell
+git clone https://github.com/Aidenthebest6789/CleanDock.git
+cd CleanDock
+rustup default stable
+rustup target add x86_64-pc-windows-msvc
+rustup component add rustfmt
+```
+
+If you already have a CleanDock checkout, apply changed source files to that checkout instead. Preserve your existing `.git` directory.
+
+### Development and testing
+
+From the project root:
+
+```powershell
+cargo fmt --all
+cargo check --locked --all-targets --target x86_64-pc-windows-msvc
+cargo test --locked --target x86_64-pc-windows-msvc
+cargo run
+```
+
+For an optimized build:
+
+```powershell
+cargo run --release --locked --target x86_64-pc-windows-msvc
+```
+
+To build the main executable without launching it:
+
+```powershell
+cargo build --locked --release --bin cleandock --target x86_64-pc-windows-msvc
+```
+
+The optimized executable is written to:
+
+```text
+target\x86_64-pc-windows-msvc\release\cleandock.exe
+```
+
+The release build hides the console window. You can also run `.\build.ps1 -Run` to test, build and launch the optimized app using the project's build script.
+
+### Build Windows installers
 
 ```powershell
 .\build.ps1 -Package
 ```
 
-The build uses `Aidenthebest6789/CleanDock` (from the original project's Git origin) unless an explicit `-Repo owner/repository`, the release CI environment, or a GitHub origin in your checkout overrides it. The repository must be public for the unauthenticated online downloader and update checker to work. To run a local development build without packaging, use `.\build.ps1 -Run`.
+The build script detects Inno Setup in the user's local Programs folder, the standard Program Files locations or PATH. It installs the required Rust target, runs tests, builds the application and three installer executables, compiles the Inno Setup installation engine, embeds that engine into the custom installer, and generates the portable ZIP and checksums.
 
-`dist\` contains:
+The finished downloads are in the project root's **`dist\`** directory.
 
-- **CleanDock-Downloader.exe** — lightweight-in-purpose graphical online installer; discovers the latest stable GitHub release, displays its version and download size, verifies SHA-256, and opens the setup wizard. It is a Rust/egui desktop executable, not a web page.
-- **CleanDock-Setup-0.5.1.exe** — offline branded wizard with per-user install directory, optional startup and desktop shortcut, Start menu entry, and launch-on-finish. It preserves pins and layout.
-- **cleandock-v0.5.1-x86_64-pc-windows-msvc.zip** — portable binary for users who prefer to extract it, also compatible with the legacy 0.4.x updater.
-- **SHA256SUMS.txt** — exact asset names and SHA-256 hashes.
+| File | Purpose |
+| --- | --- |
+| `CleanDock-Setup-<version>.exe` | Custom graphical offline installer with embedded Inno Setup engine |
+| `CleanDock-Downloader.exe` | Graphical online downloader and installer launcher |
+| `CleanDock-Web-Installer.exe` | Rust-based graphical web installer that obtains the latest stable setup |
+| `cleandock-v<version>-x86_64-pc-windows-msvc.zip` | Portable Windows x64 application |
+| `SHA256SUMS.txt` | SHA-256 hashes for the four distributed assets |
 
-Setup registers an uninstaller in Windows Settings → Apps → Installed apps and provides a Start menu Uninstall CleanDock shortcut. The uninstaller requests a cooperative shutdown and waits for confirmed taskbar recovery; it does not terminate Explorer or force-kill processes. It removes installed application files, shortcuts, startup registration and the installed-app entry. Users may choose whether to remove saved pins and preferences; recovery journals are not blindly deleted. A 0.4.x dock must be quit manually before upgrading if it does not respond to the new maintenance event. Setup aborts before replacing files if recovery fails.
-
-### Build and publish without local Windows compilation
-
-1. Push the project's updated source, including the hidden `.github/workflows/release.yml` folder and the `installer/verify-package.ps1` script, to your GitHub repository's default branch.
-2. Open [Actions](https://github.com/Aidenthebest6789/CleanDock/actions) → **Build Windows installer and release** → **Run workflow**.
-3. Leave **Publish to GitHub Releases** unchecked for a build-only run. The Windows runner builds and tests the app, compiles Inno Setup, checks the executable files and checksums, and uploads an artifact named `CleanDock-Windows-0.5.1`. Download that ZIP from the finished run's Artifacts section. It contains the actual setup and downloader EXEs, the portable app ZIP and checksums. No local Rust or Inno Setup installation is needed for this route. The artifact lasts 30 days.
-4. To publish, check **Publish to GitHub Releases** when running the workflow on the default branch. It uses the stable Cargo.toml version, creates a matching tag if absent, verifies that the tag resolves to the built commit, then publishes the release with all assets. Alternatively, a pushed version tag automatically triggers the same publication.
-
-For a subsequent release, update both Cargo.toml and Cargo.lock (e.g. 0.5.1 → 0.5.2), commit and push the project changes, then run the workflow with Publish enabled. Or push a matching tag:
+All packages use the public release repository `Aidenthebest6789/CleanDock` by default. The script can also infer the GitHub repository from the current Git origin or accept an explicit override:
 
 ```powershell
-git tag v0.5.2
-git push origin v0.5.2
+.\build.ps1 -Package -Repo owner/repository
 ```
 
-Use the tag corresponding to the version actually in your project. The packaging job has read-only repository access; the separate publishing job has only the required contents-write access. Releases are created after all artifacts have passed validation, and the CLI uploads the assets before making the draft public. Existing releases are never silently replaced; if a failed upload leaves a draft, inspect it before retrying. Publish only after reviewing changes. Manual publication is restricted to the default branch.
+The repository value is embedded into the compiled update checker and downloaders. The current packaged web installer is the Rust executable; the older PowerShell bootstrap source remains in the installer directory.
 
-The build artifact's files are verified for PE signatures and expected architecture (the setup launcher may be 32-bit while installing the x64 app), exact filenames and SHA-256. This does not replace a real Windows installation/upgrade test or code signing. If your repository is private, the unauthenticated updater and web installer cannot access its releases.
-
-### Small standalone web installer
-
-`CleanDock-WebInstaller.exe` is an optional small online installer, separate from the full egui `CleanDock-Downloader.exe` compiled by release CI. It fetches the latest published version from the original public GitHub repository and opens the versioned setup only after size and SHA-256 verification, comparing the GitHub asset digest when available. It uses the built-in Windows PowerShell 5.1 and WinForms runtime to display progress and does not request administrator permissions or change PowerShell execution policy. It will report a missing release if the repository has not been published yet.
-
-Its auditable source is `installer/web-bootstrap.rs` and `installer/web-bootstrap.ps1`. To compile the lightweight native launcher with the Rust MSVC target and bundled LLVM linker, even on a non-Windows host:
+After packaging, the release verification script can check the expected asset names, executable format and checksums:
 
 ```powershell
-rustc --edition 2021 --target x86_64-pc-windows-msvc -C panic=abort -C opt-level=s -C lto=fat -C codegen-units=1 -C linker=rust-lld -C link-arg=/NODEFAULTLIB -C link-arg=/SUBSYSTEM:WINDOWS -C link-arg=/ENTRY:mainCRTStartup -C link-arg=/MANIFEST:EMBED "-C" "link-arg=/MANIFESTUAC:level='asInvoker' uiAccess='false'" -C strip=symbols installer/web-bootstrap.rs -o CleanDock-WebInstaller.exe
+$version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+.\installer\verify-package.ps1 -Directory dist -Version $version
 ```
 
-The standalone launcher embeds the PowerShell source as a command, encoded only to preserve quoting. It does not extract or execute anything other than the verified setup, and the script source is available for inspection. A Windows runtime has not been available for end-to-end testing this bootstrap. The main installer still requires Inno Setup on the Windows CI runner. Neither is Authenticode signed.
+### Add an icon to Windows executables (optional)
 
-### In-app updates
+The project already includes a multi-resolution Windows icon at `installer/cleandock.ico`. To embed it in the web installer and other Rust executables, add the resource build dependency from the project root:
 
-Open **CleanDock settings → Updates**, or right-click the dock and choose **Check for updates**. Automatic checks run at startup and periodically (six-hour interval), unless disabled. Manual checks can run at any time. Only strictly newer stable releases are offered. Select Download & install to download the exact versioned setup EXE. The updater checks the exact release checksum and GitHub's asset digest when present, validates the expected size, restricts downloads to HTTPS GitHub endpoints, and displays progress or errors. The install wizard requires user confirmation; updates do not install silently or elevate CleanDock. Checksums verify integrity against the configured repository, not independent publisher identity. No GitHub token is required or stored for public releases. Private repositories are not supported.
+```powershell
+cargo add winresource --build
+```
 
-## Controls
+Create `build.rs` beside `Cargo.toml`:
 
-- Click the dock’s four-dot button to open CleanDock’s searchable app and file launcher. Choose All, Apps or Files, search by name or path and press Enter, or click a result. Apps are imported from the installed Windows AppsFolder and Start Menu shortcuts; Pin/Unpin adds or removes them directly from the dock. Use Location to reveal files in Explorer. This button no longer invokes the Windows Start menu. In Replacement mode, a solo left or right Windows-key press/release also opens or closes the launcher. In Floating mode the Windows key behaves normally. Windows-key combinations are replayed to Windows on a best-effort basis.
-- Click a pinned/running application to launch, activate, minimize or cycle its windows. Middle-click launches another instance.
-- Right-click an application for windows, pin/unpin, properties, show in folder, close window or **Run as administrator**.
-- Hold the small grip at the top center or empty dock glass and drag to move the entire dock; the position is clamped to the selected monitor, remembered, and resettable in Appearance. Flyouts follow the dock and flip to fit the screen.
-- Drag an executable or shortcut onto the shelf to pin. Reorder pinned apps by dragging; drag off the shelf to unpin. Scroll over the shelf when there are more icons than can fit.
-- Click the system status cluster for CleanDock Control center. The gear opens **CleanDock settings**; the footer button opens the actual **Windows Settings** app.
-- Right-click empty dock space for CleanDock settings, Windows taskbar settings, native Windows Search, Task View, Notifications and Quick Settings.
-- The Appearance tab controls theme, icon size, magnification, opacity, animations, running apps, tooltips, clock and display. Icon size and zoom update the rendered dock without resizing the native window. The settings panel stays anchored; work-area changes are applied once edits settle.
-- In Control center, click the Wi-Fi or Bluetooth arrow for a built-in device/network panel; the main tile toggles the radio when its state is known. The back button returns to Control center. Wi-Fi supports nearby networks, saved profiles, connection/disconnection and forgetting. Bluetooth supports finding, pairing and removing devices. Sound and display arrows open in-app controls. Device lists and search results scroll inside fixed headers and footers, and long device names are fitted instead of overflowing.
-- File search indexes the current user’s Desktop, Documents, Downloads, Pictures, Music and Videos on demand, matching names and paths rather than file contents. It skips hidden/system entries and nested reparse points, limits a scan to about six seconds and 60,000 entries, caches results in memory briefly, and supports exact absolute local paths. This is not a full-drive or Windows Search content index. The native Start menu’s private pin layout is not imported; CleanDock retains its own dock pins.
+```rust
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=installer/cleandock.ico");
 
-The following previews were rendered directly from the control center, launcher, connectivity panels and preferences UI source using **example data**, not readings from a connected Windows machine.
+    if std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() == "windows" {
+        winresource::WindowsResource::new()
+            .set_icon("installer/cleandock.ico")
+            .compile()
+            .expect("Could not embed the CleanDock icon");
+    }
+}
+```
 
-![Control center preview](docs/control-center-preview.png)
-![App settings preview](docs/preferences-preview.png)
-![Updates tab example (mock release)](docs/updates-preview.png)
-![Application launcher preview](docs/launcher-preview.png)
-![App and file search preview](docs/launcher-search-preview.png)
-![Wi-Fi preview](docs/wifi-preview.png)
-![Bluetooth preview](docs/bluetooth-preview.png)
+Run `cargo check` to update the lockfile and verify the resource build, then run `.\build.ps1 -Package`. The newly compiled executables should contain the Windows icon. The resource compiler is part of the Windows SDK installed with the Visual Studio C++ Build Tools.
 
-## Replacement and Windows integration
+Commit the new build script, updated Cargo.toml and Cargo.lock with the next release. Build the icon into the executable before packaging so the generated SHA-256 checksums remain correct.
 
-In **CleanDock settings → Taskbar & system**, choose **Replacement**. CleanDock uses Windows' documented AppBar API to enable the native taskbar's auto-hide state. By default, no work-area strip is reserved (the earlier default could leave a full-width band of wallpaper visible). Existing settings from schema v2 are migrated with reservation disabled once. Optionally enable Reserve bottom strip to reserve work area when the dock is at the bottom. The **Prevent native taskbar edge reveal** checkbox is enabled by default in Replacement mode: CleanDock attempts to cloak the verified primary and secondary Explorer taskbar windows through DWM, falling back to journaled visibility hiding where needed and rechecks their visibility on shell show events and periodically. Uncheck it to allow ordinary auto-hide edge reveal. The **Windows key opens CleanDock launcher** checkbox is enabled by default in Replacement mode. Turn it off to keep native Start without changing dock placement.
+### Publish a release automatically
 
-- The keyboard hook is installed only in Replacement mode with the checkbox enabled, and removed when switching to Floating, restoring the taskbar, or exiting. It defers a standalone physical Windows-key down and consumes the matching release to toggle CleanDock without invoking native Start. For a chord, it replays the Windows-key down and the other key through SendInput. This requires live compatibility testing; protected input and shortcut policies can prevent replay. Elevated or uninspectable foreground processes fail open to native input. No keystrokes are recorded and the hook does not require administrator rights.
-- With edge suppression on, CleanDock attempts to keep the native taskbar windows hidden instead of simply letting Windows auto-hide them. This is a reversible, best-effort compatibility feature: Explorer owns the shell, and a Windows update, policy, Explorer restart or shell animation can still briefly show a native surface. There is no documented third-party API guaranteeing permanent suppression of the shell edge. CleanDock does not kill Explorer, disable the real tray process or replace the Windows shell.
-- Turning off auto-hide from native Windows taskbar settings returns CleanDock to Floating mode. Follow Windows theme also works.
-- Windows does not provide a public extension point that makes its entire built-in Taskbar Settings page configure a third-party dock. Dock-specific settings live in CleanDock.
-- The previous auto-hide state and identities of each explicitly hidden or cloaked native taskbar window are journaled **before** modification, restored when exiting or switching modes, and recoverable by a separate watchdog process if the main process is killed. The visibility record includes process creation time, PID and window handle to avoid restoring stale handles across Explorer restarts. Journals survive a machine failure; only taskbar windows changed by CleanDock are restored.
-- Recover manually if needed: close CleanDock, then run `cleandock.exe --restore-taskbar`. Alternatively, disable auto-hide in Windows Settings → Personalization → Taskbar while CleanDock is running to return to Floating mode. If Explorer has stopped responding, restart Explorer through Task Manager and retry restoration.
-- If the original taskbar was already set to auto-hide, recovery preserves that original preference.
-- Explorer restart and monitor changes invalidate the reserved-space registration; the active display is checked periodically.
+Run the following from the **main** branch after reviewing and testing your changes:
 
-## Actual system integrations
+```powershell
+git status --short
+git add .
+git diff --cached --stat
+.\release.ps1 patch
+```
 
-| Feature | Implementation |
-|---|---|
-| Initial state | UI event receiver is subscribed before workers start; periodic snapshots repair missed and stale updates |
-| Battery | GetSystemPowerStatus plus WinRT PowerManager fallback; percentage, actual charging, plugged-in/idle, full, remaining time, battery saver, absent versus unknown |
-| Battery health | Aggregate WinRT battery report; full-charge/design capacity, if provided by hardware |
-| Audio | Core Audio default render endpoint; actual volume, mute, device name; endpoint re-resolved on change/refresh; in-app sound panel listing outputs; Windows Sound settings for output switching |
-| Wi-Fi | WLAN current connection SSID/signal and Network List Manager connectivity; native WLAN scans and connection/disconnection; saved profiles, open/WPA2/WPA3 personal profile creation and explicit profile removal; WinRT radio toggle if allowed |
-| Bluetooth | WinRT radio state, paired and discoverable classic/LE devices and connection status; pairing/removal via Windows DeviceInformation; user-triggered radio toggle |
-| Brightness | Windows WMI monitor brightness provider via a hidden, non-elevated Windows PowerShell worker; writes coalesced and only on slider interaction |
-| Accessibility, airplane mode, night light | In-app detail pages with available actions and explicit links to protected Windows controls; these are not simulated on/off toggles |
-| Live captions | Native Windows 11 Win+Ctrl+L shortcut |
-| Windows Settings | Official ms-settings URIs |
-| Launcher | Merged Shell AppsFolder and Start Menu shortcuts, app/file search and inline pin/unpin; shell launches without opening native Start |
-| Windows key | Replacement-only WH_KEYBOARD_LL with short-lived Windows-key tap/chord state, standalone tap consumption, dedicated message thread and best-effort SendInput chord replay |
-| Appearance | Restrained light/dark palettes, Segoe UI where available, real app icons, fixed native canvas, stable flyout anchors, animated magnification, click-through regions and draggable clamped position; rendered opacity without full-canvas DWM blur |
-| Taskbar state | ABM_GETSTATE/ABM_SETSTATE, per-window visibility recovery journal, verified Explorer primary and secondary taskbar cloak attempt / visibility fallback, WinEvent and periodic rechecks, watchdog and a separate AppBar work-area host |
-| Preferences | Validated, atomic per-user TOML; backward-compatible migration from v1 and v2 |
-| Startup | Per-user HKCU Run registration |
-| Updates | Stable GitHub release checks, manual Updates tab, on-demand download progress and SHA-256 verification, setup-mediated installation and cooperative taskbar recovery |
-| Installer | Branded per-user Inno Setup wizard, Start menu shortcuts and registered uninstaller with optional preference removal |
+Review the list of staged changes before running the release script. Do not commit credentials, local build artifacts or unrelated files.
 
-**Hardware and policy limitations:** Display brightness is available only when Windows exposes a compatible WMI provider, usually a built-in panel; external monitors may require their own controls. Newer Windows builds may restrict WLAN connection details based on location policy. Wi-Fi location consent may be required, and enterprise authentication and other unsupported security configurations must use Windows Settings. New Wi-Fi passwords are not stored in CleanDock settings; Windows manages the saved WLAN profile. Bluetooth access, discovery, pairing and radio controls may be denied by hardware/policy. Pairing can require a Windows confirmation, while reconnecting/disconnecting an already-paired device is managed by Windows or its device driver. CleanDock provides explicit Windows Settings fallbacks instead of pretending a change succeeded. Default sound output selection, protected native widgets, the real notification area and OS-owned toggles remain Windows surfaces. No undocumented tray injection or private taskbar pin formats are used.
+The existing release script:
 
-## Permissions
+1. Fetches remote tags and checks that your local branch includes the remote main branch.
+2. Chooses the next version using Cargo.toml and existing stable version tags.
+3. Updates Cargo.toml and refreshes Cargo.lock through Cargo.
+4. Checks and formats the source.
+5. Creates the release commit and annotated version tag.
+6. Pushes the commit and tag to GitHub atomically.
 
-CleanDock is not required to run elevated. The installer and startup registration are per-user. The app reads system state and uses documented user-mode APIs. Windows radio access is requested from a user action, not continuously. The mouse hook exists only while a control panel is open and is removed on dismissal; it is used only for click-away detection. The separate Windows-key hook is limited to Replacement mode with the remapping setting enabled. It tracks whether a Windows key is held and momentarily handles the chord key to replay it; it does not log, persist, or transmit typed text or passwords. If you choose **Run as administrator** from a specific app's menu, Windows UAC authorizes that app separately; CleanDock itself does not acquire administrator rights. No service, driver, persistent elevated task or security-setting bypass is installed.
+There is no need to manually edit Cargo.toml, run a separate Cargo release command, or upload the five release assets yourself. Select the bump type as needed:
 
-Preferences and the taskbar recovery file live in `%APPDATA%\CleanDock`. The pinned-app settings from v0.1 are migrated in place.
+```powershell
+.\release.ps1 patch
+# OR:
+.\release.ps1 minor
+# OR:
+.\release.ps1 major
+```
 
-## Validation and developer workflow
+You may also supply an explicit stable version greater than the current manifest version and latest stable tag, for example `.\release.ps1 0.6.0` when that version is new.
 
-- Windows MSVC target type-check completed successfully in the build workspace, including test targets.
-- Forty-three portable model, migration, geometry, visibility-journal identity and gating, Windows-key classifier, search ranking, release parsing/checksum and headless egui button/render tests were executed using the actual source modules on the build host.
-- The Windows CI workflow runs format, check and test commands for future changes. A Windows runtime/hardware and signed installer were not available in the build workspace; use [WINDOWS-TEST-CHECKLIST.md](WINDOWS-TEST-CHECKLIST.md) before shipping.
-- Local builds default to the verified original GitHub origin. Use `.\build.ps1 -Repo owner/repository` for a different repository; release CI embeds its actual repository.
-- The original release helper remains available via `cargo run --bin release` in your Git project. Review and commit your changes before pushing a release tag.
+After the push, [GitHub Actions](https://github.com/Aidenthebest6789/CleanDock/actions) builds and tests the tagged source, packages Windows executables, verifies checksums, uploads the build artifact and publishes the stable release with all five files.
 
-### Key modules
+Wait until the workflow succeeds and the [release](https://github.com/Aidenthebest6789/CleanDock/releases) is public before testing the update checker. Existing releases are not silently overwritten.
 
-- `src/app.rs`: dock model, responsive geometry, actions and app integration.
-- `src/controls.rs`: Control center, custom launcher, in-app Wi-Fi/Bluetooth and other detail pages, preferences, real action dispatch and headless UI tests.
-- `src/geometry.rs`: fixed viewport design and popup positioning regression tests.
-- `src/platform/win_key.rs`, `src/win_key_state.rs`: scoped Windows-key hook, best-effort shortcut replay and portable tap classifier tests.
-- `src/settings.rs`: preferences, defaults, migration and atomic persistence.
-- `src/platform/taskbar.rs`, `appbar.rs`: reversible Windows replacement mode and work-area reservation.
-- `src/platform/taskbar_visibility.rs`, `src/taskbar_visibility_state.rs`: optional edge-reveal suppression, verified Explorer window identity, atomic visibility journal and crash recovery.
-- `src/file_search.rs`, `src/platform/file_search.rs`: bounded asynchronous local filename/path search and ranking.
-- `src/updater.rs`, `src/update_state.rs`, `src/bin/downloader.rs`: release feed, verified setup download, update state and standalone online installer.
-- `src/platform/maintenance.rs`, `installer/cleandock.iss`: cooperative shutdown, safe taskbar recovery, setup and uninstall.
-- `src/platform/launcher.rs`, `wifi.rs`, `bluetooth.rs`, `power.rs`, `battery.rs`, `audio.rs`, `net.rs`, `radios.rs`, `brightness.rs`: system control backends.
+### Build or publish using GitHub Actions
 
-### Windows-key compatibility
+If you do not need to create a release locally:
 
-The remap uses documented [low-level keyboard hooks](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc) and [SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput). Windows input-integrity and foreground-focus policies, secure desktops, remote sessions, third-party remappers and OEM keyboard firmware may affect the result. Test the real key and launcher search focus on Windows; if automatic foreground focus is declined, click the launcher search field. There is no registry scancode remap or system-wide policy change.
+1. Push the intended source to GitHub, including both workflow files under `.github/workflows/` and the installer scripts.
+2. Open **Actions → Build Windows installer and release → Run workflow**.
+3. Leave **Publish to GitHub Releases** unchecked for a build-only run.
+4. Download the **`CleanDock-Windows-<version>`** artifact from the successful workflow. It is retained for 30 days.
 
-### Edge-suppression compatibility
+To publish manually through Actions, select the default branch and enable **Publish to GitHub Releases**. The workflow validates a stable Cargo version and exact source commit, creates or verifies the matching tag and publishes the verified assets. A pushed matching version tag also triggers publication.
 
-The guard attempts [DWM window cloaking](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute) and uses [AppBar state](https://learn.microsoft.com/en-us/windows/win32/shell/abm-setstate), [ShowWindowAsync](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showwindowasync), and the existing [WinEvent monitor](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook). It recognizes Explorer taskbar window classes, which are implementation details rather than a guaranteed shell replacement contract. It does not intercept mouse movement, block clicks at the screen edge, modify private taskbar registry data, or terminate Explorer. Test on the target Windows build and all configured displays before shipping.
+The separate **Windows checks** workflow verifies formatting, checks all Cargo targets and runs Windows-target tests on main and pull requests.
+
+## Troubleshooting
+
+### CleanDock does not start when I sign in
+
+- Open the installed app and enable **System → Launch when I sign in**.
+- Confirm Replacement mode is selected if you want to use it instead of the Windows taskbar.
+- If necessary, turn startup off and back on to refresh the task registration.
+- Check **Task Scheduler → Task Scheduler Library** for the CleanDock logon task.
+
+In PowerShell, you can inspect the task for your user account:
+
+```powershell
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+Get-ScheduledTask -TaskName "CleanDock-Logon-$sid"
+```
+
+If Windows rejects registration, verify that Task Scheduler is available and that account policy permits per-user tasks. Enterprise-managed PCs may restrict this feature.
+
+### Release has no matching Windows installer
+
+The release tag, Cargo version and installer filename must match exactly. For example, a release tagged `v0.5.12` requires `CleanDock-Setup-0.5.12.exe` and a corresponding `SHA256SUMS.txt`.
+
+Do not rename an old setup executable to match a new version: rebuild the intended version so the binary, filename and checksum agree.
+
+Inspect the latest publicly published release:
+
+```powershell
+$r = Invoke-RestMethod "https://api.github.com/repos/Aidenthebest6789/CleanDock/releases/latest"
+$r.tag_name
+$r.assets | Select-Object name
+```
+
+GitHub's automatically generated source-code ZIP and TAR files are not the Windows installer assets. A release must be public, non-draft and not a prerelease for the updater to discover it.
+
+### Inno Setup cannot be located
+
+Install Inno Setup 6. If it is already installed under your user account, check:
+
+```powershell
+Test-Path "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+```
+
+Then rerun `.\build.ps1 -Package`. The current build script searches that location automatically. A custom installation path may need to be added to PATH.
+
+### Cargo is waiting for a build-directory lock
+
+Another Cargo build, test, check or development session may be running. Let it finish or stop the extra build you started. Then retry the command.
+
+### Icons or app search results are missing
+
+Refresh the CleanDock launcher. Registered applications and shortcuts are discovered through the Windows Shell; unregistered portable apps may need to be pinned manually. Actual icons may be unavailable for certain Shell items.
+
+### Media artwork or controls are missing
+
+Play media in a player or browser that exposes a Windows media session. Some apps do not publish thumbnails or all playback commands, so CleanDock displays a neutral fallback and disables unsupported controls.
+
+### A native taskbar, keyboard shortcut or thumbnail behaves incorrectly
+
+Use Floating mode, disable the relevant replacement option or restore the original taskbar. DWM previews and input hooks depend on Windows' shell and foreground input permissions. Some minimized, protected or hardware-accelerated windows may not produce usable thumbnails.
+
+## Project structure
+
+| File or directory | Responsibility |
+| --- | --- |
+| `src/main.rs` | Application startup, maintenance commands and worker initialization |
+| `src/app.rs` | Dock rendering, layout, actions, settings window integration and update timer |
+| `src/controls.rs` | Launcher, control center, media card, settings UI and UI tests |
+| `src/settings.rs` | Preference defaults, validation, persistence and migration |
+| `src/geometry.rs` | Dock and popup layout geometry |
+| `src/platform/autostart.rs` | Per-user Task Scheduler logon task and legacy startup migration |
+| `src/platform/taskbar.rs`, `appbar.rs`, `taskbar_visibility.rs` | Reversible replacement, work-area reservation and visibility recovery |
+| `src/platform/win_key.rs`, `src/win_key_state.rs` | Windows-key remapping and tap/chord state machine |
+| `src/platform/launcher.rs`, `icons.rs`, `file_search.rs` | Application discovery, real Shell icons and bounded file search |
+| `src/platform/preview.rs` | Live DWM window thumbnails, window selection and close buttons |
+| `src/platform/media.rs` | Media-session events, playback commands and track/video artwork |
+| `src/platform/menu.rs` | Native context menus |
+| `src/platform/theme.rs`, `monitors.rs` | Windows appearance and monitor integration |
+| `src/platform/audio.rs`, `power.rs`, `net.rs`, `wifi.rs`, `bluetooth.rs`, `brightness.rs` | System-control backends |
+| `src/updater.rs`, `src/update_state.rs` | Stable release checks, verified downloads and update state |
+| `src/bin/setup.rs`, `downloader.rs`, `web_installer.rs` | Custom graphical installer and online downloaders |
+| `src/platform/maintenance.rs`, `installer/cleandock.iss` | Safe update, installation and uninstallation |
+| `build.ps1`, `release.ps1` | Local Windows builds, packaging and automated releases |
+| `.github/workflows/` | GitHub Actions validation and publishing |
+
+## Privacy and permissions
+
+CleanDock runs in user space with normal user privileges. It uses native Windows APIs for system integrations, including radio access requested from user actions and best-effort replacement of the visible taskbar. It does not record typed text, passwords or general keyboard input. Windows manages saved Wi-Fi credentials.
+
+File search examines local filenames and paths rather than file contents. The update checker accesses the configured GitHub repository, and the updater does not require a private GitHub token for a public release.
+
+## Validation
+
+Unit tests cover settings migration, search ranking, geometry, Windows-key state, window-preview hit targets, update integrity and several UI/system-state regressions. Passing a build or automated test does not guarantee hardware compatibility.
+
+Use [WINDOWS-TEST-CHECKLIST.md](WINDOWS-TEST-CHECKLIST.md) before publishing, particularly after changes to startup, Explorer replacement, Windows-key shortcuts, monitor DPI, media playback, previews or installation. Test sign-in, application upgrades, exit and uninstall on Windows 11.
+
+For problems, include your CleanDock version, Windows build, steps to reproduce and relevant compiler or application errors in a [GitHub issue](https://github.com/Aidenthebest6789/CleanDock/issues).

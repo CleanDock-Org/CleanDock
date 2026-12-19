@@ -541,3 +541,399 @@ mod tests {
         assert!(OpenGuard::enter().is_some());
     }
 }
+
+// Native positioning, keyboard navigation and dismissal with CleanDock-painted
+// rows instead of the small legacy menu font and system-colored background.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    Separator,
+    Window,
+    Open,
+    Shield,
+    Pin,
+    Unpin,
+    Folder,
+    Info,
+    Close,
+    Lock,
+    Sleep,
+    Power,
+    Restart,
+    SignOut,
+}
+
+impl Glyph {
+    fn code(self) -> &'static str {
+        // Segoe MDL2 Assets is installed on supported Windows 11 systems.
+        match self {
+            Self::Separator => "",
+            Self::Window => "\u{e737}",
+            Self::Open => "\u{e8e5}",
+            Self::Shield => "\u{e7ef}",
+            Self::Pin => "\u{e718}",
+            Self::Unpin => "\u{e77a}",
+            Self::Folder => "\u{e8b7}",
+            Self::Info => "\u{e946}",
+            Self::Close => "\u{e711}",
+            Self::Lock => "\u{e72e}",
+            Self::Sleep => "\u{e708}",
+            Self::Power => "\u{e7e8}",
+            Self::Restart => "\u{e777}",
+            Self::SignOut => "\u{f3b1}",
+        }
+    }
+
+    fn destructive(self) -> bool {
+        matches!(self, Self::Close | Self::Power | Self::Restart | Self::SignOut)
+    }
+}
+
+mod modern {
+    use super::*;
+    use windows::Win32::{
+        Graphics::Gdi::*,
+        UI::{
+            Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED, ODT_MENU},
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        },
+    };
+
+    const SUBCLASS: usize = 0x4344_4d4e;
+    const ROW_TAG: usize = 0x4344_0000;
+
+    struct Style {
+        rows: Vec<(String, Glyph)>,
+        light: bool,
+        scale: f32,
+    }
+
+    fn color(r: u8, g: u8, b: u8) -> COLORREF {
+        COLORREF(r as u32 | ((g as u32) << 8) | ((b as u32) << 16))
+    }
+
+    impl Style {
+        fn px(&self, n: f32) -> i32 {
+            (n * self.scale).round() as i32
+        }
+
+        fn background(&self) -> COLORREF {
+            if self.light {
+                color(250, 250, 252)
+            } else {
+                color(26, 29, 35)
+            }
+        }
+
+        fn selection(&self) -> COLORREF {
+            if self.light {
+                color(222, 234, 249)
+            } else {
+                color(48, 66, 87)
+            }
+        }
+
+        fn text(&self, glyph: Glyph) -> COLORREF {
+            match (self.light, glyph.destructive()) {
+                (true, true) => color(163, 44, 46),
+                (false, true) => color(255, 145, 139),
+                (true, false) => color(24, 28, 36),
+                (false, false) => color(245, 246, 249),
+            }
+        }
+
+        fn divider(&self) -> COLORREF {
+            if self.light {
+                color(218, 223, 231)
+            } else {
+                color(67, 73, 86)
+            }
+        }
+
+        fn row(&self, data: usize) -> Option<&(String, Glyph)> {
+            self.rows.get(data.checked_sub(ROW_TAG + 1)?)
+        }
+    }
+
+    struct Brush(HBRUSH);
+    impl Brush {
+        unsafe fn new(c: COLORREF) -> Self {
+            Self(CreateSolidBrush(c))
+        }
+    }
+    impl Drop for Brush {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe {
+                    let _ = DeleteObject(HGDIOBJ(self.0.0));
+                }
+            }
+        }
+    }
+
+    struct Subclass(HWND);
+    impl Drop for Subclass {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = RemoveWindowSubclass(self.0, Some(proc), SUBCLASS);
+            }
+        }
+    }
+
+    unsafe fn fill(dc: HDC, r: RECT, c: COLORREF) {
+        let brush = Brush::new(c);
+        if !brush.0.0.is_null() {
+            FillRect(dc, &r, brush.0);
+        }
+    }
+
+    unsafe fn rounded(dc: HDC, r: RECT, radius: i32, c: COLORREF) {
+        let brush = Brush::new(c);
+        if !brush.0.0.is_null() {
+            let old_brush = SelectObject(dc, HGDIOBJ(brush.0.0));
+            let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+            let _ = RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
+            SelectObject(dc, old_pen);
+            SelectObject(dc, old_brush);
+        }
+    }
+
+    unsafe fn text(
+        dc: HDC,
+        label: &str,
+        mut r: RECT,
+        fg: COLORREF,
+        face: &str,
+        height: i32,
+        alignment: DRAW_TEXT_FORMAT,
+    ) {
+        let mut lf = LOGFONTW {
+            lfHeight: -height,
+            lfWeight: 400,
+            ..Default::default()
+        };
+        for (dst, src) in lf.lfFaceName.iter_mut().zip(face.encode_utf16()) {
+            *dst = src;
+        }
+        let font = CreateFontIndirectW(&lf);
+        let old_font = if font.0.is_null() {
+            SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT))
+        } else {
+            SelectObject(dc, HGDIOBJ(font.0))
+        };
+        let saved = SaveDC(dc);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, fg);
+        let mut chars: Vec<u16> = label.encode_utf16().collect();
+        DrawTextW(
+            dc,
+            &mut chars,
+            &mut r,
+            alignment | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+        if saved != 0 {
+            let _ = RestoreDC(dc, saved);
+        }
+        SelectObject(dc, old_font);
+        if !font.0.is_null() {
+            let _ = DeleteObject(HGDIOBJ(font.0));
+        }
+    }
+
+    unsafe fn draw(style: &Style, item: &DRAWITEMSTRUCT, label: &str, glyph: Glyph) {
+        let dc = item.hDC;
+        let r = item.rcItem;
+        let px = |n| style.px(n);
+        fill(dc, r, style.background());
+        if glyph == Glyph::Separator {
+            let y = (r.top + r.bottom) / 2;
+            fill(dc, RECT {
+                left: r.left + px(12.0), right: r.right - px(12.0),
+                top: y, bottom: y + px(1.0).max(1),
+            }, style.divider());
+            return;
+        }
+        if item.itemState.0 & ODS_SELECTED.0 != 0 {
+            rounded(dc, RECT {
+                left: r.left + px(4.0), right: r.right - px(4.0),
+                top: r.top + px(2.0), bottom: r.bottom - px(2.0),
+            }, px(12.0), style.selection());
+        }
+        let fg = style.text(glyph);
+        text(dc, glyph.code(), RECT {
+            left: r.left + px(9.0), right: r.left + px(35.0),
+            top: r.top, bottom: r.bottom,
+        }, fg, "Segoe MDL2 Assets", px(16.0), DT_CENTER);
+        text(dc, label, RECT {
+            left: r.left + px(42.0), right: r.right - px(12.0),
+            top: r.top, bottom: r.bottom,
+        }, fg, "Segoe UI", px(14.0), DT_LEFT);
+    }
+
+    unsafe extern "system" fn proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _subclass_id: usize,
+        data: usize,
+    ) -> LRESULT {
+        // Only consume messages belonging to these menu rows. Forward all other
+        // owner-draw controls and normal window messages to the original proc.
+        if data != 0 && wparam.0 == 0 && lparam.0 != 0 {
+            let style = &*(data as *const Style);
+            match message {
+                WM_MEASUREITEM => {
+                    let item = &mut *(lparam.0 as *mut MEASUREITEMSTRUCT);
+                    if item.CtlType == ODT_MENU {
+                        if let Some((_, glyph)) = style.row(item.itemData) {
+                            item.itemWidth = style.px(240.0) as u32;
+                            item.itemHeight = style.px(if *glyph == Glyph::Separator {
+                                10.0
+                            } else {
+                                36.0
+                            }) as u32;
+                            return LRESULT(1);
+                        }
+                    }
+                }
+                WM_DRAWITEM => {
+                    let item = &*(lparam.0 as *const DRAWITEMSTRUCT);
+                    if item.CtlType == ODT_MENU {
+                        if let Some((label, glyph)) = style.row(item.itemData) {
+                            draw(style, item, label, *glyph);
+                            return LRESULT(1);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        DefSubclassProc(hwnd, message, wparam, lparam)
+    }
+
+    pub(super) fn show<T: Clone>(
+        owner: HWND,
+        entries: &[(String, T, Glyph)],
+        light: bool,
+        scale: f32,
+    ) -> Option<Option<T>> {
+        let _open = OpenGuard::enter()?;
+        // Keep the immutable row data, menu and background brush alive until
+        // the modal menu returns and the owner subclass has been removed.
+        let style = Style {
+            rows: entries
+                .iter()
+                .map(|(label, _, glyph)| (label.clone(), *glyph))
+                .collect(),
+            light,
+            scale: if scale.is_finite() {
+                scale.clamp(0.75, 4.0)
+            } else {
+                1.0
+            },
+        };
+        unsafe {
+            let brush = Brush::new(style.background());
+            let menu = OwnedMenu::new()?;
+            if brush.0.0.is_null() {
+                return None;
+            }
+            let info = MENUINFO {
+                cbSize: size_of::<MENUINFO>() as u32,
+                fMask: MIM_BACKGROUND | MIM_STYLE,
+                dwStyle: MNS_NOCHECK,
+                hbrBack: brush.0,
+                ..Default::default()
+            };
+            let _ = SetMenuInfo(menu.0, &info);
+            for (i, (label, _, glyph)) in entries.iter().enumerate() {
+                let mut name = wide(label);
+                let item = MENUITEMINFOW {
+                    cbSize: size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_DATA | MIIM_STRING,
+                    fType: MFT_OWNERDRAW,
+                    fState: if *glyph == Glyph::Separator {
+                        MFS_DISABLED
+                    } else {
+                        MFS_ENABLED
+                    },
+                    wID: (i + 1) as u32,
+                    dwItemData: ROW_TAG + i + 1,
+                    dwTypeData: PWSTR(name.as_mut_ptr()),
+                    ..Default::default()
+                };
+                InsertMenuItemW(menu.0, i as u32, true, &item).ok()?;
+            }
+            if !SetWindowSubclass(owner, Some(proc), SUBCLASS, &style as *const Style as usize)
+                .as_bool()
+            {
+                return None;
+            }
+            let subclass = Subclass(owner);
+            let mut pt = POINT::default();
+            GetCursorPos(&mut pt).ok()?;
+            let _ = SetForegroundWindow(owner);
+            let flags = TPM_BOTTOMALIGN | TPM_CENTERALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_WORKAREA;
+            let id = TrackPopupMenuEx(
+                menu.0, flags.0, pt.x, pt.y - style.px(8.0), owner, None,
+            ).0 as usize;
+            let _ = PostMessageW(owner, WM_NULL, WPARAM(0), LPARAM(0));
+            drop(menu);
+            drop(subclass);
+            Some(super::modern_choice(entries, id))
+        }
+    }
+}
+
+fn modern_choice<T: Clone>(entries: &[(String, T, Glyph)], id: usize) -> Option<T> {
+    id.checked_sub(1)
+        .and_then(|index| entries.get(index))
+        .filter(|(_, _, glyph)| *glyph != Glyph::Separator)
+        .map(|(_, value, _)| value.clone())
+}
+
+#[cfg(test)]
+mod modern_tests {
+    use super::*;
+
+    #[test]
+    fn modern_menu_rejects_cancel_separator_and_invalid_command() {
+        let entries = [
+            ("Open".into(), 1, Glyph::Open),
+            ("-".into(), 2, Glyph::Separator),
+            ("Close".into(), 3, Glyph::Close),
+        ];
+        assert_eq!(modern_choice(&entries, 0), None);
+        assert_eq!(modern_choice(&entries, 1), Some(1));
+        assert_eq!(modern_choice(&entries, 2), None);
+        assert_eq!(modern_choice(&entries, 3), Some(3));
+        assert_eq!(modern_choice(&entries, 4), None);
+    }
+}
+
+/// Keep native fallback behavior if the custom renderer cannot initialize.
+/// A cancelled modern menu does not open a second menu.
+pub fn modern_popup<T: Clone>(
+    owner: HWND,
+    entries: &[(String, T, Glyph)],
+    light: bool,
+    scale: f32,
+) -> Option<T> {
+    match modern::show(owner, entries, light, scale) {
+        Some(choice) => choice,
+        None => {
+            let fallback: Vec<_> = entries
+                .iter()
+                .map(|(name, value, glyph)| {
+                    let label = if *glyph == Glyph::Separator {
+                        "-".into()
+                    } else {
+                        escape_mnemonics(name)
+                    };
+                    (label, value.clone())
+                })
+                .collect();
+            popup(owner, &fallback)
+        }
+    }
+}
