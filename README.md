@@ -1,10 +1,48 @@
+<div align="center">
+
 # CleanDock
 
-A modern, macOS-inspired dock and control center for **Windows 11**, built with Rust and egui. CleanDock brings application launching, live window previews, media controls, system settings and a customizable floating dock together in one place.
+**A modern, macOS-inspired dock for Windows 11.**
 
-Use it alongside the Windows taskbar or enable reversible **Replacement mode** for a cleaner desktop.
+A customizable desktop dock, searchable application launcher, live window previews and integrated system controls — built with Rust and egui.
 
-**[Download CleanDock for Windows](https://github.com/Aidenthebest6789/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe)** · [All releases](https://github.com/Aidenthebest6789/CleanDock/releases) · [Report an issue](https://github.com/Aidenthebest6789/CleanDock/issues)
+[![Website](https://img.shields.io/badge/Website-CleanDock-2563eb?style=for-the-badge)](https://cleandock-web.web.app)
+[![Download](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows)](https://github.com/Aidenthebest6789/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe)
+
+[![Latest release](https://img.shields.io/github/v/release/Aidenthebest6789/CleanDock)](https://github.com/Aidenthebest6789/CleanDock/releases/latest)
+![Platform](https://img.shields.io/badge/Platform-Windows%2011-blue)
+![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange?logo=rust)
+
+[Official website](https://cleandock-web.web.app) · [All releases](https://github.com/Aidenthebest6789/CleanDock/releases) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Aidenthebest6789/CleanDock/issues)
+
+</div>
+
+---
+
+## About CleanDock
+
+CleanDock brings application launching, window management, media playback and everyday system controls together in a single customizable dock. Use it alongside the native Windows taskbar in Floating mode or enable reversible Replacement mode for a cleaner desktop.
+
+## Official website
+
+Visit **[cleandock-web.web.app](https://cleandock-web.web.app)**, the official CleanDock website. Windows downloads and release history are also available directly through GitHub.
+
+## Contents
+
+- [Features](#features)
+- [Installation](#installation)
+- [Getting started](#getting-started)
+- [Dock and launcher controls](#dock-and-launcher-controls)
+- [Settings](#settings)
+- [Replacement mode and recovery](#replacement-mode-and-recovery)
+- [Software updates](#software-updates)
+- [Uninstall](#uninstall)
+- [Developer guide](#developer-guide)
+- [Troubleshooting](#troubleshooting)
+- [Project structure](#project-structure)
+- [Privacy and permissions](#privacy-and-permissions)
+- [Validation](#validation)
+- [Maintaining release notes](#maintaining-release-notes)
 
 ## Features
 
@@ -27,7 +65,9 @@ Use it alongside the Windows taskbar or enable reversible **Replacement mode** f
 - Internet access for the online installer and update checker.
 - Administrator rights are not normally required.
 
-### Recommended: install with the web installer
+### Recommended: web installer
+
+Visit the [official website](https://cleandock-web.web.app) or use the direct GitHub download below.
 
 1. [Download CleanDock-Web-Installer.exe](https://github.com/Aidenthebest6789/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe).
 2. Open the downloaded file. The online installer checks GitHub for the newest stable version.
@@ -127,6 +167,19 @@ CleanDock cannot guarantee discovery of every portable executable or application
 | Accessibility, airplane mode, night light | Open available controls and relevant native Windows settings |
 
 Radio access, network information, pairing, brightness and battery health depend on hardware, drivers and Windows permissions. External monitors may require their own brightness controls. Windows may ask for Wi-Fi location consent or Bluetooth pairing confirmation. Media artwork depends on what Spotify, browsers or other media applications expose through Windows' media-session API.
+
+### Widgets and additional quick controls
+
+The dock's Widgets button opens the native Windows Widgets board. It respects
+the available Windows Widgets preference and can be hidden in CleanDock
+Appearance settings. Windows does not expose an API to embed arbitrary
+Explorer taskbar widgets in CleanDock; their original native content is not
+copied. Quick toggles for Airplane mode and Night light use the Windows
+accessibility provider on demand. The native flyout may appear; if Windows
+does not expose those controls (including localized or unsupported builds),
+right-click the CleanDock tile to open its Windows settings.
+Brightness is hardware-dependent: WMI is used on supported single-display
+systems, and compatible external monitors can use DDC/CI when enabled.
 
 ## Settings
 
@@ -464,6 +517,8 @@ Use Floating mode, disable the relevant replacement option or restore the origin
 
 ## Privacy and permissions
 
+For the project website, visit [cleandock-web.web.app](https://cleandock-web.web.app).
+
 CleanDock runs in user space with normal user privileges. It uses native Windows APIs for system integrations, including radio access requested from user actions and best-effort replacement of the visible taskbar. It does not record typed text, passwords or general keyboard input. Windows manages saved Wi-Fi credentials.
 
 File search examines local filenames and paths rather than file contents. The update checker accesses the configured GitHub repository, and the updater does not require a private GitHub token for a public release.
@@ -495,13 +550,12 @@ git commit -m "Improve CleanDock and update release notes"
 .\release.ps1 patch
 ```
 
-The dock's Widgets button opens the native Windows Widgets board. It respects
-the available Windows Widgets preference and can be hidden in CleanDock
-Appearance settings. Windows does not expose an API to embed arbitrary
-Explorer taskbar widgets in CleanDock; their original native content is not
-copied. Quick toggles for Airplane mode and Night light use the Windows
-accessibility provider on demand. The native flyout may appear; if Windows
-does not expose those controls (including localized or unsupported builds),
-right-click the CleanDock tile to open its Windows settings.
-Brightness is hardware-dependent: WMI is used on supported single-display
-systems, and compatible external monitors can use DDC/CI when enabled.
+---
+
+<div align="center">
+
+**CleanDock — a cleaner Windows desktop.**
+
+[Official website](https://cleandock-web.web.app) · [Download](https://github.com/Aidenthebest6789/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/Aidenthebest6789/CleanDock)
+
+</div>
