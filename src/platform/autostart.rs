@@ -284,6 +284,7 @@ fn plain_path(path: PathBuf) -> PathBuf {
     stripped.unwrap_or(path)
 }
 
+#[cfg(test)]
 fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy()
         .eq_ignore_ascii_case(&b.to_string_lossy())
@@ -471,7 +472,7 @@ pub fn set(on: bool) -> Result<()> {
 /// * A legacy `Run` entry is converted to a logon task (kept until the task
 ///   exists, so an upgrade can never lose startup).
 /// * If startup is enabled but the task was deleted externally, or targets an
-///   executable other than the current install, it is re-registered.
+///   executable that no longer exists, it is re-registered.
 ///
 /// Fresh installations are registered by setup.
 pub fn migrate() -> Result<()> {
@@ -480,12 +481,10 @@ pub fn migrate() -> Result<()> {
         return register();
     }
     if let Some(recorded) = read_marker() {
-        let target = launch_target()?;
-        let same_target = recorded
-            .exe
-            .as_deref()
-            .is_some_and(|exe| same_path(exe, &target));
-        if !same_target || !task_exists(&recorded.task)? {
+        // Keep a recorded target that still exists, so a second copy (for
+        // example a portable ZIP) does not take over the logon task.
+        let target_exists = recorded.exe.as_deref().is_some_and(Path::is_file);
+        if !target_exists || !task_exists(&recorded.task)? {
             register()?;
         }
     }

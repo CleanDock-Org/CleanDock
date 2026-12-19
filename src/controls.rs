@@ -2065,7 +2065,10 @@ fn device_summary() -> Option<&'static Vec<(String, String)>> {
             {
                 use std::os::windows::process::CommandExt;
                 let script = r#"$ErrorActionPreference='Stop'; $c=Get-CimInstance Win32_ComputerSystem; $o=Get-CimInstance Win32_OperatingSystem; $p=Get-CimInstance Win32_Processor | Select-Object -First 1; $g=Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name; $d=Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='"+$env:SystemDrive+"'"); [ordered]@{'Device name'=$c.Name;'Model'=($c.Manufacturer+' '+$c.Model);'Processor'=$p.Name;'Graphics'=($g -join ', ');'Memory'=('{0:N1} GB' -f ($c.TotalPhysicalMemory/1GB));'Windows'=($o.Caption+' (build '+$o.BuildNumber+')');'System type'=$o.OSArchitecture;'System drive'=('{0:N1} GB available of {1:N1} GB' -f ($d.FreeSpace/1GB),($d.Size/1GB))} | ConvertTo-Json -Compress"#;
-                if let Ok(output) = std::process::Command::new("powershell.exe")
+                let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+                let powershell = std::path::PathBuf::from(root)
+                    .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+                if let Ok(output) = std::process::Command::new(powershell)
                     .args(["-NoProfile", "-NonInteractive", "-Command", script])
                     .creation_flags(0x08000000).output() {
                     if output.status.success() {

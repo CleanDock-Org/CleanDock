@@ -156,6 +156,9 @@ fn main() -> anyhow::Result<()> {
     if !logon_start && !safe_mode && !settings_unreadable {
         persist(&settings);
     }
+    let _ = std::thread::Builder::new()
+        .name("cleandock-temp-sweep".into())
+        .spawn(updater::sweep_stale_installers);
     // Start the catalogue and system workers while Explorer initializes.
     // No fixed post-logon delay, nor any administrator-only startup action.
     let migration_tx = bus.sender();

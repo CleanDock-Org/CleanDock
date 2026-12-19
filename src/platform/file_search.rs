@@ -60,6 +60,8 @@ fn index() -> (Vec<FileEntry>, bool) {
     let mut queue: VecDeque<(PathBuf, u8)> = roots.into_iter().map(|p| (p, 0)).collect();
     let mut seen = HashSet::new();
     let mut limited = false;
+    // Folders deeper than the cap are not indexed; this must not end the scan.
+    let mut depth_truncated = false;
     while let Some((folder, depth)) = queue.pop_front() {
         if start.elapsed() > INDEX_TIME || entries.len() >= MAX_FILES {
             limited = true;
@@ -88,7 +90,7 @@ fn index() -> (Vec<FileEntry>, bool) {
             if folder && flags & 0x400 == 0 && depth < 16 {
                 queue.push_back((path.clone(), depth + 1));
             } else if folder && depth >= 16 {
-                limited = true;
+                depth_truncated = true;
             }
             entries.push(FileEntry { name, path, folder });
         }
@@ -96,7 +98,7 @@ fn index() -> (Vec<FileEntry>, bool) {
             break;
         }
     }
-    (entries, limited)
+    (entries, limited || depth_truncated)
 }
 fn exact_path(query: &str) -> Option<FileEntry> {
     let p = Path::new(query.trim().trim_matches('"'));
