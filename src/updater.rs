@@ -69,14 +69,22 @@ fn get_small(c: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
     );
     Ok(bytes)
 }
-fn release_version_for_channel(rel: &serde_json::Value, beta: bool) -> Result<(&str, &str, semver::Version)> {
+fn release_version_for_channel(
+    rel: &serde_json::Value,
+    beta: bool,
+) -> Result<(&str, &str, semver::Version)> {
     ensure!(rel["draft"].as_bool() == Some(false), "Draft release");
-    let prerelease = rel["prerelease"].as_bool().context("Missing release type")?;
+    let prerelease = rel["prerelease"]
+        .as_bool()
+        .context("Missing release type")?;
     ensure!(!prerelease || beta, "No stable release available");
     let tag = rel["tag_name"].as_str().context("Release missing tag")?;
     let version = tag.strip_prefix('v').unwrap_or(tag);
     let parsed = semver::Version::parse(version)?;
-    ensure!(parsed.build.is_empty() && prerelease == !parsed.pre.is_empty(), "Invalid release version");
+    ensure!(
+        parsed.build.is_empty() && prerelease == !parsed.pre.is_empty(),
+        "Invalid release version"
+    );
     ensure!(tag.len() <= 100, "Version tag too long");
     Ok((tag, version, parsed))
 }
@@ -170,27 +178,38 @@ pub fn check() -> Status {
 /// or execute a draft, invalid tag, or a release lacking verified assets.
 #[allow(dead_code)] // shared with the stable-only downloader binary
 pub fn check_beta() -> Status {
-    if REPO.is_empty() { return Status::Unconfigured; }
+    if REPO.is_empty() {
+        return Status::Unconfigured;
+    }
     let result = (|| -> Result<Status> {
         ensure!(valid_repo(REPO), "GitHub repository not configured");
         let installed = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
-        let json: serde_json::Value = serde_json::from_slice(&get_small(&client()?,
-            &format!("https://api.github.com/repos/{REPO}/releases?per_page=20"))?)?;
+        let json: serde_json::Value = serde_json::from_slice(&get_small(
+            &client()?,
+            &format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+        )?)?;
         let rows = json.as_array().context("Invalid release list")?;
         let mut candidates = Vec::new();
         for row in rows.iter().take(20) {
             if let Ok((_, _, version)) = release_version_for_channel(row, true) {
-                if version > installed { candidates.push((version,row)); }
+                if version > installed {
+                    candidates.push((version, row));
+                }
             }
         }
-        candidates.sort_by(|a,b| b.0.cmp(&a.0));
-        if let Some((_,row)) = candidates.first() {
+        candidates.sort_by(|a, b| b.0.cmp(&a.0));
+        if let Some((_, row)) = candidates.first() {
             // Fail closed if the newest candidate is incomplete rather than
             // silently offering an older installer.
-            Ok(Status::Available(parse_release_for_channel(row,true)?))
-        } else { Ok(Status::Current) }
+            Ok(Status::Available(parse_release_for_channel(row, true)?))
+        } else {
+            Ok(Status::Current)
+        }
     })();
-    match result { Ok(status) => status, Err(e) => Status::Failed(format!("Preview update check failed: {e:#}")) }
+    match result {
+        Ok(status) => status,
+        Err(e) => Status::Failed(format!("Preview update check failed: {e:#}")),
+    }
 }
 
 fn expected_hash(sums: &str, name: &str) -> Result<String> {
@@ -385,9 +404,10 @@ mod tests {
         let beta = serde_json::json!({"tag_name":"v1.2.4-beta.1","draft":false,"prerelease":true,
             "assets":[{"name":"CleanDock-Setup-1.2.4-beta.1.exe","size":100},{"name":"SHA256SUMS.txt"}]});
         assert!(parse_release(&beta).is_err());
-        assert!(parse_release_for_channel(&beta,true).is_ok());
-        let mut draft = beta.clone(); draft["draft"] = true.into();
-        assert!(parse_release_for_channel(&draft,true).is_err());
+        assert!(parse_release_for_channel(&beta, true).is_ok());
+        let mut draft = beta.clone();
+        draft["draft"] = true.into();
+        assert!(parse_release_for_channel(&draft, true).is_err());
     }
 
     #[test]
