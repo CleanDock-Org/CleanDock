@@ -107,7 +107,12 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<()> {
             // a resolved executable path for matching names (dock running-window
             // tracking uses the executable path). Packaged apps keep their namespace target.
             let mut start = Vec::new();
-            for id in [&FOLDERID_Programs, &FOLDERID_CommonPrograms] {
+            for id in [
+                &FOLDERID_Programs,
+                &FOLDERID_CommonPrograms,
+                &FOLDERID_Desktop,
+                &FOLDERID_PublicDesktop,
+            ] {
                 if let Ok(p) = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, HANDLE::default()) {
                     if let Ok(s) = p.to_string() {
                         shortcuts(Path::new(&s), &mut start, 0);
@@ -134,7 +139,9 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<()> {
             }
             entries.sort_by_key(|e| e.name.to_lowercase());
             let mut seen = std::collections::HashSet::new();
-            entries.retain(|e| seen.insert(crate::types::key_of(&e.target)));
+            entries.retain(|e| {
+                seen.insert((crate::types::key_of(&e.target), e.args.clone()))
+            });
             let _ = bus.send(Event::Launcher(entries));
         }
         if initialized {

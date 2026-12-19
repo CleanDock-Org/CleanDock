@@ -128,6 +128,7 @@ enum Action {
     ContextItem(usize),
     ContextDock,
     ToggleQuick,
+    Notifications,
     Drag(usize, Pos2),
     DragEnd(usize, Pos2),
     MoveDock(Pos2, bool, bool),
@@ -621,7 +622,7 @@ impl DockApp {
     }
     fn head(&self) -> f32 {
         self.base() * (self.magnification() - 1.0)
-            + 42.0
+            + if self.items.iter().any(|item| item.windows.len() > 1) { 126.0 } else { 42.0 }
             + (self.base() + 9.0 - self.panel_h()).max(0.0)
     }
     fn panel_h(&self) -> f32 {
@@ -870,7 +871,16 @@ impl DockApp {
                 let label = match it.windows.len() {
                     0 => it.name.clone(),
                     1 => it.windows[0].title.clone(),
-                    n => format!("{} — {} windows", it.name, n),
+                    n => {
+                        let mut lines = vec![format!("{} — {} windows", it.name, n)];
+                        lines.extend(it.windows.iter().take(4).map(|w| {
+                            format!("• {}", w.title.chars().take(48).collect::<String>())
+                        }));
+                        if n > 4 {
+                            lines.push(format!("+ {} more", n - 4));
+                        }
+                        lines.join("\n")
+                    }
                 };
                 tooltip = Some((l.rect, label));
             }
@@ -998,6 +1008,9 @@ impl DockApp {
         if sr.clicked() {
             actions.push(Action::ToggleQuick);
         }
+        if sr.secondary_clicked() {
+            actions.push(Action::Notifications);
+        }
         let cy = lay.status.center().y;
         draw_wifi(
             &p,
@@ -1044,7 +1057,7 @@ impl DockApp {
         if !self.quick_open {
             let (b, detail) = controls::battery_label(&self.power);
             sr.on_hover_text(format!(
-                "{} · {}\n{}\nClick to open Control center",
+                "{} · {}\n{}\nClick to open Control center · Right-click for notifications",
                 b,
                 detail,
                 if self.audio.available {
@@ -1118,7 +1131,11 @@ impl DockApp {
         border: Color32,
         screen: Rect,
     ) -> Rect {
-        let text: String = text.chars().take(60).collect();
+        let text = text
+            .lines()
+            .map(|line| line.chars().take(60).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
         let g = p.layout_no_wrap(text, FontId::proportional(13.0), fg);
         let size = g.size() + vec2(20.0, 10.0);
         let cy = if anchor.top() - size.y - 4. < screen.top() {
@@ -1797,6 +1814,10 @@ impl DockApp {
                 }
             }
             Action::Control(cmd) => self.control(cmd, ctx),
+            Action::Notifications => {
+                self.close_panel();
+                let _ = shell::shortcut(&[0x5b, 0x4e]);
+            }
             Action::Start => self.toggle_launcher(),
             Action::SettingsApp => {
                 self.open_panel(true);
