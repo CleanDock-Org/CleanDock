@@ -102,6 +102,13 @@ impl IconShape {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum DockStyle {
+    #[default]
+    Modern,
+    Classic,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PinnedApp {
     pub name: String,
@@ -134,6 +141,11 @@ pub struct Settings {
     pub dock_y: f32,
     pub theme: Theme,
     pub opacity: u8,
+    pub liquid_glass: bool,
+    pub dock_style: DockStyle,
+    pub classic_reflections: bool,
+    pub launch_bounce: bool,
+    pub live_previews: bool,
     pub reserve_space: bool,
     // Legacy preference retained for on-disk compatibility. Mode now controls routing.
     pub remap_windows_key: bool,
@@ -192,6 +204,11 @@ impl Default for Settings {
             dock_y: DEFAULT_DOCK_Y,
             theme: Theme::System,
             opacity: DEFAULT_OPACITY,
+            liquid_glass: false,
+            dock_style: DockStyle::Modern,
+            classic_reflections: true,
+            launch_bounce: true,
+            live_previews: true,
             reserve_space: false,
             remap_windows_key: true,
             hide_native_taskbar: true,
@@ -392,6 +409,13 @@ fn salvage(user: toml::Table) -> (Settings, Vec<String>) {
 }
 
 impl Settings {
+    pub fn effective_glass(&self) -> bool {
+        self.dock_style == DockStyle::Modern && self.liquid_glass
+    }
+    pub fn effective_roundness(&self) -> u8 {
+        if self.dock_style == DockStyle::Classic { 12 } else { self.dock_roundness }
+    }
+
     pub fn edge_suppression_enabled(&self) -> bool {
         self.mode == Mode::Replacement && self.hide_native_taskbar
     }

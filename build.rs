@@ -20,6 +20,17 @@ fn main() {
     std::fs::write(out_dir.join("cleandock-startmenu.ico"), bytes)
         .expect("Could not embed Start menu icon");
 
+    let settings_icon = "installer/CleanDock-SettingsIcon.ico";
+    println!("cargo:rerun-if-changed={settings_icon}");
+    println!("cargo:rerun-if-changed=installer");
+    let settings_bytes = match std::fs::read(settings_icon) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => panic!("Could not read {settings_icon}: {error}"),
+    };
+    std::fs::write(out_dir.join("cleandock-settings.ico"), settings_bytes)
+        .expect("Could not embed settings icon");
+
     // Target OS, not host OS: cfg!(windows) in a build script describes the host.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

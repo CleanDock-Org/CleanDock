@@ -11,7 +11,7 @@ use crate::{
         radios::{RadioCmd, RadioSnapshot},
         shell, wifi,
     },
-    settings::{Mode, PinnedApp, Settings, Theme},
+    settings::{DockStyle, Mode, PinnedApp, Settings, Theme},
     types::*,
     update_state::{Status as UpdateStatus, REPO},
     updater,
@@ -47,7 +47,7 @@ fn decode_start_logo(bytes: &[u8]) -> Option<ColorImage> {
         Ok(image) => image.into_rgba8(),
         Err(error) => {
             tracing::warn!(
-                "Invalid installer/cleandock-startmenu.ico: {error}; using built-in logo"
+                "Invalid embedded ICO: {error}; using built-in logo"
             );
             return None;
         }
@@ -692,9 +692,9 @@ impl DockApp {
     fn status_w(&self) -> f32 {
         if self.settings.show_clock {
             if self.settings.clock_24h {
-                151.0
+                185.0
             } else {
-                181.0
+                195.0
             }
         } else {
             106.0
@@ -906,7 +906,7 @@ impl DockApp {
     }
 
     fn bounce_offset(&self, it: &AnimItem) -> f32 {
-        if !self.settings.animations {
+        if !self.settings.animations || !self.settings.launch_bounce {
             return 0.0;
         }
         match self.launching.get(&it.key) {
@@ -930,7 +930,7 @@ impl DockApp {
         let ctx = ui.ctx().clone();
         let p = ui.painter().clone();
         let light = self.light;
-        let alpha = (self.settings.opacity as f32 * 2.55).round() as u8;
+        let alpha = (self.settings.opacity as f32 * if self.settings.effective_glass() { 1.75 } else { 2.55 }).round() as u8;
         let (fill, border, fg) = if light {
             (
                 Color32::from_rgba_unmultiplied(244, 244, 245, alpha),
@@ -945,7 +945,7 @@ impl DockApp {
             )
         };
         self.tooltip_rect = None;
-        let radius = crate::geometry::dock_corner_radius(lay.panel, self.settings.dock_roundness);
+        let radius = crate::geometry::dock_corner_radius(lay.panel, self.settings.effective_roundness());
         // Two inexpensive shadow layers (the native region clips the rest).
         for i in 0..2 {
             let e = i as f32 * 2.0;
@@ -961,6 +961,30 @@ impl DockApp {
             Rounding::same(radius),
             Stroke::new(1.0_f32, border),
         );
+
+        let classic = self.settings.dock_style == DockStyle::Classic;
+        if classic {
+            let r = lay.panel;
+            let y = r.bottom() - r.height() * 0.46;
+            let inset = (r.width() * 0.08).min(24.0);
+            let shelf = vec![pos2(r.left()+inset,y), pos2(r.right()-inset,y),
+                pos2(r.right()-2.0,r.bottom()-5.0), pos2(r.left()+2.0,r.bottom()-5.0)];
+            p.add(Shape::convex_polygon(shelf, Color32::from_rgba_unmultiplied(175,185,198,alpha), Stroke::new(1.0, Color32::from_white_alpha(150))));
+            p.line_segment([pos2(r.left()+4.0,r.bottom()-4.0),pos2(r.right()-4.0,r.bottom()-4.0)], Stroke::new(3.0, Color32::from_gray(75)));
+        }
+        if self.settings.effective_glass() {
+            let inner = lay.panel.shrink(1.5);
+            if inner.is_positive() {
+                p.rect_stroke(inner, Rounding::same((radius - 1.5).max(0.0)),
+                    Stroke::new(1.0, Color32::from_white_alpha(if light { 175 } else { 90 })));
+                let highlight = Rect::from_min_max(
+                    pos2(inner.left() + radius.min(inner.width() * 0.25), inner.top() + 2.0),
+                    pos2(inner.right() - radius.min(inner.width() * 0.25), inner.top() + 4.0));
+                if highlight.is_positive() {
+                    p.rect_filled(highlight, 1.0, Color32::from_white_alpha(if light { 150 } else { 65 }));
+                }
+            }
+        }
 
         // Drag the dock by its top edge or empty glass. Application icons
         // retain their own click/drag handling.
@@ -988,6 +1012,14 @@ impl DockApp {
                     rect = Rect::from_center_size(pt, rect.size());
                 }
             }
+            if classic && self.settings.classic_reflections && !dragging_me {
+                if let Some(t) = self.icons.get(&it.key) {
+                    let reflection = Rect::from_min_max(pos2(rect.left(), rect.bottom()), pos2(rect.right(), (rect.bottom()+rect.height()*0.25).min(lay.panel.bottom()-5.0)));
+                    if reflection.is_positive() {
+                        p.image(t.id(), reflection, Rect::from_min_max(pos2(0.0,1.0),pos2(1.0,0.75)), Color32::WHITE.gamma_multiply(alpha*0.22));
+                    }
+                }
+            }
             self.paint_icon(
                 &p,
                 it,
@@ -1001,7 +1033,11 @@ impl DockApp {
                     .iter()
                     .any(|w| w.hwnd == self.snapshot.foreground);
                 let c = pos2(l.rect.center().x, lay.panel.bottom() - 4.5);
-                if fg_win {
+                if classic {
+                    let glow = Color32::from_rgb(110, 205, 255);
+                    p.circle_filled(c, 4.0, glow.gamma_multiply(alpha * 0.25));
+                    p.circle_filled(c, 2.0, glow.gamma_multiply(alpha * if fg_win { 1.0 } else { 0.65 }));
+                } else if fg_win {
                     p.rect_filled(
                         Rect::from_center_size(c, vec2(13.0, 3.0)),
                         2.0,
@@ -1117,7 +1153,7 @@ impl DockApp {
             Id::new("built-in-settings-app"),
             Sense::click(),
         );
-        controls::settings_app_icon(&p, lay.settings_app, light, self.settings.icon_shape);
+        controls::settings_app_icon(&p, lay.settings_app.shrink(2.0), light, self.settings.icon_shape);
         if self.settings_open {
             p.rect_filled(
                 Rect::from_center_size(
@@ -1291,7 +1327,7 @@ impl DockApp {
             p.text(
                 pos2(lay.status.right() - 1.0, cy + 9.0),
                 Align2::RIGHT_CENTER,
-                format!("{}/{}", now.wMonth, now.wDay),
+                format!("{:02}/{:02}/{}", now.wMonth, now.wDay, now.wYear),
                 FontId::proportional(10.0),
                 fg.gamma_multiply(0.7),
             );
@@ -2375,7 +2411,7 @@ impl DockApp {
             self.previews.dismiss();
             return;
         };
-        let disabled = self.quick_open
+        let disabled = !self.settings.live_previews || self.quick_open
             || self.dock_drag.is_some()
             || self.dragging.is_some()
             || ctx.input(|i| {
@@ -2485,7 +2521,7 @@ impl DockApp {
         } else {
             let panel = lay.panel.expand(1.);
             let radius =
-                crate::geometry::dock_corner_radius(lay.panel, self.settings.dock_roundness);
+                crate::geometry::dock_corner_radius(lay.panel, self.settings.effective_roundness());
             hit.push(crate::geometry::dock_hit_region(
                 lay.panel, radius, origin, ppp, w, h,
             ));

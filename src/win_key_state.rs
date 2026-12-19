@@ -1,5 +1,5 @@
 //! Pure state machine for replacement-mode Windows-key taps and shortcuts.
-//! A solo Windows press is never forwarded to the native Start menu.
+//! A solo Windows press is consumed; Ctrl+Win launches the dock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WinKey {
     Left,
@@ -33,7 +33,7 @@ pub struct TapState {
     blocked: u8,
 }
 impl TapState {
-    /// A modifier already held before Win makes it a possible shortcut,
+    /// The caller marks non-launch combinations as modified,
     /// but must not cause the native Start menu to receive a lone Win press.
     pub fn down(&mut self, key: WinKey, replacement: bool, modified: bool, injected: bool) -> Down {
         let bit = key.bit();
@@ -126,7 +126,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeated_taps_never_reach_native_start() {
+    fn repeated_ctrl_win_taps_launch() {
         for injected in [false, true] {
             let mut state = TapState::default();
             for key in [WinKey::Left, WinKey::Left, WinKey::Right, WinKey::Right] {
@@ -194,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn modifier_first_shortcuts_work_without_naked_win_passthrough() {
+    fn plain_win_and_other_nonlaunch_combinations_are_consumed() {
         let mut state = TapState::default();
         assert_eq!(state.down(WinKey::Right, true, true, false), Down::Hold);
         assert_eq!(state.up(WinKey::Right, true), Up::Consume);

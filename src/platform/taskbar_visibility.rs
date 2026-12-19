@@ -35,7 +35,7 @@ static READY: AtomicBool = AtomicBool::new(false);
 static WAKE: OnceLock<SyncSender<()>> = OnceLock::new();
 // Serialize journaling/hide against restoration, even if exit happens during a scan.
 static SERIAL: Mutex<()> = Mutex::new(());
-const INTERVAL: Duration = Duration::from_millis(125);
+const INTERVAL: Duration = Duration::from_millis(75);
 
 fn path() -> PathBuf {
     crate::settings::dir().join("taskbar_hidden_windows.json")
@@ -321,9 +321,8 @@ pub fn set_enabled(enabled: bool) -> Result<()> {
             READY.load(Ordering::Acquire),
             "Taskbar visibility worker is unavailable"
         );
-        if !ACTIVE.swap(true, Ordering::AcqRel) {
-            wake();
-        }
+        ACTIVE.store(true, Ordering::Release);
+        wake();
         Ok(())
     } else {
         restore()
