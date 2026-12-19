@@ -6,7 +6,10 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -56,18 +59,17 @@ fn client() -> Result<reqwest::blocking::Client> {
         }))
         .build()?)
 }
-fn get_small(c: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
+fn read_limited(response: reqwest::blocking::Response) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    c.get(url)
-        .send()?
-        .error_for_status()?
-        .take(MAX_METADATA + 1)
-        .read_to_end(&mut bytes)?;
+    response.take(MAX_METADATA + 1).read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() as u64 <= MAX_METADATA,
         "Release metadata too large"
     );
     Ok(bytes)
+}
+fn get_small(c: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>> {
+    read_limited(c.get(url).send()?.error_for_status()?)
 }
 fn release_version_for_channel(
     rel: &serde_json::Value,
@@ -129,12 +131,38 @@ fn parse_release_for_channel(rel: &serde_json::Value, beta: bool) -> Result<Rele
     })
 }
 
+/// Last `releases/latest` response and its ETag. A `304 Not Modified` reply to
+/// a conditional request does not count against GitHub's unauthenticated rate
+/// limit, which the two-minute update timer would otherwise exhaust.
+static LATEST_CACHE: Mutex<Option<(String, serde_json::Value)>> = Mutex::new(None);
+
 fn latest_metadata() -> Result<serde_json::Value> {
     ensure!(valid_repo(REPO), "GitHub repository not configured");
-    Ok(serde_json::from_slice(&get_small(
-        &client()?,
-        &format!("https://api.github.com/repos/{REPO}/releases/latest"),
-    )?)?)
+    let cached = LATEST_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let mut request = client()?.get(format!(
+        "https://api.github.com/repos/{REPO}/releases/latest"
+    ));
+    if let Some((etag, _)) = &cached {
+        request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+    }
+    let response = request.send()?;
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+        if let Some((_, value)) = cached {
+            return Ok(value);
+        }
+    }
+    let response = response.error_for_status()?;
+    let etag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let value: serde_json::Value = serde_json::from_slice(&read_limited(response)?)?;
+    *LATEST_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = etag.map(|e| (e, value.clone()));
+    Ok(value)
 }
 
 /// The compiled repository is supplied by release CI or the local build script.
@@ -240,6 +268,31 @@ fn temp_dir() -> Result<PathBuf> {
     let path = std::env::temp_dir().join(format!("CleanDock-Setup-{}-{nonce}", std::process::id()));
     fs::create_dir(&path)?;
     Ok(path)
+}
+
+/// Remove installer folders left behind when setup shut the dock down before
+/// `install` could clean up. Recent folders are kept: setup may still be running.
+#[allow(dead_code)] // called by the dock, not by the downloader binary
+pub fn sweep_stale_installers() {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_installer_dir = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with("CleanDock-Setup-"));
+        let stale = entry
+            .metadata()
+            .ok()
+            .filter(|m| m.is_dir())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| SystemTime::now().duration_since(t).ok())
+            .is_some_and(|age| age > Duration::from_secs(3600));
+        if is_installer_dir && stale {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 fn verify_stream(

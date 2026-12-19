@@ -80,8 +80,12 @@ pub fn close(hwnd: isize) {
 }
 
 pub fn show_in_folder(path: &Path) {
-    let _ = std::process::Command::new("explorer")
-        .arg(format!("/select,{}", path.display()))
+    use std::os::windows::process::CommandExt;
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    // raw_arg: Rust would otherwise quote the whole `/select,<path>` argument,
+    // which Explorer does not parse as a select request when the path has spaces.
+    let _ = std::process::Command::new(PathBuf::from(root).join("explorer.exe"))
+        .raw_arg(format!("/select,\"{}\"", path.display()))
         .spawn();
 }
 

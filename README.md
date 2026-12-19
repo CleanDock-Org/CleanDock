@@ -52,7 +52,7 @@ Visit **[cleandock-web.web.app](https://cleandock-web.web.app)**, the official C
 - **Control center:** access Wi-Fi, Bluetooth, audio, brightness, battery information, clock and media playback controls. Open Windows notifications from the status area.
 - **Now playing:** see the current song or video's title, artist, playback artwork when provided by the player, and previous, play/pause and next controls.
 - **Integrated settings:** a separate settings window with System, Appearance and Updates in a sidebar, animated transitions and macOS-inspired window controls.
-- **Startup and replacement:** launch at user sign-in, restore the selected dock mode and use the physical Windows key to toggle CleanDock's launcher in Replacement mode.
+- **Startup and replacement:** launch at user sign-in, restore the selected dock mode and use Ctrl + Windows to toggle CleanDock's launcher in Replacement mode.
 - **Automatic update checks:** check the public GitHub release feed at launch and every two minutes when enabled.
 - **Performance-conscious rendering:** compact native rendering surfaces, event-driven system updates, cached icons and artwork, and native DWM thumbnails rather than continuous screen capture.
 
@@ -101,7 +101,7 @@ Do not run the portable app directly from inside the ZIP. If you enable startup,
    - **Floating:** keep the Windows taskbar and use CleanDock alongside it.
    - **Replacement:** hide the Windows taskbar and use CleanDock instead.
 3. Enable **Launch when I sign in** if you want CleanDock to start automatically.
-4. In Replacement mode, keep **Prevent native taskbar edge reveal** and **Windows key opens CleanDock launcher** enabled for the intended replacement experience.
+4. In Replacement mode, keep **Prevent native taskbar edge reveal** and **Ctrl + Windows opens CleanDock launcher** enabled for the intended replacement experience.
 5. Open **Appearance** to personalize the dock. Your changes are saved automatically.
 
 ### Launch at sign-in
@@ -119,7 +119,7 @@ To stop CleanDock from opening at sign-in, turn off **Launch when I sign in** in
 | Action | Result |
 | --- | --- |
 | Click the Windows logo | Open or close CleanDock's app and file launcher |
-| Press the physical Windows key in Replacement mode | Toggle the CleanDock launcher when Windows-key remapping is enabled |
+| Press Ctrl + Windows in Replacement mode | Toggle the CleanDock launcher when Windows-key remapping is enabled; a Windows-key tap alone is consumed |
 | Click an app that is not running | Launch the app |
 | Click an app with one window | Activate it, or minimize it if it is already active |
 | Click an app with multiple windows | Open its window picker |

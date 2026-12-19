@@ -60,6 +60,8 @@ fn index() -> (Vec<FileEntry>, bool) {
     let mut queue: VecDeque<(PathBuf, u8)> = roots.into_iter().map(|p| (p, 0)).collect();
     let mut seen = HashSet::new();
     let mut limited = false;
+    // Folders deeper than the cap are not indexed; this must not end the scan.
+    let mut depth_truncated = false;
     while let Some((folder, depth)) = queue.pop_front() {
         if start.elapsed() > INDEX_TIME || entries.len() >= MAX_FILES {
             limited = true;
@@ -88,7 +90,7 @@ fn index() -> (Vec<FileEntry>, bool) {
             if folder && flags & 0x400 == 0 && depth < 16 {
                 queue.push_back((path.clone(), depth + 1));
             } else if folder && depth >= 16 {
-                limited = true;
+                depth_truncated = true;
             }
             entries.push(FileEntry { name, path, folder });
         }
@@ -96,11 +98,19 @@ fn index() -> (Vec<FileEntry>, bool) {
             break;
         }
     }
-    (entries, limited)
+    (entries, limited || depth_truncated)
 }
 fn exact_path(query: &str) -> Option<FileEntry> {
     let p = Path::new(query.trim().trim_matches('"'));
-    if !p.is_absolute() || query.trim().starts_with("\\\\") {
+    // Only local drive paths. Network (UNC, including `//server/share`),
+    // device and verbatim-UNC paths would open a network connection while the
+    // user is merely typing.
+    let local_drive = matches!(
+        p.components().next(),
+        Some(std::path::Component::Prefix(prefix))
+            if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
+    );
+    if !p.is_absolute() || !local_drive {
         return None;
     }
     let meta = fs::metadata(p).ok()?;
@@ -168,4 +178,23 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<Request> {
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exact_path;
+
+    #[test]
+    fn network_and_device_paths_are_never_probed() {
+        for query in [
+            "//198.51.100.7/share/a.txt",
+            r"\\198.51.100.7\share\a.txt",
+            r#""\\198.51.100.7\share\a.txt""#,
+            r"\\?\UNC\198.51.100.7\share\a.txt",
+            r"\\.\pipe\x",
+            "relative/path.txt",
+        ] {
+            assert!(exact_path(query).is_none(), "{query}");
+        }
+    }
 }
