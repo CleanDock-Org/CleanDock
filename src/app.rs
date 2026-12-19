@@ -31,7 +31,6 @@ use std::{
 use tokio::sync::broadcast::{self, error::TryRecvError};
 use windows::Win32::Foundation::HWND;
 
-const GAP: f32 = 8.0;
 const PAD: f32 = 10.0;
 const START_W: f32 = 38.0;
 const BOTTOM: f32 = 6.0;
@@ -596,9 +595,8 @@ impl DockApp {
         }
     }
     fn capacity(&self) -> usize {
-        ((self.max_width - self.status_w() - START_W - PAD * 2.0 - 60.0) / 24.0)
-            .floor()
-            .max(1.0) as usize
+        let available = self.max_width - self.status_w() - START_W - PAD * 2.0 - 14.0 - self.slot_size();
+        (available / (self.slot_size() + self.settings.icon_spacing)).floor().max(1.0) as usize
     }
     fn visible_range(&self) -> std::ops::Range<usize> {
         let cap = self.capacity();
@@ -606,9 +604,7 @@ impl DockApp {
         start..(start + cap).min(self.items.len())
     }
     fn slot_size(&self) -> f32 {
-        let n = (self.visible_range().len() + 1) as f32;
-        let available = (self.max_width - self.status_w() - START_W - PAD * 2.0 - 32.0).max(24.0);
-        (self.settings.dock_size + 4.0).clamp(48.0, 80.0).min((available / (n + 1.5) - GAP).max(16.0))
+        self.settings.icon_size
     }
     fn base(&self) -> f32 {
         self.settings.icon_size
@@ -624,22 +620,22 @@ impl DockApp {
         self.base() * (self.magnification() - 1.0) + 42.0 + (self.base() + 9.0 - self.panel_h()).max(0.0)
     }
     fn panel_h(&self) -> f32 {
-        self.settings.dock_size
+        self.settings.dock_size.max(self.settings.minimum_dock_height())
     }
     fn panel_w(&self) -> f32 {
         let base = self.slot_size();
         let slots: f32 = self
             .visible_range()
-            .map(|n| (base + GAP) * self.items[n].presence.v.clamp(0.0, 1.0))
+            .map(|n| (base + self.settings.icon_spacing) * self.items[n].presence.v.clamp(0.0, 1.0))
             .sum();
-        let extra = base * 0.8 * 2.5;
-        (PAD * 2.0 + START_W + base + GAP + slots + extra + 14.0 + self.status_w())
+        let extra = self.items.len().min(3) as f32 * base * (self.magnification() - 1.0) * self.hover.v.clamp(0.0, 1.0);
+        (PAD * 2.0 + START_W + base + self.settings.icon_spacing + slots + extra + 14.0 + self.status_w())
             .min(self.max_width)
     }
     fn envelope_width(&self) -> f32 {
         let count = self.items.len().saturating_add(1).max(1);
         let bucket = count.div_ceil(4).saturating_mul(4) as f32;
-        (PAD * 2. + START_W + bucket * (80. + GAP) + 160. + 14. + 151.).min(self.max_width)
+        (PAD * 2. + START_W + bucket * (80. + self.settings.icon_spacing) + 160. + 14. + 151.).min(self.max_width)
     }
     fn flyout_h(&self) -> f32 {
         match self.page {
@@ -682,16 +678,16 @@ impl DockApp {
         let sigma = base * 1.35;
         let slot_total: f32 = range
             .clone()
-            .map(|i| (slot_size + GAP) * self.items[i].presence.v.clamp(0.0, 1.0))
+            .map(|i| (slot_size + self.settings.icon_spacing) * self.items[i].presence.v.clamp(0.0, 1.0))
             .sum();
-        let bounds_left = start.right() + 3.0 + slot_size + GAP;
+        let bounds_left = start.right() + 3.0 + slot_size + self.settings.icon_spacing;
         let bounds_right = status.left() - 9.0;
         let midpoint = (bounds_left + bounds_right) / 2.0;
         let mut x = midpoint - slot_total / 2.0;
         let mut slots = Vec::new();
         for i in range.clone() {
             let presence = self.items[i].presence.v.clamp(0.0, 1.0);
-            let slot = (slot_size + GAP) * presence;
+            let slot = (slot_size + self.settings.icon_spacing) * presence;
             let center = x + slot / 2.0;
             let strength = (m - 1.0) * hover.clamp(0.0, 1.0);
             let sc = if strength > 0.0001 {
@@ -1349,7 +1345,7 @@ impl DockApp {
                 .with_title("CleanDock Settings")
                 .with_inner_size([800.0, 600.0])
                 .with_min_inner_size([600.0, 400.0])
-                .with_decorations(true)
+                .with_decorations(false)
                 .with_transparent(false)
                 .with_resizable(true)
                 .with_taskbar(true),
@@ -1661,6 +1657,7 @@ impl DockApp {
                 }
             }
             Control::Apply(mut updated) => {
+                updated.ensure_dock_fit();
                 if updated.mode != self.settings.mode && !self.set_mode(updated.mode) {
                     updated.mode = self.settings.mode;
                 }

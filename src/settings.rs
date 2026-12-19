@@ -25,6 +25,8 @@ const LEGACY_VERSION: u32 = 1;
 /// Valid ranges, shared with the settings UI so sliders and validation can
 /// never disagree.
 pub const ICON_SIZE: RangeInclusive<f32> = 28.0..=80.0;
+pub const ICON_SPACING: RangeInclusive<f32> = 0.0..=24.0;
+const DEFAULT_ICON_SPACING: f32 = 6.0;
 pub const MAGNIFICATION: RangeInclusive<f32> = 1.0..=1.8;
 pub const OPACITY: RangeInclusive<u8> = 60..=100;
 
@@ -75,6 +77,8 @@ pub struct Settings {
     pub icon_size: f32,
     #[serde(serialize_with = "short_f32")]
     pub dock_size: f32,
+    #[serde(serialize_with = "short_f32")]
+    pub icon_spacing: f32,
     #[serde(serialize_with = "short_f32")]
     pub magnification: f32,
     pub monitor: usize,
@@ -127,7 +131,8 @@ impl Default for Settings {
             version: SCHEMA_VERSION,
             mode: Mode::Floating,
             icon_size: DEFAULT_ICON_SIZE,
-            dock_size: 52.0,
+            dock_size: 60.0,
+            icon_spacing: DEFAULT_ICON_SPACING,
             magnification: DEFAULT_MAGNIFICATION,
             monitor: 0,
             dock_x: DEFAULT_DOCK_X,
@@ -343,10 +348,21 @@ impl Settings {
         dir().join("settings.toml")
     }
 
+    /// Normal icons need nine points below and three above.
+    pub fn minimum_dock_height(&self) -> f32 {
+        (self.icon_size + 12.0).clamp(32.0, 99.0)
+    }
+
+    pub fn ensure_dock_fit(&mut self) {
+        self.dock_size = self.dock_size.max(self.minimum_dock_height());
+    }
+
     /// Clamp everything into range, drop junk pins and apply migrations.
     fn validate(mut self) -> Self {
         self.icon_size = clamp_finite(self.icon_size, &ICON_SIZE, DEFAULT_ICON_SIZE);
-        self.dock_size = clamp_finite(self.dock_size, &(32.0..=99.0), 52.0);
+        self.icon_spacing = clamp_finite(self.icon_spacing, &ICON_SPACING, DEFAULT_ICON_SPACING);
+        self.dock_size = clamp_finite(self.dock_size, &(32.0..=99.0), 60.0);
+        self.ensure_dock_fit();
         self.magnification =
             clamp_finite(self.magnification, &MAGNIFICATION, DEFAULT_MAGNIFICATION);
         self.opacity = self.opacity.clamp(*OPACITY.start(), *OPACITY.end());

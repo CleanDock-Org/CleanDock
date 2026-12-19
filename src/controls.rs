@@ -218,7 +218,10 @@ impl Palette {
 
     /// Apply this palette to every widget drawn through `ui`.
     fn apply(self, ui: &mut Ui) {
-        let v = ui.visuals_mut();
+        self.apply_visuals(ui.visuals_mut());
+    }
+
+    fn apply_visuals(self, v: &mut Visuals) {
         v.override_text_color = Some(self.text);
         v.selection.bg_fill = self.accent;
         v.selection.stroke = Stroke::new(1.0_f32, self.on_accent);
@@ -237,7 +240,45 @@ impl Palette {
         v.extreme_bg_color = self.tile;
     }
 
-    /// Paint the rounded, bordered panel background.
+    /// Use a complete, matching widget theme in the native settings window.
+    fn apply_settings(self, ui: &mut Ui, light: bool) {
+        *ui.visuals_mut() = self.settings_visuals(light);
+        ui.spacing_mut().scroll = style::ScrollStyle::solid();
+    }
+
+    fn settings_visuals(self, light: bool) -> Visuals {
+        let mut v = if light { Visuals::light() } else { Visuals::dark() };
+        self.apply_visuals(&mut v);
+        let track = if light { Color32::from_rgb(194, 201, 211) } else { Color32::from_rgb(83, 92, 108) };
+        let hover = if light { Color32::from_rgb(221, 231, 244) } else { Color32::from_rgb(57, 69, 87) };
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, self.text);
+        v.widgets.noninteractive.bg_fill = track;
+        v.widgets.noninteractive.weak_bg_fill = track;
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, track);
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0, self.text);
+        v.widgets.inactive.bg_fill = track;
+        v.widgets.inactive.weak_bg_fill = self.tile;
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, track);
+        v.widgets.hovered.fg_stroke = Stroke::new(1.5, self.text);
+        v.widgets.hovered.bg_fill = hover;
+        v.widgets.hovered.weak_bg_fill = hover;
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, self.accent);
+        v.widgets.active.fg_stroke = Stroke::new(1.5, self.text);
+        v.widgets.active.bg_fill = hover;
+        v.widgets.active.weak_bg_fill = hover;
+        v.widgets.active.bg_stroke = Stroke::new(1.0, self.accent);
+        v.widgets.open.fg_stroke = Stroke::new(1.0, self.text);
+        v.widgets.open.bg_fill = hover;
+        v.widgets.open.weak_bg_fill = hover;
+        v.widgets.open.bg_stroke = Stroke::new(1.0, self.accent);
+        v.extreme_bg_color = self.tile;
+        v.faint_bg_color = hover;
+        v.panel_fill = self.panel;
+        v.hyperlink_color = self.accent;
+        v
+    }
+
+
     fn paint_shell(self, painter: &Painter, rect: Rect) {
         painter.rect_filled(rect, PANEL_RADIUS, self.panel);
         painter.rect_stroke(rect, PANEL_RADIUS, Stroke::new(1.0_f32, self.border));
@@ -1117,7 +1158,7 @@ fn updates_ui(
             });
         }
         UpdateStatus::Current => {
-            ui.label(RichText::new("You're up to date").strong());
+            ui.label(RichText::new("You're up to date").strong().color(p.text));
         }
         UpdateStatus::Available(release) => {
             ui.label(
@@ -1273,6 +1314,7 @@ fn reset_appearance(next: &mut Settings) {
     next.theme = d.theme;
     next.icon_size = d.icon_size;
     next.dock_size = d.dock_size;
+    next.icon_spacing = d.icon_spacing;
     next.magnification = d.magnification;
     next.opacity = d.opacity;
     next.animations = d.animations;
@@ -1280,6 +1322,7 @@ fn reset_appearance(next: &mut Settings) {
     next.show_running = d.show_running;
     next.show_tooltips = d.show_tooltips;
     next.show_clock = d.show_clock;
+    next.ensure_dock_fit();
 }
 
 fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize) {
@@ -1300,14 +1343,18 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
             });
     });
     ui.spacing_mut().slider_width = 155.0;
-    ui.label(RichText::new("Dock size").strong());
-    ui.add(Slider::new(&mut next.dock_size, 32.0..=99.0).integer().suffix(" px").text("Dock height"));
-    if ui.button("Compact dock (40 px)").clicked() {
-        next.dock_size = 40.0;
+    let minimum_height = next.minimum_dock_height();
+    ui.label(RichText::new("Dock size").strong().color(p.text));
+    ui.add(Slider::new(&mut next.dock_size, minimum_height..=99.0).integer().suffix(" px").text("Dock height"));
+    if ui.button("Compact dock (minimum fit)").clicked() {
+        next.dock_size = 40.0_f32.max(minimum_height);
     }
-    ui.label(RichText::new("Icon size").strong());
+    ui.label(RichText::new("Icon size").strong().color(p.text));
     ui.add(Slider::new(&mut next.icon_size, 28.0..=80.0).integer().suffix(" px"));
-    ui.label("Dock size changes the background and spacing, not icon dimensions. Large icons can extend outside a compact dock.");
+    next.ensure_dock_fit();
+    ui.label(RichText::new("Icon spacing").strong().color(p.text));
+    ui.add(Slider::new(&mut next.icon_spacing, crate::settings::ICON_SPACING).integer().suffix(" px"));
+    ui.label("Dock size changes the background height. Icon spacing changes the gaps between apps.");
     ui.add(
         Slider::new(&mut next.magnification, 1.0..=1.8)
             .step_by(0.05)
@@ -1358,51 +1405,133 @@ pub(crate) fn settings_window(
     tab: &mut SettingsTab,
     out: &mut Vec<Command>,
 ) {
-    let p = Palette::new(light);
+    let mut p = Palette::new(light);
+    p.text = if light { Color32::BLACK } else { Color32::WHITE };
+    // Popups and child widgets must inherit the same base theme.
+    ctx.set_visuals(p.settings_visuals(light));
     let mut next = settings.clone();
-    SidePanel::left("settings-navigation")
-        .exact_width(180.0)
-        .resizable(false)
-        .frame(Frame::none().fill(p.panel).inner_margin(14.0))
+    let sidebar = if light { Color32::from_rgb(235, 239, 245) } else { Color32::from_rgb(21, 24, 32) };
+    let background = if light { Color32::from_rgb(246, 248, 252) } else { Color32::from_rgb(28, 31, 40) };
+    // Custom window chrome replaces the native Windows caption buttons.
+    TopBottomPanel::top("settings-titlebar")
+        .exact_height(42.0)
+        .frame(Frame::none().fill(sidebar))
         .show(ctx, |ui| {
-            p.apply(ui);
-            ui.label(RichText::new("Settings").size(23.0).strong().color(p.text));
-            ui.add_space(18.0);
-            for t in SettingsTab::ALL {
-                let selected = *tab == t;
-                let button = Button::new(RichText::new(t.label()).color(if selected {
-                    p.on_accent
-                } else {
-                    p.text
-                }))
-                .fill(if selected { p.accent } else { p.tile });
-                if ui.add_sized([ui.available_width(), 38.0], button).clicked() {
-                    *tab = t;
-                }
-                ui.add_space(5.0);
+            p.apply_settings(ui, light);
+            let rect = ui.max_rect();
+            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            let drag_rect = Rect::from_min_max(pos2(rect.left() + 88.0, rect.top()), rect.max);
+            let drag = ui.interact(drag_rect, Id::new("settings-title-drag"), Sense::click_and_drag());
+            if drag.double_clicked() {
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+            } else if drag.drag_started() {
+                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
+            let buttons = [
+                ("close", "Close Settings", Color32::from_rgb(255, 95, 87), "×"),
+                ("minimize", "Minimize Settings", Color32::from_rgb(254, 188, 46), "−"),
+                ("maximize", if maximized { "Restore Settings" } else { "Maximize Settings" }, Color32::from_rgb(40, 200, 64), if maximized { "↙" } else { "+" }),
+            ];
+            for (index, (id, hint, color, glyph)) in buttons.into_iter().enumerate() {
+                let center = pos2(rect.left() + 20.0 + index as f32 * 23.0, rect.center().y);
+                let hit = Rect::from_center_size(center, vec2(22.0, 28.0));
+                let response = ui.interact(hit, Id::new(("settings-window-button", id)), Sense::click());
+                let hovered = response.hovered();
+                let amount = if settings.animations { ctx.animate_bool(response.id, hovered) } else if hovered { 1.0 } else { 0.0 };
+                ui.painter().circle_filled(center, 6.5 + amount, color);
+                if amount > 0.01 {
+                    let ink = Color32::from_rgba_unmultiplied(35, 28, 25, (amount * 255.0) as u8);
+                    text(ui.painter(), center, Align2::CENTER_CENTER, glyph, 12.0, ink);
+                }
+                if response.clicked() {
+                    match id {
+                        "close" => ctx.send_viewport_cmd(ViewportCommand::Close),
+                        "minimize" => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+                        _ => ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized)),
+                    }
+                }
+                response.on_hover_text(hint);
+            }
+            text(ui.painter(), rect.center(), Align2::CENTER_CENTER, "CleanDock Settings", 13.0, p.muted);
+            ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, p.border));
         });
-    CentralPanel::default()
-        .frame(Frame::none().fill(p.panel).inner_margin(24.0))
+    SidePanel::left("settings-navigation")
+        .exact_width(196.0)
+        .resizable(false)
+        .frame(Frame::none().fill(sidebar).inner_margin(16.0))
         .show(ctx, |ui| {
-            p.apply(ui);
-            ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
-            ui.spacing_mut().button_padding = vec2(9.0, 5.0);
-            ui.label(RichText::new(tab.label()).size(28.0).strong().color(p.text));
-            ui.separator();
-            ui.label(RichText::new("Changes save automatically").small().color(p.muted));
+            p.apply_settings(ui, light);
+            ui.label(RichText::new("CleanDock").size(24.0).strong().color(p.text));
+            ui.label(RichText::new("SETTINGS").size(11.0).color(p.muted));
+            ui.add_space(24.0);
+            for t in SettingsTab::ALL {
+                let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
+                if response.clicked() { *tab = t; }
+                let selected = *tab == t;
+                let amount = if settings.animations {
+                    ctx.animate_bool(response.id.with("selected"), selected)
+                } else if selected { 1.0 } else { 0.0 };
+                let hover = if settings.animations {
+                    ctx.animate_bool(response.id.with("hover"), response.hovered())
+                } else if response.hovered() { 1.0 } else { 0.0 };
+                let fill = |c: Color32, alpha: f32| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (alpha.clamp(0.0, 1.0) * 255.0) as u8);
+                ui.painter().rect_filled(rect, 9.0, fill(p.accent, 0.10 * hover + 0.15 * amount));
+                ui.painter().rect_filled(Rect::from_center_size(pos2(rect.left()+3.0, rect.center().y), vec2(3.0, 24.0 * amount)), 2.0, p.accent);
+                let glyph = match t { SettingsTab::System => "S", SettingsTab::Appearance => "A", SettingsTab::Updates => "U" };
+                let badge = Rect::from_center_size(pos2(rect.left()+25.0, rect.center().y), vec2(26.0,26.0));
+                ui.painter().rect_filled(badge, 7.0, p.tile);
+                text(ui.painter(), badge.center(), Align2::CENTER_CENTER, glyph, 14.0, p.accent);
+                text(ui.painter(), pos2(rect.left()+46.0, rect.center().y), Align2::LEFT_CENTER, t.label(), 15.0, p.text);
+                ui.add_space(4.0);
+            }
+            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                ui.label(RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).small().color(p.muted));
+                ui.label(RichText::new("Preferences save automatically").small().color(p.muted));
+            });
+        });
+    let transition_id = Id::new("settings-page-transition");
+    let now = ctx.input(|i| i.time);
+    let started = ctx.data_mut(|d| {
+        let (previous, started) = d.get_temp::<(SettingsTab, f64)>(transition_id).unwrap_or((*tab, now));
+        let started = if previous != *tab { now } else { started };
+        d.insert_temp(transition_id, (*tab, started));
+        started
+    });
+    let progress = if settings.animations { ((now - started) / 0.18).clamp(0.0, 1.0) as f32 } else { 1.0 };
+    if progress < 1.0 { ctx.request_repaint(); }
+    CentralPanel::default()
+        .frame(Frame::none().fill(background).inner_margin(24.0))
+        .show(ctx, |ui| {
+            p.apply_settings(ui, light);
+            ui.spacing_mut().item_spacing = vec2(9.0, 12.0);
+            ui.spacing_mut().button_padding = vec2(12.0, 7.0);
+            ui.label(RichText::new(tab.label()).size(30.0).strong().color(p.text));
+            let description = match *tab {
+                SettingsTab::System => "Manage Windows integration and startup preferences.",
+                SettingsTab::Appearance => "Personalize your dock, icons and visual effects.",
+                SettingsTab::Updates => "Manage your installed version and software updates.",
+            };
+            ui.label(RichText::new(description).color(p.muted));
+            ui.add_space(6.0);
             ScrollArea::vertical()
                 .id_salt(("settings-window-scroll", *tab))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    ui.add_space(8.0 * (1.0-progress).powi(2));
                     if let Some(s) = notice {
-                        ui.label(RichText::new(s).small().color(p.accent));
+                        Frame::none().fill(p.tile).rounding(10.0).inner_margin(12.0).show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.label(RichText::new(s).color(p.accent));
+                        });
                     }
-                    match *tab {
-                        SettingsTab::System => system_tab(ui, p, &mut next, startup, out),
-                        SettingsTab::Appearance => appearance_tab(ui, p, &mut next, monitors),
-                        SettingsTab::Updates => updates_ui(ui, p, &mut next, update, out),
-                    }
+                    Frame::none().fill(p.tile).stroke(Stroke::new(1.0, p.border)).rounding(12.0).inner_margin(18.0).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        match *tab {
+                            SettingsTab::System => system_tab(ui, p, &mut next, startup, out),
+                            SettingsTab::Appearance => appearance_tab(ui, p, &mut next, monitors),
+                            SettingsTab::Updates => updates_ui(ui, p, &mut next, update, out),
+                        }
+                    });
                 });
         });
     if next != *settings {
