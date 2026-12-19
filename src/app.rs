@@ -693,8 +693,12 @@ impl DockApp {
 
     fn request_icon(&mut self, path: PathBuf) {
         let key = key_of(&path);
-        if self.icons.contains_key(&key) || self.requested.get(&key)
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(30)) {
+        if self.icons.contains_key(&key)
+            || self
+                .requested
+                .get(&key)
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(30))
+        {
             return;
         }
         if self.requested.len() < 512 && self.icon_tx.send(path).is_ok() {
@@ -703,23 +707,39 @@ impl DockApp {
     }
 
     fn request_missing_dock_icons(&mut self) {
-        self.requested.retain(|_, at| at.elapsed() < Duration::from_secs(30));
-        let paths: Vec<_> = self.items.iter().filter(|it| it.alive
-            && !matches!(it.kind, ItemKind::TaskView | ItemKind::Recycle))
+        self.requested
+            .retain(|_, at| at.elapsed() < Duration::from_secs(30));
+        let paths: Vec<_> = self
+            .items
+            .iter()
+            .filter(|it| it.alive && !matches!(it.kind, ItemKind::TaskView | ItemKind::Recycle))
             .filter(|it| !self.icons.contains_key(&key_of(&it.path)))
-            .map(|it| it.path.clone()).collect();
-        for path in paths { self.request_icon(path); }
+            .map(|it| it.path.clone())
+            .collect();
+        for path in paths {
+            self.request_icon(path);
+        }
     }
 
     fn trim_icon_cache(&mut self) {
         // Keep all dock items, and a bounded number of recently loaded other icons.
-        let limit = if self.settings.low_resource_mode { 128 } else { 256 };
-        let live: HashSet<_> = self.items.iter().filter(|it| it.alive)
-            .map(|it| key_of(&it.path)).collect();
+        let limit = if self.settings.low_resource_mode {
+            128
+        } else {
+            256
+        };
+        let live: HashSet<_> = self
+            .items
+            .iter()
+            .filter(|it| it.alive)
+            .map(|it| key_of(&it.path))
+            .collect();
         let mut inspected = 0;
         let count = self.icon_order.len();
         while self.icons.len() > limit && inspected < count {
-            let Some(key) = self.icon_order.pop_front() else { break; };
+            let Some(key) = self.icon_order.pop_front() else {
+                break;
+            };
             if live.contains(&key) {
                 self.icon_order.push_back(key);
             } else {
@@ -1315,7 +1335,8 @@ impl DockApp {
             && !(self.settings.battery_saver_mode && self.power.battery_saver)
     }
     fn magnification(&self) -> f32 {
-        if self.settings.animations && !self.settings.low_resource_mode
+        if self.settings.animations
+            && !self.settings.low_resource_mode
             && !self.settings.reduced_motion
             && !(self.settings.battery_saver_mode && self.power.battery_saver)
         {
@@ -2161,7 +2182,8 @@ impl DockApp {
             && matches!(self.update, UpdateStatus::Available(_));
         let conflict_alert = controls::has_conflict_warning();
         let notification_rect = if !self.settings.do_not_disturb
-            && (update_alert || conflict_alert
+            && (update_alert
+                || conflict_alert
                 || (self.settings.show_notification_badges
                     && (notification_count > 0 || notification_attention)))
         {
@@ -3883,7 +3905,8 @@ impl DockApp {
             self.previews.dismiss();
             return;
         };
-        let disabled = self.settings.low_resource_mode || !self.settings.live_previews
+        let disabled = self.settings.low_resource_mode
+            || !self.settings.live_previews
             || self.quick_open
             || self.dock_drag.is_some()
             || self.dragging.is_some()
@@ -4253,7 +4276,9 @@ impl eframe::App for DockApp {
         // A long frame gap may be system resume, a clock change, or an OS stall.
         // Refresh read-only state without treating it as permission to re-hide Explorer.
         let resumed = now.saturating_duration_since(self.last_frame) > Duration::from_secs(15)
-            || wall.duration_since(self.last_wall_frame).is_ok_and(|gap| gap > Duration::from_secs(15));
+            || wall
+                .duration_since(self.last_wall_frame)
+                .is_ok_and(|gap| gap > Duration::from_secs(15));
         self.last_wall_frame = wall;
         platform::set_resource_mode(self.settings.low_resource_mode, self.quick_open);
         if resumed {
@@ -4282,7 +4307,9 @@ impl eframe::App for DockApp {
             self.icon_retry_at = now;
             self.request_missing_dock_icons();
             // Avoid evicting textures in the middle of launcher scrolling.
-            if !self.quick_open { self.trim_icon_cache(); }
+            if !self.quick_open {
+                self.trim_icon_cache();
+            }
         }
         // Bounded, session-local metadata history; never record message bodies.
         let badges = self.notification_badges();
@@ -4606,7 +4633,11 @@ impl eframe::App for DockApp {
             if self.settings.intelligent_hide
                 && !foreground_overlap
                 && now.saturating_duration_since(self.last_overlap_scan)
-                    >= Duration::from_millis(if self.settings.low_resource_mode { 500 } else { 250 })
+                    >= Duration::from_millis(if self.settings.low_resource_mode {
+                        500
+                    } else {
+                        250
+                    })
             {
                 self.last_overlap_scan = now;
                 self.background_overlap = self
@@ -4672,8 +4703,12 @@ impl eframe::App for DockApp {
             ctx.request_repaint_after(Duration::from_millis(
                 if self.visibility.hidden
                     && cursor.is_some_and(|p| {
-                        crate::dock_features::reveal_edge(screen, hover_panel, self.settings.dock_edge, p)
-                            || hover_panel.expand(8.).contains(p)
+                        crate::dock_features::reveal_edge(
+                            screen,
+                            hover_panel,
+                            self.settings.dock_edge,
+                            p,
+                        ) || hover_panel.expand(8.).contains(p)
                     })
                 {
                     60

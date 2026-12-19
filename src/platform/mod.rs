@@ -68,7 +68,11 @@ pub fn set_resource_mode(low: bool, panel_active: bool) {
 }
 
 /// Never use this for taskbar safety or input/reveal polling.
-pub(super) fn resource_poll(active_secs: u64, idle_secs: u64, low_secs: u64) -> std::time::Duration {
+pub(super) fn resource_poll(
+    active_secs: u64,
+    idle_secs: u64,
+    low_secs: u64,
+) -> std::time::Duration {
     let secs = if PANEL_ACTIVE.load(Ordering::Relaxed) {
         active_secs
     } else if LOW_RESOURCE.load(Ordering::Relaxed) {

@@ -851,7 +851,11 @@ mod tests {
         let old: Settings = toml::from_str("").unwrap();
         assert!(!old.low_resource_mode);
         assert!(old.diagnostic_logging);
-        let changed = Settings { low_resource_mode: true, diagnostic_logging: false, ..Settings::default() };
+        let changed = Settings {
+            low_resource_mode: true,
+            diagnostic_logging: false,
+            ..Settings::default()
+        };
         let decoded: Settings = toml::from_str(&toml::to_string(&changed).unwrap()).unwrap();
         assert!(decoded.low_resource_mode);
         assert!(!decoded.diagnostic_logging);

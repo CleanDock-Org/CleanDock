@@ -31,7 +31,11 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<PathBuf> {
             cache.retain(|(_, at, _, _)| at.elapsed() < Duration::from_secs(300));
             if let Some(index) = cache.iter().position(|(k, _, _, _)| k == &key) {
                 if let Some(entry) = cache.remove(index) {
-                    let _ = bus.send(Event::Icon { key, size: entry.2, rgba: entry.3.clone() });
+                    let _ = bus.send(Event::Icon {
+                        key,
+                        size: entry.2,
+                        rgba: entry.3.clone(),
+                    });
                     cache.push_back(entry);
                     continue;
                 }
@@ -40,10 +44,16 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<PathBuf> {
                 let rgba = Arc::new(rgba);
                 // Oversized Shell results may be displayed but not retained twice.
                 if rgba.len() <= 128 * 128 * 4 {
-                    if cache.len() >= 64 { cache.pop_front(); }
+                    if cache.len() >= 64 {
+                        cache.pop_front();
+                    }
                     cache.push_back((key.clone(), Instant::now(), [w, h], rgba.clone()));
                 }
-                let _ = bus.send(Event::Icon { key, size: [w, h], rgba });
+                let _ = bus.send(Event::Icon {
+                    key,
+                    size: [w, h],
+                    rgba,
+                });
             }
         }
     });

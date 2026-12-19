@@ -217,16 +217,23 @@ pub fn resume_replacement() -> Result<()> {
         return hide();
     }
     super::taskbar_visibility::restore()?;
-    let original: u32 = fs::read_to_string(flag())?.trim().parse()
+    let original: u32 = fs::read_to_string(flag())?
+        .trim()
+        .parse()
         .context("Invalid taskbar recovery journal")?;
-    ensure!(original & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP) == 0,
-        "Invalid taskbar state in recovery journal");
+    ensure!(
+        original & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP) == 0,
+        "Invalid taskbar state in recovery journal"
+    );
     start_watcher()?;
     let current = get_state()?;
     if current & ABS_AUTOHIDE == 0 {
         set_state(current | ABS_AUTOHIDE)?;
     }
-    ensure!(wait_for_autohide(true), "Windows did not enable taskbar auto-hide after Explorer restart");
+    ensure!(
+        wait_for_autohide(true),
+        "Windows did not enable taskbar auto-hide after Explorer restart"
+    );
     Ok(())
 }
 

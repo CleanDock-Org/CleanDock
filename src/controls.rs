@@ -1841,20 +1841,49 @@ enum InfoPage {
 #[cfg(test)]
 #[test]
 fn required_release_artwork_decodes() {
-    if option_env!("CLEANDOCK_REQUIRE_ICONS") != Some("1") { return; }
+    if option_env!("CLEANDOCK_REQUIRE_ICONS") != Some("1") {
+        return;
+    }
     for (name, bytes) in [
-        ("Start", include_bytes!(concat!(env!("OUT_DIR"), "/cleandock-startmenu.ico")).as_slice()),
+        (
+            "Start",
+            include_bytes!(concat!(env!("OUT_DIR"), "/cleandock-startmenu.ico")).as_slice(),
+        ),
         ("Settings light", settings_app_artwork(true).1),
         ("Settings dark", settings_app_artwork(false).1),
-        ("General", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Icon.ico")).as_slice()),
-        ("Updates", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsSoftware-Icon.ico")).as_slice()),
-        ("About", include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")).as_slice()),
-        ("Check light", include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsBlack.ico")).as_slice()),
-        ("Check dark", include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsIconWhite.ico")).as_slice()),
-        ("Desktop light", include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockDark.ico")).as_slice()),
-        ("Desktop dark", include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockWhite.ico")).as_slice()),
+        (
+            "General",
+            include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Icon.ico")).as_slice(),
+        ),
+        (
+            "Updates",
+            include_bytes!(concat!(env!("OUT_DIR"), "/SettingsSoftware-Icon.ico")).as_slice(),
+        ),
+        (
+            "About",
+            include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")).as_slice(),
+        ),
+        (
+            "Check light",
+            include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsBlack.ico")).as_slice(),
+        ),
+        (
+            "Check dark",
+            include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsIconWhite.ico")).as_slice(),
+        ),
+        (
+            "Desktop light",
+            include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockDark.ico")).as_slice(),
+        ),
+        (
+            "Desktop dark",
+            include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockWhite.ico")).as_slice(),
+        ),
     ] {
-        assert!(::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico).is_ok(), "{name}");
+        assert!(
+            ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico).is_ok(),
+            "{name}"
+        );
     }
 }
 
@@ -2348,7 +2377,10 @@ pub(crate) fn record_first_frame() {
 pub(crate) fn set_diagnostic_logging(enabled: bool) {
     use std::sync::atomic::Ordering;
     if DIAGNOSTIC_LOGGING.swap(enabled, Ordering::Relaxed) && !enabled {
-        diagnostics_log().lock().unwrap_or_else(|e| e.into_inner()).clear();
+        diagnostics_log()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 }
 
@@ -2369,32 +2401,52 @@ fn conflicting_app(exe: &Path) -> Option<&'static str> {
 /// Best-effort detection from known application windows, not process injection or
 /// private registry inspection. Do not change or close another app.
 pub(crate) fn update_conflict_warning(windows: &[AppWindow]) -> Option<String> {
-    let mut found: Vec<_> = windows.iter().filter_map(|w| conflicting_app(&w.exe)).collect();
+    let mut found: Vec<_> = windows
+        .iter()
+        .filter_map(|w| conflicting_app(&w.exe))
+        .collect();
     found.sort_unstable();
     found.dedup();
     let mut previous = CONFLICTS.lock().unwrap_or_else(|e| e.into_inner());
-    if *previous == found { return None; }
+    if *previous == found {
+        return None;
+    }
     *previous = found;
-    if previous.is_empty() { None } else {
+    if previous.is_empty() {
+        None
+    } else {
         Some(format!("Possible taskbar conflict: {}. Consider Floating mode or disabling overlapping features.", previous.join(", ")))
     }
 }
 
 pub(crate) fn has_conflict_warning() -> bool {
-    !CONFLICTS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    !CONFLICTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_empty()
 }
 
 fn conflict_warning() -> Option<String> {
     let found = CONFLICTS.lock().unwrap_or_else(|e| e.into_inner());
-    (!found.is_empty()).then(|| format!("Possible taskbar conflict: {}. Use Floating mode or disable overlapping features.", found.join(", ")))
+    (!found.is_empty()).then(|| {
+        format!(
+            "Possible taskbar conflict: {}. Use Floating mode or disable overlapping features.",
+            found.join(", ")
+        )
+    })
 }
 
 fn startup_summary() -> String {
-    let duration = |value: Option<&std::time::Duration>| value
-        .map(|d| format!("{:.0} ms", d.as_secs_f64() * 1000.0))
-        .unwrap_or_else(|| "Not recorded".into());
-    format!("Startup to worker launch: {}\nStartup to first dock UI frame: {}",
-        duration(WORKERS_READY.get()), duration(FIRST_FRAME.get()))
+    let duration = |value: Option<&std::time::Duration>| {
+        value
+            .map(|d| format!("{:.0} ms", d.as_secs_f64() * 1000.0))
+            .unwrap_or_else(|| "Not recorded".into())
+    };
+    format!(
+        "Startup to worker launch: {}\nStartup to first dock UI frame: {}",
+        duration(WORKERS_READY.get()),
+        duration(FIRST_FRAME.get())
+    )
 }
 
 fn diagnostics_log() -> &'static std::sync::Mutex<std::collections::VecDeque<String>> {
@@ -2405,10 +2457,16 @@ fn diagnostics_log() -> &'static std::sync::Mutex<std::collections::VecDeque<Str
 pub(crate) fn record_diagnostic(message: &str) {
     // Keep a bounded, local session log of status/error messages. Do not record
     // notification messages or pin names, and never send logs automatically.
-    if !DIAGNOSTIC_LOGGING.load(std::sync::atomic::Ordering::Relaxed) { return; }
+    if !DIAGNOSTIC_LOGGING.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let lower = message.to_ascii_lowercase();
-    if !(lower.contains("failed") || lower.contains("unavailable") || lower.contains("error")
-        || lower.starts_with("recovery:") || lower.starts_with("possible taskbar conflict:")) {
+    if !(lower.contains("failed")
+        || lower.contains("unavailable")
+        || lower.contains("error")
+        || lower.starts_with("recovery:")
+        || lower.starts_with("possible taskbar conflict:"))
+    {
         return;
     }
     let mut log = diagnostics_log().lock().unwrap_or_else(|e| e.into_inner());
@@ -2490,11 +2548,19 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
         for (name, status) in compatibility_rows(info) {
             report.push_str(&format!("{name}: {status}\n"));
         }
-        report.push_str(&format!("Build revision: {}\nBuild profile: {}\n{}\n",
+        report.push_str(&format!(
+            "Build revision: {}\nBuild profile: {}\n{}\n",
             env!("CLEANDOCK_BUILD_REVISION"),
-            if cfg!(debug_assertions) { "Debug" } else { "Release" },
-            startup_summary()));
-        if let Some(warning) = conflict_warning() { report.push_str(&format!("{warning}\n")); }
+            if cfg!(debug_assertions) {
+                "Debug"
+            } else {
+                "Release"
+            },
+            startup_summary()
+        ));
+        if let Some(warning) = conflict_warning() {
+            report.push_str(&format!("{warning}\n"));
+        }
         let log = diagnostics_log().lock().unwrap_or_else(|e| e.into_inner());
         report.push_str("\nRecent session diagnostics:\n");
         if log.is_empty() {
@@ -2508,7 +2574,9 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
         drop(log);
         ui.add(Label::new(RichText::new("Review the report before sharing. Recent errors may contain local paths. Nothing is uploaded automatically.").small().color(p.muted)).wrap());
         ui.label(startup_summary());
-        if let Some(warning) = conflict_warning() { ui.label(RichText::new(warning).color(p.danger)); }
+        if let Some(warning) = conflict_warning() {
+            ui.label(RichText::new(warning).color(p.danger));
+        }
         ui.collapsing("View diagnostic report", |ui| {
             ui.add(Label::new(RichText::new(&report).monospace().small()).wrap());
         });
@@ -2583,7 +2651,15 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
         InfoPage::First => {
             settings_card(ui, p, "CleanDock", |ui| {
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.label(format!("Build: {} · {}", if cfg!(debug_assertions) { "Debug" } else { "Release" }, env!("CLEANDOCK_BUILD_REVISION")));
+                ui.label(format!(
+                    "Build: {} · {}",
+                    if cfg!(debug_assertions) {
+                        "Debug"
+                    } else {
+                        "Release"
+                    },
+                    env!("CLEANDOCK_BUILD_REVISION")
+                ));
                 ui.label("Windows desktop enhancement");
             });
         }
@@ -2975,8 +3051,13 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                 );
             });
             settings_card(ui, p, "Maintenance", |ui| {
-                settings_switch(ui, p, &mut next.diagnostic_logging, "Keep session diagnostic log");
-                msg(ui, p, "Stores recent errors and recovery events in memory only. Disable to clear it; nothing is uploaded."); 
+                settings_switch(
+                    ui,
+                    p,
+                    &mut next.diagnostic_logging,
+                    "Keep session diagnostic log",
+                );
+                msg(ui, p, "Stores recent errors and recovery events in memory only. Disable to clear it; nothing is uploaded.");
                 ui.label(startup_summary());
                 msg(ui, p, "CleanDock runs without administrator rights. Permissions are requested only when needed.");
                 settings_switch(
@@ -3908,7 +3989,8 @@ pub(crate) fn settings_window(
         d.insert_temp(transition_id, (*tab, started));
         started
     });
-    let progress = if settings.animations && !settings.reduced_motion && !settings.low_resource_mode {
+    let progress = if settings.animations && !settings.reduced_motion && !settings.low_resource_mode
+    {
         ((now - started) / (0.18 / settings.animation_profile.speed() as f64)).clamp(0.0, 1.0)
             as f32
     } else {
@@ -4795,7 +4877,10 @@ fn settings_app_artwork(light: bool) -> (&'static str, &'static [u8]) {
 fn settings_artwork_follows_theme() {
     let (light_key, light_bytes) = settings_app_artwork(true);
     let (dark_key, dark_bytes) = settings_app_artwork(false);
-    assert_ne!(light_key, dark_key, "each theme needs its own texture cache");
+    assert_ne!(
+        light_key, dark_key,
+        "each theme needs its own texture cache"
+    );
     assert_eq!(
         light_bytes,
         include_bytes!(concat!(env!("OUT_DIR"), "/CleanDockSettingsIcon-Dark.ico")).as_slice()
