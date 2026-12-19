@@ -102,7 +102,11 @@ impl Key {
         let result = unsafe {
             RegOpenKeyExW(HKEY_CURRENT_USER, personalize_key(), 0, KEY_NOTIFY | KEY_READ, &mut key)
         };
-        (result == ERROR_SUCCESS).then_some(Self(key))
+        if result == ERROR_SUCCESS {
+            Some(Self(key))
+        } else {
+            None
+        }
     }
 
     fn read(&self, source: Source) -> Option<bool> {
@@ -112,7 +116,13 @@ impl Key {
     /// Arms a one-shot notification that signals `event` on the next value change.
     fn arm(&self, event: &OwnedEvent) -> bool {
         let result = unsafe {
-            RegNotifyChangeKeyValue(self.0, false, REG_NOTIFY_CHANGE_LAST_SET, Some(event.0), true)
+            RegNotifyChangeKeyValue(
+                self.0,
+                false,
+                REG_NOTIFY_CHANGE_LAST_SET,
+                event.0,
+                true,
+            )
         };
         result == ERROR_SUCCESS
     }
@@ -164,10 +174,10 @@ enum Wake {
 }
 
 fn wait_for_change(notify: &OwnedEvent, stop: &OwnedEvent) -> Wake {
-    let result = unsafe { WaitForMultipleObjects(&[notify.0, stop.0], false, INFINITE) };
+    let result = unsafe { WaitForMultipleObjects(&[stop.0, notify.0], false, INFINITE) };
     match result.0.wrapping_sub(WAIT_OBJECT_0.0) {
-        0 => Wake::Changed,
-        1 => Wake::Stop,
+        0 => Wake::Stop,
+        1 => Wake::Changed,
         _ => Wake::Failed,
     }
 }

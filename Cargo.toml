@@ -1,6 +1,6 @@
 [package]
 name = "cleandock"
-version = "0.5.8"
+version = "0.5.9"
 edition = "2021"
 default-run = "cleandock"
 
@@ -33,8 +33,10 @@ features = [
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
   "Win32_NetworkManagement_WiFi",
+  "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
   "Win32_Networking_NetworkListManager",
+  "Win32_Networking_WinSock",
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
@@ -47,6 +49,7 @@ features = [
   "Win32_System_Threading",
   "Win32_System_Variant",
   "Win32_UI_Accessibility",
+  "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
