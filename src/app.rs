@@ -595,8 +595,11 @@ impl DockApp {
         }
     }
     fn capacity(&self) -> usize {
-        let available = self.max_width - self.status_w() - START_W - PAD * 2.0 - 14.0 - self.slot_size();
-        (available / (self.slot_size() + self.settings.icon_spacing)).floor().max(1.0) as usize
+        let available =
+            self.max_width - self.status_w() - START_W - PAD * 2.0 - 14.0 - self.slot_size();
+        (available / (self.slot_size() + self.settings.icon_spacing))
+            .floor()
+            .max(1.0) as usize
     }
     fn visible_range(&self) -> std::ops::Range<usize> {
         let cap = self.capacity();
@@ -617,10 +620,14 @@ impl DockApp {
         }
     }
     fn head(&self) -> f32 {
-        self.base() * (self.magnification() - 1.0) + 42.0 + (self.base() + 9.0 - self.panel_h()).max(0.0)
+        self.base() * (self.magnification() - 1.0)
+            + 42.0
+            + (self.base() + 9.0 - self.panel_h()).max(0.0)
     }
     fn panel_h(&self) -> f32 {
-        self.settings.dock_size.max(self.settings.minimum_dock_height())
+        self.settings
+            .dock_size
+            .max(self.settings.minimum_dock_height())
     }
     fn panel_w(&self) -> f32 {
         let base = self.slot_size();
@@ -628,14 +635,25 @@ impl DockApp {
             .visible_range()
             .map(|n| (base + self.settings.icon_spacing) * self.items[n].presence.v.clamp(0.0, 1.0))
             .sum();
-        let extra = self.items.len().min(3) as f32 * base * (self.magnification() - 1.0) * self.hover.v.clamp(0.0, 1.0);
-        (PAD * 2.0 + START_W + base + self.settings.icon_spacing + slots + extra + 14.0 + self.status_w())
-            .min(self.max_width)
+        let extra = self.items.len().min(3) as f32
+            * base
+            * (self.magnification() - 1.0)
+            * self.hover.v.clamp(0.0, 1.0);
+        (PAD * 2.0
+            + START_W
+            + base
+            + self.settings.icon_spacing
+            + slots
+            + extra
+            + 14.0
+            + self.status_w())
+        .min(self.max_width)
     }
     fn envelope_width(&self) -> f32 {
         let count = self.items.len().saturating_add(1).max(1);
         let bucket = count.div_ceil(4).saturating_mul(4) as f32;
-        (PAD * 2. + START_W + bucket * (80. + self.settings.icon_spacing) + 160. + 14. + 151.).min(self.max_width)
+        (PAD * 2. + START_W + bucket * (80. + self.settings.icon_spacing) + 160. + 14. + 151.)
+            .min(self.max_width)
     }
     fn flyout_h(&self) -> f32 {
         match self.page {
@@ -678,7 +696,9 @@ impl DockApp {
         let sigma = base * 1.35;
         let slot_total: f32 = range
             .clone()
-            .map(|i| (slot_size + self.settings.icon_spacing) * self.items[i].presence.v.clamp(0.0, 1.0))
+            .map(|i| {
+                (slot_size + self.settings.icon_spacing) * self.items[i].presence.v.clamp(0.0, 1.0)
+            })
             .sum();
         let bounds_left = start.right() + 3.0 + slot_size + self.settings.icon_spacing;
         let bounds_right = status.left() - 9.0;
@@ -1363,9 +1383,15 @@ impl DockApp {
                     child.send_viewport_cmd(ViewportCommand::Focus);
                 }
                 controls::settings_window(
-                    child, &self.settings, self.light, self.monitors.len(),
-                    self.startup, self.notice.as_ref().map(|(s, _)| s.as_str()),
-                    &self.update, &mut self.settings_tab, &mut commands,
+                    child,
+                    &self.settings,
+                    self.light,
+                    self.monitors.len(),
+                    self.startup,
+                    self.notice.as_ref().map(|(s, _)| s.as_str()),
+                    &self.update,
+                    &mut self.settings_tab,
+                    &mut commands,
                 );
             },
         );

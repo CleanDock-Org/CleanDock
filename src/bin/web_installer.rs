@@ -2,13 +2,13 @@
 //! Custom Rust-based web installer for CleanDock.
 //! Downloads and verifies the latest stable release from GitHub, then launches the Inno Setup installer.
 
+use anyhow::Context as AnyhowContext;
 use eframe::egui::*;
 use std::io::Read;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Arc,
 };
-use anyhow::Context as AnyhowContext;
 #[allow(dead_code)]
 #[path = "../update_state.rs"]
 mod update_state;
@@ -18,9 +18,15 @@ const MAX_SETUP: u64 = 150 * 1024 * 1024;
 const MAX_META: u64 = 1024 * 1024;
 
 fn valid_repo(repo: &str) -> bool {
-    let Some((owner, name)) = repo.split_once('/') else { return false };
+    let Some((owner, name)) = repo.split_once('/') else {
+        return false;
+    };
     [owner, name].iter().all(|p| {
-        !p.is_empty() && *p != "." && *p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        !p.is_empty()
+            && *p != "."
+            && *p != ".."
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
     })
 }
 
@@ -31,13 +37,21 @@ fn allowed_host(url: &reqwest::Url) -> bool {
         && url.password().is_none()
         && matches!(
             url.host_str(),
-            Some("github.com" | "api.github.com" | "release-assets.githubusercontent.com" | "objects.githubusercontent.com")
+            Some(
+                "github.com"
+                    | "api.github.com"
+                    | "release-assets.githubusercontent.com"
+                    | "objects.githubusercontent.com"
+            )
         )
 }
 
 fn client() -> Result<reqwest::blocking::Client, Box<dyn std::error::Error + Send + Sync>> {
     Ok(reqwest::blocking::Client::builder()
-        .user_agent(concat!("CleanDock-WebInstaller/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!(
+            "CleanDock-WebInstaller/",
+            env!("CARGO_PKG_VERSION")
+        ))
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(240))
         .https_only(true)
@@ -51,17 +65,25 @@ fn client() -> Result<reqwest::blocking::Client, Box<dyn std::error::Error + Sen
         .build()?)
 }
 
-fn get_small(c: &reqwest::blocking::Client, url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+fn get_small(
+    c: &reqwest::blocking::Client,
+    url: &str,
+) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
     let mut bytes = Vec::new();
     let mut response = c.get(url).send()?.error_for_status()?;
-    response.by_ref().take(MAX_META + 1).read_to_end(&mut bytes)?;
+    response
+        .by_ref()
+        .take(MAX_META + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_META {
         return Err("Release metadata too large".into());
     }
     Ok(bytes)
 }
 
-fn parse_release(rel: &serde_json::Value) -> Result<Release, Box<dyn std::error::Error + Send + Sync>> {
+fn parse_release(
+    rel: &serde_json::Value,
+) -> Result<Release, Box<dyn std::error::Error + Send + Sync>> {
     if rel["draft"].as_bool().unwrap_or(false) || rel["prerelease"].as_bool().unwrap_or(false) {
         return Err("No stable release available".into());
     }
@@ -77,7 +99,10 @@ fn parse_release(rel: &serde_json::Value) -> Result<Release, Box<dyn std::error:
         .iter()
         .find(|a| a["name"].as_str() == Some(&setup_name))
         .ok_or("Release has no matching Windows installer")?;
-    if !assets.iter().any(|a| a["name"].as_str() == Some("SHA256SUMS.txt")) {
+    if !assets
+        .iter()
+        .any(|a| a["name"].as_str() == Some("SHA256SUMS.txt"))
+    {
         return Err("Release has no SHA256SUMS.txt".into());
     }
     let setup_size = asset["size"].as_u64().ok_or("Installer size missing")?;
@@ -98,14 +123,23 @@ fn latest_release() -> Result<Release, Box<dyn std::error::Error + Send + Sync>>
     if !valid_repo(REPO) {
         return Err("GitHub repository not configured".into());
     }
-    let rel: serde_json::Value = serde_json::from_slice(&get_small(&client()?, &format!("https://api.github.com/repos/{REPO}/releases/latest"))?)?;
+    let rel: serde_json::Value = serde_json::from_slice(&get_small(
+        &client()?,
+        &format!("https://api.github.com/repos/{REPO}/releases/latest"),
+    )?)?;
     parse_release(&rel)
 }
 
-fn expected_hash(sums: &str, name: &str) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+fn expected_hash(
+    sums: &str,
+    name: &str,
+) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let mut matches = sums.lines().filter_map(|line| {
         let (hash, filename) = line.split_once(char::is_whitespace)?;
-        let filename = filename.trim_start().strip_prefix('*').unwrap_or(filename.trim_start());
+        let filename = filename
+            .trim_start()
+            .strip_prefix('*')
+            .unwrap_or(filename.trim_start());
         (filename == name).then_some(hash)
     });
     let hash = matches.next().ok_or("Installer checksum missing")?;
@@ -119,12 +153,20 @@ fn expected_hash(sums: &str, name: &str) -> Result<String, Box<dyn std::error::E
 }
 
 fn asset_url(release: &Release, name: &str) -> String {
-    format!("https://github.com/{REPO}/releases/download/{}/{}", release.tag, name)
+    format!(
+        "https://github.com/{REPO}/releases/download/{}/{}",
+        release.tag, name
+    )
 }
 
 fn temp_dir() -> Result<std::path::PathBuf, Box<dyn std::error::Error + Send + Sync>> {
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
-    let path = std::env::temp_dir().join(format!("CleanDock-WebInstaller-{}-{nonce}", std::process::id()));
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "CleanDock-WebInstaller-{}-{nonce}",
+        std::process::id()
+    ));
     std::fs::create_dir(&path)?;
     Ok(path)
 }
@@ -151,7 +193,9 @@ fn verify_stream(
             return Err("Download cancelled".into());
         }
         let n = source.read(&mut buf)?;
-        if n == 0 { break; }
+        if n == 0 {
+            break;
+        }
         total += n as u64;
         if total > size || total > MAX_SETUP {
             return Err("Installer larger than expected".into());
@@ -179,7 +223,9 @@ fn download_release(
     progress: &mut impl FnMut(u64, u64),
     cancelled: &AtomicBool,
 ) -> Result<std::path::PathBuf, Box<dyn std::error::Error + Send + Sync>> {
-    if cancelled.load(Ordering::Acquire) { return Err("Download cancelled".into()); }
+    if cancelled.load(Ordering::Acquire) {
+        return Err("Download cancelled".into());
+    }
     let c = client()?;
     let sums = get_small(&c, &asset_url(release, "SHA256SUMS.txt"))?;
     let expected = expected_hash(std::str::from_utf8(&sums)?, &release.setup_name)?;
@@ -188,10 +234,23 @@ fn download_release(
             return Err("GitHub asset digest disagrees with release checksum".into());
         }
     }
-    let mut source = c.get(asset_url(release, &release.setup_name)).send()?.error_for_status()?;
+    let mut source = c
+        .get(asset_url(release, &release.setup_name))
+        .send()?
+        .error_for_status()?;
     let part = dir.join("setup.part");
-    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
-    verify_stream(&mut source, &mut out, release.setup_size, &expected, progress, cancelled)?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)?;
+    verify_stream(
+        &mut source,
+        &mut out,
+        release.setup_size,
+        &expected,
+        progress,
+        cancelled,
+    )?;
     out.sync_all()?;
     drop(out);
     let path = dir.join(&release.setup_name);
@@ -247,8 +306,14 @@ impl WebInstaller {
         });
     }
     fn download(&mut self, ctx: eframe::egui::Context) {
-        let Some(r) = self.release.clone() else { return; };
-        self.status = Status::Downloading { release: r.clone(), received: 0, total: r.setup_size };
+        let Some(r) = self.release.clone() else {
+            return;
+        };
+        self.status = Status::Downloading {
+            release: r.clone(),
+            received: 0,
+            total: r.setup_size,
+        };
         let tx = self.tx.clone();
         self.cancelled = Arc::new(AtomicBool::new(false));
         let cancelled = self.cancelled.clone();
@@ -256,17 +321,35 @@ impl WebInstaller {
             let dir = temp_dir().ok();
             let result = (|| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 let dir = dir.as_ref().ok_or("Failed to create temp directory")?;
-                let path = download_release(&r, dir, &mut |received, total| {
-                    let _ = tx.send(Status::Downloading { release: r.clone(), received, total });
-                    ctx.request_repaint();
-                }, &cancelled)?;
-                if cancelled.load(Ordering::Acquire) { return Err("Download cancelled".into()); }
-                let mut child = std::process::Command::new(&path).arg("/NORESTART").spawn().with_context(|| "Unable to start verified installer")?;
+                let path = download_release(
+                    &r,
+                    dir,
+                    &mut |received, total| {
+                        let _ = tx.send(Status::Downloading {
+                            release: r.clone(),
+                            received,
+                            total,
+                        });
+                        ctx.request_repaint();
+                    },
+                    &cancelled,
+                )?;
+                if cancelled.load(Ordering::Acquire) {
+                    return Err("Download cancelled".into());
+                }
+                let mut child = std::process::Command::new(&path)
+                    .arg("/NORESTART")
+                    .spawn()
+                    .with_context(|| "Unable to start verified installer")?;
                 let _ = tx.send(Status::InstallerOpen);
                 ctx.request_repaint();
                 let status = child.wait()?;
                 if !status.success() {
-                    return Err(format!("Setup cancelled or did not finish (exit code {:?})", status.code()).into());
+                    return Err(format!(
+                        "Setup cancelled or did not finish (exit code {:?})",
+                        status.code()
+                    )
+                    .into());
                 }
                 Ok(())
             })();
@@ -274,7 +357,9 @@ impl WebInstaller {
                 let _ = std::fs::remove_dir_all(dir);
             }
             let _ = tx.send(match result {
-                Ok(()) => Status::Finished("Setup completed. Launch CleanDock from Start if it did not restart.".into()),
+                Ok(()) => Status::Finished(
+                    "Setup completed. Launch CleanDock from Start if it did not restart.".into(),
+                ),
                 Err(e) => Status::Failed(format!("{e:#}")),
             });
             ctx.request_repaint();
@@ -285,11 +370,15 @@ impl WebInstaller {
 impl eframe::App for WebInstaller {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         while let Ok(s) = self.rx.try_recv() {
-            if !matches!(self.status, Status::Cancelling) || !matches!(s, Status::Downloading { .. }) {
+            if !matches!(self.status, Status::Cancelling)
+                || !matches!(s, Status::Downloading { .. })
+            {
                 self.status = s;
             }
         }
-        if matches!(self.status, Status::Downloading { .. }) && ctx.input(|i| i.viewport().close_requested()) {
+        if matches!(self.status, Status::Downloading { .. })
+            && ctx.input(|i| i.viewport().close_requested())
+        {
             self.cancelled.store(true, Ordering::Release);
             self.status = Status::Cancelling;
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);

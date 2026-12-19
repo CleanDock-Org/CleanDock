@@ -1,2 +1,5 @@
-/target
-/dist
+/target/
+/dist/
+*.pdb
+.env
+.env.*
