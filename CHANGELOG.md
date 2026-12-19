@@ -1,3 +1,10 @@
+## Update notifications and appearance
+- Added theme-specific artwork support for Check for Updates and Desktop & Dock, with built-in fallbacks.
+- Refined light and dark colors across the dock, settings and Control Center.
+- Extended optional native acrylic to the CleanDock notification panel on supported systems.
+- Added an available-update dock indicator and an Update now action in Notifications, with download progress and cancellation.
+- Added a separate update notification preference; quiet mode suppresses the dock indicator.
+
 ## Improvements
 - Added Original, Square, Rounded Square, and Circular application icon styles.
 - Added Classic Shelf, Modern, Retro, and Glass dock styles.

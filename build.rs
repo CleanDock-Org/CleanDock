@@ -27,6 +27,10 @@ fn main() {
         ("SettingsSoftware-Icon.ico", "SettingsSoftware-Icon.ico"),
         ("SettingAbout-Icon.ico", "SettingAbout-Icon.ico"),
         ("SettingsDesktop-Icon.ico", "SettingsDesktop-Icon.ico"),
+        ("CheckForUpdsIconWhite.ico", "CheckForUpdsIconWhite.ico"),
+        ("CheckForUpdsBlack.ico", "CheckForUpdsBlack.ico"),
+        ("DesktopDockWhite.ico", "DesktopDockWhite.ico"),
+        ("DesktopDockDark.ico", "DesktopDockDark.ico"),
     ] {
         embed(&out, file, output);
     }

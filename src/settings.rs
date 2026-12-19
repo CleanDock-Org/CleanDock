@@ -276,6 +276,7 @@ pub struct Settings {
     pub show_media: bool,
     pub show_notification_badges: bool,
     pub auto_check_updates: bool,
+    pub update_notifications: bool,
     pub beta_updates: bool,
     pub show_welcome: bool,
     pub pinned: Vec<PinnedApp>,
@@ -382,6 +383,7 @@ impl Default for Settings {
             show_media: true,
             show_notification_badges: true,
             auto_check_updates: true,
+            update_notifications: true,
             beta_updates: false,
             show_welcome: true,
             pinned: default_pins(),
@@ -927,12 +929,15 @@ path='C:\Example.exe'
             monitor: 1,
             monitor_device: r"\.\DISPLAY2".into(),
             show_notification_badges: false,
+            update_notifications: false,
             ..Settings::default()
         };
         let decoded: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(decoded.monitor, s.monitor);
         assert_eq!(decoded.monitor_device, s.monitor_device);
         assert!(!decoded.show_notification_badges);
+        assert!(!decoded.update_notifications);
+        assert!(Settings::default().update_notifications);
         assert!(Settings::default().show_notification_badges);
     }
 

@@ -29,7 +29,7 @@ pub const LAUNCHER_HEIGHT: f32 = 550.0;
 pub const LAUNCHER_WIDTH: f32 = 500.0;
 
 // Private layout constants shared by every panel.
-const PANEL_RADIUS: f32 = 14.0;
+pub(crate) const PANEL_RADIUS: f32 = 14.0;
 const PANEL_PAD: f32 = 16.0;
 const MAX_LABEL_CHARS: usize = 160;
 
@@ -216,7 +216,7 @@ impl Palette {
     fn new(light: bool) -> Self {
         if light {
             Self {
-                panel: Color32::from_rgb(248, 249, 252),
+                panel: Color32::from_rgb(241, 245, 250),
                 tile: Color32::WHITE,
                 border: Color32::from_rgb(218, 219, 222),
                 text: Color32::from_rgb(29, 30, 34),
@@ -227,8 +227,8 @@ impl Palette {
             }
         } else {
             Self {
-                panel: Color32::from_rgb(22, 25, 31),
-                tile: Color32::from_rgb(32, 36, 44),
+                panel: Color32::from_rgb(20, 24, 32),
+                tile: Color32::from_rgb(34, 40, 51),
                 border: Color32::from_rgb(58, 60, 65),
                 text: Color32::from_rgb(238, 239, 241),
                 muted: Color32::from_rgb(165, 167, 174),
@@ -1272,14 +1272,14 @@ fn quick_palette(light: bool) -> Palette {
     // Neutral material, not the previous opaque blue cards. Near-opaque
     // shell keeps text legible over bright and patterned wallpapers.
     if light {
-        p.panel = Color32::from_rgba_unmultiplied(232, 232, 235, 244);
+        p.panel = Color32::from_rgba_unmultiplied(244, 247, 252, 250);
         p.tile = Color32::from_white_alpha(153);
         p.border = Color32::from_black_alpha(42);
         p.text = Color32::from_rgb(32, 32, 35);
         p.muted = Color32::from_rgb(86, 87, 92);
         p.accent = Color32::from_rgb(22, 111, 219);
     } else {
-        p.panel = Color32::from_rgba_unmultiplied(33, 34, 37, 244);
+        p.panel = Color32::from_rgba_unmultiplied(26, 32, 42, 250);
         p.tile = Color32::from_white_alpha(23);
         p.border = Color32::from_white_alpha(53);
         p.text = Color32::from_rgb(246, 246, 248);
@@ -1330,9 +1330,9 @@ pub fn quick_with_media(
     if native_glass {
         // Reduce tint only when a native acrylic surface is underneath.
         p.panel = if light {
-            Color32::from_rgba_unmultiplied(232, 232, 235, 145)
+            Color32::from_rgba_unmultiplied(240, 246, 255, 155)
         } else {
-            Color32::from_rgba_unmultiplied(33, 34, 37, 165)
+            Color32::from_rgba_unmultiplied(24, 32, 45, 185)
         };
     }
     paint_quick_shell(ui.painter(), rect, p);
@@ -1838,6 +1838,21 @@ enum InfoPage {
     Fifth,
 }
 
+fn themed_settings_icon(p: Palette, desktop: bool) -> (&'static str, &'static [u8]) {
+    match (desktop, quick_light(p)) {
+        (true, true) => ("desktop-light", include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockDark.ico"))),
+        (true, false) => ("desktop-dark", include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockWhite.ico"))),
+        (false, true) => ("check-update-light", include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsBlack.ico"))),
+        (false, false) => ("check-update-dark", include_bytes!(concat!(env!("OUT_DIR"), "/CheckForUpdsIconWhite.ico"))),
+    }
+}
+
+fn paint_themed_settings_icon(painter: &Painter, rect: Rect, p: Palette, desktop: bool) -> bool {
+    let (key, bytes) = themed_settings_icon(p, desktop);
+    paint_embedded_icon(painter, rect, key, bytes)
+        || (desktop && paint_embedded_icon(painter, rect, "desktop-legacy", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsDesktop-Icon.ico"))))
+}
+
 fn info_navigation(
     ui: &mut Ui,
     p: Palette,
@@ -1883,12 +1898,10 @@ fn info_navigation(
             );
             ui.painter()
                 .rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
-            glyph(
-                ui.painter(),
-                pos2(rect.left() + 24.0, rect.center().y),
-                icon,
-                p.text,
-            );
+            let center = pos2(rect.left() + 24.0, rect.center().y);
+            if label != "Check for Updates" || !paint_themed_settings_icon(ui.painter(), Rect::from_center_size(center, vec2(26.0, 26.0)), p, false) {
+                glyph(ui.painter(), center, icon, p.text);
+            }
             text(
                 ui.painter(),
                 pos2(rect.left() + 48.0, rect.center().y),
@@ -2079,12 +2092,15 @@ fn update_status_ui(ui: &mut Ui, p: Palette, update: &UpdateStatus, out: &mut Ve
         });
     ui.add_space(6.0);
     let can_check = !update.busy() && !REPO.is_empty();
-    if ui
-        .add_enabled(can_check, Button::new("Check for updates"))
-        .clicked()
-    {
-        out.push(Command::CheckUpdates);
-    }
+    ui.horizontal(|ui| {
+        let (icon_rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+        if !paint_themed_settings_icon(ui.painter(), icon_rect, p, false) {
+            glyph(ui.painter(), icon_rect.center(), Icon::Refresh, p.text);
+        }
+        if ui.add_enabled(can_check, Button::new("Check for updates")).clicked() {
+            out.push(Command::CheckUpdates);
+        }
+    });
     ui.label(
         RichText::new("Downloads are checked against the release SHA-256 before setup opens.")
             .small()
@@ -2124,6 +2140,8 @@ fn updates_ui(
                     &mut settings.auto_check_updates,
                     "Automatically check for updates",
                 );
+                settings_switch(ui, p, &mut settings.update_notifications, "Show update notifications on the dock");
+                msg(ui, p, "Shows an update indicator and an Update now button in Notifications. Quiet mode suppresses the indicator.");
             });
         }
         InfoPage::Third => {
@@ -2137,6 +2155,7 @@ fn updates_ui(
             if ui.button("Reset update preferences").clicked() {
                 settings.beta_updates = false;
                 settings.auto_check_updates = Settings::default().auto_check_updates;
+                settings.update_notifications = Settings::default().update_notifications;
             }
         });
                 msg(ui, p, "A local preferences backup is created before installation. Changing channels requires a new update check.");
@@ -2739,6 +2758,7 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                     out.push(Command::NotificationAccess);
                 }
                 settings_switch(ui, p, &mut next.do_not_disturb, "Quiet dock notifications");
+                settings_switch(ui, p, &mut next.update_notifications, "Show CleanDock update notifications");
                 settings_switch(
                     ui,
                     p,
@@ -2868,6 +2888,7 @@ fn reset_general(next: &mut Settings) {
     next.notification_bounce = d.notification_bounce;
     next.notification_wiggle = d.notification_wiggle;
     next.notification_history = d.notification_history;
+    next.update_notifications = d.update_notifications;
     next.custom_notification_center = d.custom_notification_center;
     next.notification_bounce_secs = d.notification_bounce_secs;
     next.do_not_disturb = d.do_not_disturb;
@@ -2973,12 +2994,7 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
             ui.vertical_centered(|ui| {
                 ui.add_space(12.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::hover());
-                if !paint_embedded_icon(
-                    ui.painter(),
-                    rect,
-                    "Desktop & Dock",
-                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsDesktop-Icon.ico")),
-                ) {
+                if !paint_themed_settings_icon(ui.painter(), rect, p, true) {
                     ui.painter().rect_filled(rect, 18.0, p.tile);
                     glyph(ui.painter(), rect.center(), Icon::Gear, p.text);
                 }
@@ -3105,12 +3121,12 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
                     ui,
                     p,
                     &mut next.control_center_blur,
-                    "Native Control Center acrylic blur",
+                    "Frosted glass for Control Center and Notifications",
                 );
                 msg(
                     ui,
                     p,
-                    "Uses Windows acrylic on supported systems; falls back to translucent color.",
+                    "Uses Windows acrylic on supported systems; falls back to a solid tinted surface.",
                 );
                 settings_switch(ui, p, &mut next.custom_tint, "Use custom dock tint");
                 ui.add_enabled_ui(next.custom_tint, |ui| {
@@ -3444,19 +3460,19 @@ pub(crate) fn settings_window(
     }
     if modern {
         p.panel = if light {
-            Color32::from_rgb(248, 249, 252)
+            Color32::from_rgb(241, 245, 250)
         } else {
-            Color32::from_rgb(19, 22, 28)
+            Color32::from_rgb(18, 23, 31)
         };
         p.tile = if light {
             Color32::WHITE
         } else {
-            Color32::from_rgb(29, 33, 41)
+            Color32::from_rgb(30, 37, 48)
         };
         p.border = if light {
-            Color32::from_rgb(225, 230, 238)
+            Color32::from_rgb(213, 223, 235)
         } else {
-            Color32::from_rgb(47, 54, 66)
+            Color32::from_rgb(52, 63, 80)
         };
     }
     // Popups and child widgets must inherit the same base theme.
@@ -3681,7 +3697,12 @@ pub(crate) fn settings_window(
                             )),
                         };
                         let icon_rect = Rect::from_center_size(center, vec2(27.0, 27.0));
-                        if !paint_embedded_icon(ui.painter(), icon_rect, t.label(), artwork) {
+                        let painted = if t == SettingsTab::Appearance {
+                            paint_themed_settings_icon(ui.painter(), icon_rect, p, true)
+                        } else {
+                            paint_embedded_icon(ui.painter(), icon_rect, t.label(), artwork)
+                        };
+                        if !painted {
                             ui.painter().rect_filled(icon_rect, 6.0, icon_color);
                             glyph(ui.painter(), center, icon, Color32::WHITE);
                         }
@@ -3870,7 +3891,15 @@ pub fn preferences(
 
 /// Flat shell for the launcher and drill-down panels.
 fn panel(ui: &mut Ui, rect: Rect, light: bool) -> (Ui, Palette) {
-    let p = Palette::new(light);
+    panel_with_glass(ui, rect, light, false)
+}
+
+fn panel_with_glass(ui: &mut Ui, rect: Rect, light: bool, native_glass: bool) -> (Ui, Palette) {
+    let mut p = Palette::new(light);
+    if native_glass {
+        p.panel = if light { Color32::from_rgba_unmultiplied(240, 246, 255, 180) }
+            else { Color32::from_rgba_unmultiplied(24, 32, 45, 205) };
+    }
     p.paint_shell(ui.painter(), rect);
     let mut inner = ui.new_child(
         UiBuilder::new()
@@ -6683,9 +6712,11 @@ pub fn notification_panel(
     rows: &[(String, String, crate::platform::notifications::Badge)],
     history: &[(String, String, std::time::Instant)],
     quiet: bool,
+    native_glass: bool,
+    update: Option<&UpdateStatus>,
     out: &mut Vec<Command>,
 ) {
-    let (mut ui, p) = panel(ui, rect, light);
+    let (mut ui, p) = panel_with_glass(ui, rect, light, native_glass);
     header(&mut ui, p, "Notifications", out);
     ui.horizontal_wrapped(|ui| {
         if ui.button("Clear all dock badges").clicked() {
@@ -6704,8 +6735,28 @@ pub fn notification_panel(
         0.,
         "notification-list",
         |ui| {
-            if rows.is_empty() {
-                msg(ui, p, "No new dock notifications.");
+            if let Some(UpdateStatus::Available(release)) = update {
+                settings_card(ui, p, "CleanDock update available", |ui| {
+                    ui.label(RichText::new(format!("Version {} is ready to install", release.version)).color(p.accent).strong());
+                    msg(ui, p, "Save your work before installing. The installer is verified before opening.");
+                    if ui.button("Update now").clicked() {
+                        out.push(Command::InstallUpdate);
+                    }
+                });
+            } else if let Some(UpdateStatus::Downloading { received, total, .. }) = update {
+                settings_card(ui, p, "Downloading CleanDock update", |ui| {
+                    ui.add(ProgressBar::new((*received as f32 / (*total).max(1) as f32).clamp(0.0, 1.0)).show_percentage());
+                    if ui.button("Cancel download").clicked() { out.push(Command::CancelUpdate); }
+                });
+            } else if matches!(update, Some(UpdateStatus::Cancelling)) {
+                msg(ui, p, "Cancelling update download…");
+            } else if matches!(update, Some(UpdateStatus::InstallerOpen)) {
+                msg(ui, p, "Installer open. Follow the setup instructions.");
+            } else if let Some(UpdateStatus::Failed(message)) = update {
+                msg(ui, p, message);
+            }
+            if rows.is_empty() && !matches!(update, Some(UpdateStatus::Available(_))) {
+                msg(ui, p, "No new app notifications.");
             }
             for (key, name, badge) in rows {
                 ui.group(|ui| {
@@ -6737,7 +6788,7 @@ pub fn notification_panel(
                     );
                 }
             }
-            msg(ui,p,"Only Windows notifications and app attention requests are counted. Clearing here does not delete Windows notifications.");
+            msg(ui,p,"App badges count Windows notifications and attention requests. Clearing badges does not dismiss available CleanDock updates or delete Windows notifications.");
         },
     );
 }

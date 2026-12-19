@@ -824,6 +824,11 @@ impl DockApp {
                     if !matches!(self.update, UpdateStatus::Cancelling)
                         || !matches!(status, UpdateStatus::Downloading { .. })
                     {
+                        if let UpdateStatus::Available(release) = &status {
+                            if self.settings.update_notifications && !self.settings.do_not_disturb && !self.safe_mode {
+                                self.notify(format!("CleanDock {} available · Open dock notifications", release.version));
+                            }
+                        }
                         self.update = status;
                     }
                 }
@@ -1511,13 +1516,13 @@ impl DockApp {
         .round() as u8;
         let (mut fill, border, fg) = if light {
             (
-                Color32::from_rgba_unmultiplied(244, 244, 245, alpha),
+                Color32::from_rgba_unmultiplied(242, 247, 254, alpha),
                 Color32::from_black_alpha(40),
                 Color32::from_gray(30),
             )
         } else {
             (
-                Color32::from_rgba_unmultiplied(27, 28, 31, alpha),
+                Color32::from_rgba_unmultiplied(25, 31, 41, alpha),
                 Color32::from_white_alpha(46),
                 Color32::from_gray(235),
             )
@@ -2093,11 +2098,14 @@ impl DockApp {
             badges.values().map(|b| b.count).sum()
         };
         let notification_attention = badges.values().any(|b| b.attention);
-        let notification_rect = if self.settings.show_notification_badges
-            && !self.settings.do_not_disturb
-            && (notification_count > 0 || notification_attention)
+        let update_alert = self.settings.update_notifications && !self.safe_mode
+            && matches!(self.update, UpdateStatus::Available(_));
+        let notification_rect = if !self.settings.do_not_disturb
+            && (update_alert || (self.settings.show_notification_badges && (notification_count > 0 || notification_attention)))
         {
-            let label = if notification_count > 99 {
+            let label = if update_alert {
+                "↑".into()
+            } else if notification_count > 99 {
                 "99+".into()
             } else if notification_count > 0 {
                 notification_count.to_string()
@@ -2107,7 +2115,7 @@ impl DockApp {
             let width = if label.len() > 2 { 23. } else { 17. };
             Some((
                 Rect::from_min_size(
-                    pos2(lay.status.right() - width, lay.status.top() - 2.),
+                    pos2(lay.status.right() - width, lay.status.top()),
                     vec2(width, 15.),
                 ),
                 label,
@@ -2124,7 +2132,11 @@ impl DockApp {
                 .as_ref()
                 .is_some_and(|(r, _)| pointer.is_some_and(|p| r.contains(p)))
             {
-                actions.push(Action::Notifications);
+                if update_alert {
+                    actions.push(Action::Control(Control::View(Page::Notifications)));
+                } else {
+                    actions.push(Action::Notifications);
+                }
             } else {
                 actions.push(Action::ToggleQuick);
             }
@@ -2179,7 +2191,7 @@ impl DockApp {
                     fg,
                 );
             }
-            sr.on_hover_text("Open Control Center · Right-click for notifications");
+            sr.on_hover_text(if update_alert { "CleanDock update available · Click the blue arrow to install" } else { "Open Control Center · Right-click for notifications" });
         } else {
             let cy = lay.status.center().y;
             draw_wifi(
@@ -2225,7 +2237,9 @@ impl DockApp {
                 FontId::proportional(10.0),
                 fg,
             );
-            if !self.quick_open {
+            if update_alert {
+                sr.on_hover_text("CleanDock update available · Click the blue arrow to install");
+            } else if !self.quick_open {
                 let (b, detail) = controls::battery_label(&self.power);
                 sr.on_hover_text(format!(
                     "{} · {}\n{}\n{}\nClick to open Control center · Right-click for notifications",
@@ -2265,7 +2279,7 @@ impl DockApp {
             }
         }
         if let Some((r, label)) = notification_rect {
-            p.rect_filled(r, 7.5, Color32::from_rgb(206, 32, 50));
+            p.rect_filled(r, 7.5, if update_alert { Color32::from_rgb(32, 105, 210) } else { Color32::from_rgb(206, 32, 50) });
             p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
@@ -2567,6 +2581,8 @@ impl DockApp {
                     &rows,
                     &self.badge_history,
                     self.settings.do_not_disturb,
+                    self.quick_acrylic.active(),
+                    (self.settings.update_notifications && !self.safe_mode).then_some(&self.update),
                     &mut commands,
                 );
             }
@@ -3971,10 +3987,10 @@ impl DockApp {
             }
             if let Some(q) = popup {
                 if q.is_positive() {
-                    if self.page == Page::Quick {
+                    if matches!(self.page, Page::Quick | Page::Notifications) {
                         hit.push(crate::geometry::dock_hit_region(
                             q,
-                            controls::QUICK_RADIUS,
+                            if self.page == Page::Quick { controls::QUICK_RADIUS } else { controls::PANEL_RADIUS },
                             origin,
                             ppp,
                             w,
@@ -3998,7 +4014,7 @@ impl DockApp {
         let was_active = self.quick_acrylic.active();
         if region_ready
             && self.quick_open
-            && self.page == Page::Quick
+            && matches!(self.page, Page::Quick | Page::Notifications)
             && !dragging
             && !self.safe_mode
             && self.settings.control_center_blur
@@ -4009,7 +4025,8 @@ impl DockApp {
                 // Convert the exact popup rectangle from logical viewport coordinates
                 // into the currently installed native surface. No full-screen blur.
                 let (l, t, r, b) = crate::geometry::pixel_rect(q, origin, ppp, w, h);
-                let diameter = (2. * controls::QUICK_RADIUS * ppp).round() as i32;
+                let radius = if self.page == Page::Quick { controls::QUICK_RADIUS } else { controls::PANEL_RADIUS };
+                let diameter = (2. * radius * ppp).round() as i32;
                 if area.is_some()
                     && r > l
                     && b > t
