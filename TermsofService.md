@@ -6,15 +6,25 @@ The following Terms govern CleanDock software, official installers and updates, 
 
 ## 1. Permission to use CleanDock
 
-You have the right to download, install and use official versions of CleanDock for personal and professional needs. CleanDock is proprietary software. This permission is nonexclusive and does not imply any transfer of ownership of the software and/or its source code.
+You may download, install and use official CleanDock installers and builds for personal or professional purposes. This permission is nonexclusive and does not transfer ownership of CleanDock or any of its rights.
 
-Except where required by applicable law, allowed by the GitHub's Terms of Service, or third party license, you shall not:
+The source code is governed by the [CleanDock Open Source Code License](LICENSE). Subject to that license, you may use, copy, modify and incorporate CleanDock source code, in whole or in part, for personal or commercial purposes.
 
-- copy, modify, distribute, republish or sell the proprietary source code or software of CleanDock,
-- distribute modified versions without permission or remove any copyrights and/or ownership notices,
-- falsely represent an unofficial or modified version as an official version of CleanDock.
+The LICENSE also provides that:
 
-GitHub Terms of Service and licensing of third party components continue to apply according to their terms.
+- UI elements, visual designs, images, graphics, branding, trademarks, logos and other assets are excluded from the source-code permission and remain with their respective contributors and the repository owner.
+- only the repository owner and 1chenyip may fork, duplicate or redistribute CleanDock or a complete distribution of it;
+- no other person or entity may publish, mirror, sublicense, sell or otherwise redistribute a CleanDock project or distribution containing its UI or assets.
+- source-code reuse does not permit redistribution of the project or its complete distribution.
+
+Third-party code and components remain subject to their own licenses. GitHub's Terms of Service and applicable laws also continue to apply.
+
+Except for rights expressly granted by the LICENSE or applicable law, you shall not:
+
+- remove or alter notices required by applicable law or by a third-party license;
+- represent CleanDock's UI, assets or branding as independent works created by you;
+- redistribute an unofficial version or build without authorization;
+- claim that an unofficial or modified version is an official CleanDock release.
 
 ## 2. Acceptable use
 
@@ -24,7 +34,7 @@ Utilize the program legally and only on the machines that you have legal access 
 
 CleanDock uses Windows functionality such as taskbar, startup, hotkeys, networking, audio and power controls. Some features might not function on all machines or all versions of Windows OS. Replace Mode might impact the performance of the taskbar that is shipped by default with Windows.
 
-Save your work before applying any updates and system power controls. Automatic updates could be controlled through the Updates menu in CleanDock. CleanDock's features, enhancements or removals are out of the question. Download the installer and updates only from the [official releases](https://github.com/Aidenthebest6789/CleanDock/releases).
+Save your work before applying updates or using system power controls. Automatic updates can be enabled or disabled through the Updates menu in CleanDock. Features and update content may change over time. Download installers and updates only from the [official releases](https://github.com/Aidenthebest6789/CleanDock/releases).
 
 ## 4. Liability and warranty
 
@@ -34,7 +44,9 @@ Nothing in these Terms shall operate so as to exclude or limit any liability or 
 
 ## 5. Termination and updates
 
-You have the right to discontinue using CleanDock and uninstalling it. The permission to use proprietary software may be revoked upon material breach of these Terms, if any. The updated Terms will be published in the official repository with a new effective date. Where necessary, the user will be notified about any material updates to the Terms.
+You may stop using CleanDock at any time and uninstall it. A material breach of these Terms may result in the suspension or termination of your permission to use official builds, subject to applicable law and the rights granted by the source-code LICENSE.
+
+The updated Terms will be published in the official repository with a new effective date. Where necessary, users will be notified of material updates to the Terms.
 
 ## 6. Privacy and contacts
 
