@@ -2,7 +2,9 @@ name: Sync main into v2
 
 # After the "Windows checks" workflow succeeds on a push to main, merge that exact
 # commit into v2 so v2 stays up to date. This only ever changes v2; main is never touched.
-# If the merge conflicts, the job fails and v2 is left unchanged, so resolve it by hand.
+# v2 keeps its own README.md, LICENSE and CONTRIBUTING.md: whatever main does to those
+# three files is ignored. If any other file conflicts, the job fails and v2 is left
+# unchanged, so resolve it by hand.
 on:
   workflow_run:
     workflows: ["Windows checks"]
@@ -40,5 +42,20 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
           # Merge the commit that passed the checks, not whatever main has become since.
-          git merge --no-ff -m "Merge main into v2 (${MAIN_SHA::7})" "$MAIN_SHA"
+          git merge --no-commit --no-ff "$MAIN_SHA" || true
+          if [ ! -f .git/MERGE_HEAD ]; then
+            echo "v2 already contains $MAIN_SHA; nothing to merge."
+            exit 0
+          fi
+          # Keep v2's own versions of these files, even where main changed them or they conflict.
+          for f in README.md LICENSE CONTRIBUTING.md; do
+            git checkout HEAD -- "$f"
+          done
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "::error::Unresolved merge conflicts in files other than README/LICENSE/CONTRIBUTING:"
+            git diff --name-only --diff-filter=U
+            git merge --abort
+            exit 1
+          fi
+          git commit -m "Merge main into v2 (${MAIN_SHA::7})"
           git push origin HEAD:v2
