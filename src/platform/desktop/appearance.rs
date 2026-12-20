@@ -454,3 +454,147 @@ pub fn place_if_changed(hwnd: HWND, desired: RECT) {
         desired.bottom - desired.top,
     );
 }
+/// A brief translucent window silhouette that travels from the window's
+/// physical bounds to its dock icon. No capture, hooks, or desktop-wide
+/// rendering. The real minimize request remains the ordinary Windows action.
+#[derive(Default)]
+pub struct WindowMotion {
+    hwnd: Option<HWND>,
+    flight: Option<(RECT, RECT, std::time::Instant, f32)>,
+}
+
+impl WindowMotion {
+    fn create() -> Option<HWND> {
+        use windows::{core::w, Win32::System::LibraryLoader::GetModuleHandleW};
+        static CLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        // The class belongs to CleanDock; the disabled layered popup neither
+        // accepts input nor takes focus. Windows owns the stock brush.
+        unsafe {
+            let module = GetModuleHandleW(None).ok()?;
+            let instance = HINSTANCE(module.0);
+            let class = w!("CleanDock.WindowMotion");
+            if !*CLASS.get_or_init(|| {
+                RegisterClassW(&WNDCLASSW {
+                    hInstance: instance,
+                    lpfnWndProc: Some(acrylic_wndproc),
+                    lpszClassName: class,
+                    hbrBackground: HBRUSH(GetStockObject(GRAY_BRUSH).0),
+                    ..Default::default()
+                }) != 0
+            }) {
+                return None;
+            }
+            CreateWindowExW(
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_TOPMOST,
+                class,
+                w!("CleanDock Window Motion"),
+                WS_POPUP | WS_DISABLED | WS_BORDER,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                instance,
+                None,
+            )
+            .ok()
+        }
+    }
+
+    pub fn begin(&mut self, source: RECT, target: RECT, light: bool, seconds: f32) {
+        self.hide();
+        if source.right <= source.left
+            || source.bottom <= source.top
+            || target.right <= target.left
+            || target.bottom <= target.top
+        {
+            return;
+        }
+        if self.hwnd.is_none() {
+            self.hwnd = Self::create();
+        }
+        let Some(h) = self.hwnd else {
+            return;
+        };
+        // Never show until the translucent, click-through attributes succeeded.
+        if unsafe {
+            SetLayeredWindowAttributes(h, COLORREF(0), if light { 100 } else { 135 }, LWA_ALPHA)
+        }
+        .is_err()
+        {
+            return;
+        }
+        self.flight = Some((
+            source,
+            target,
+            std::time::Instant::now(),
+            seconds.clamp(0.16, 0.65),
+        ));
+        let _ = self.tick();
+    }
+
+    pub fn tick(&mut self) -> bool {
+        let (Some(h), Some((a, b, started, duration))) = (self.hwnd, self.flight) else {
+            return false;
+        };
+        let progress = started.elapsed().as_secs_f32() / duration;
+        if progress >= 1.0 {
+            self.hide();
+            return false;
+        }
+        let t = crate::dock_features::ease_arrival(progress);
+        let lerp =
+            |from: i32, to: i32| (from as f32 + (to as f32 - from as f32) * t).round() as i32;
+        let (left, top, right, bottom) = (
+            lerp(a.left, b.left),
+            lerp(a.top, b.top),
+            lerp(a.right, b.right),
+            lerp(a.bottom, b.bottom),
+        );
+        let alpha = (125.0 * (1.0 - progress * 0.85)) as u8;
+        // The HWND is exclusively owned by this object on the GUI thread.
+        let ok = unsafe {
+            SetLayeredWindowAttributes(h, COLORREF(0), alpha, LWA_ALPHA).is_ok()
+                && SetWindowPos(
+                    h,
+                    HWND_TOPMOST,
+                    left,
+                    top,
+                    (right - left).max(1),
+                    (bottom - top).max(1),
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                )
+                .is_ok()
+        };
+        if !ok {
+            self.hide();
+        }
+        ok
+    }
+
+    pub fn hide(&mut self) {
+        if self.flight.take().is_some() {
+            if let Some(h) = self.hwnd {
+                unsafe {
+                    let _ = ShowWindow(h, SW_HIDE);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for WindowMotion {
+    fn drop(&mut self) {
+        self.hide();
+        if let Some(h) = self.hwnd.take() {
+            unsafe {
+                let _ = DestroyWindow(h);
+            }
+        }
+    }
+}

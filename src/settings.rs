@@ -32,6 +32,10 @@ const DEFAULT_ICON_SPACING: f32 = 6.0;
 pub const MAGNIFICATION: RangeInclusive<f32> = 1.0..=1.8;
 pub const OPACITY: RangeInclusive<u8> = 60..=100;
 pub const MAX_DOCK_DISPLAYS: u8 = 3;
+pub const MAGNIFICATION_RADIUS: RangeInclusive<f32> = 0.75..=3.0;
+pub const DRAG_REMOVE_DISTANCE: RangeInclusive<f32> = 1.0..=3.0;
+pub const EFFECT_PERCENT: RangeInclusive<u8> = 0..=100;
+pub const EDGE_SENSITIVITY: RangeInclusive<u8> = 1..=16;
 pub const PREVIEW_DELAY_MS: RangeInclusive<u32> = 0..=1500;
 pub const RECENT_LIMIT: RangeInclusive<u8> = 1..=12;
 
@@ -243,6 +247,25 @@ pub struct Settings {
     pub icon_spacing: f32,
     #[serde(serialize_with = "short_f32")]
     pub magnification: f32,
+    pub magnification_radius: f32,
+    pub smooth_dock_resize: bool,
+    pub smooth_app_focus: bool,
+    pub dock_shadow: u8,
+    pub dock_glass_blur: bool,
+    pub glass_transparency: u8,
+    pub drag_to_remove: bool,
+    pub drag_remove_distance: f32,
+    pub resize_from_dock: bool,
+    pub recent_app_limit: u8,
+    pub folder_stack_fan: bool,
+    pub animated_stacks: bool,
+    pub reveal_sensitivity: u8,
+    pub foreground_only_hide: bool,
+    pub cursor_display_only: bool,
+    pub quiet_fullscreen: bool,
+    pub recent_jump_lists: bool,
+    pub desktop_reveal_action: bool,
+    pub focus_indicator: bool,
     pub monitor: usize,
     /// Stable display identity; index remains a fallback for old settings.
     pub monitor_device: String,
@@ -373,6 +396,25 @@ impl Default for Settings {
             dock_roundness: DEFAULT_DOCK_ROUNDNESS,
             icon_spacing: DEFAULT_ICON_SPACING,
             magnification: DEFAULT_MAGNIFICATION,
+            magnification_radius: 1.65,
+            smooth_dock_resize: true,
+            smooth_app_focus: true,
+            dock_shadow: 45,
+            dock_glass_blur: true,
+            glass_transparency: 55,
+            drag_to_remove: true,
+            drag_remove_distance: 1.6,
+            resize_from_dock: true,
+            recent_app_limit: 6,
+            folder_stack_fan: false,
+            animated_stacks: true,
+            reveal_sensitivity: 3,
+            foreground_only_hide: true,
+            cursor_display_only: false,
+            quiet_fullscreen: true,
+            recent_jump_lists: true,
+            desktop_reveal_action: true,
+            focus_indicator: true,
             monitor: 0,
             monitor_device: String::new(),
             dock_display_count: 1,
@@ -722,6 +764,29 @@ impl Settings {
 
     pub fn normalize_dock_options(&mut self) {
         self.dock_display_count = self.dock_display_count.clamp(1, MAX_DOCK_DISPLAYS);
+        self.magnification_radius =
+            clamp_finite(self.magnification_radius, &MAGNIFICATION_RADIUS, 1.65);
+        self.drag_remove_distance =
+            clamp_finite(self.drag_remove_distance, &DRAG_REMOVE_DISTANCE, 1.6);
+        self.dock_shadow = self
+            .dock_shadow
+            .clamp(*EFFECT_PERCENT.start(), *EFFECT_PERCENT.end());
+        self.glass_transparency = self
+            .glass_transparency
+            .clamp(*EFFECT_PERCENT.start(), *EFFECT_PERCENT.end());
+        self.recent_app_limit = self
+            .recent_app_limit
+            .clamp(*RECENT_LIMIT.start(), *RECENT_LIMIT.end());
+        self.reveal_sensitivity = self
+            .reveal_sensitivity
+            .clamp(*EDGE_SENSITIVITY.start(), *EDGE_SENSITIVITY.end());
+        if self.folder_stack_list {
+            self.folder_stack_fan = false;
+        }
+        // A cursor-only dock cannot reserve an edge on an inactive display.
+        if self.cursor_display_only && self.dock_display_count > 1 {
+            self.avoid_window_overlap = false;
+        }
         self.preview_delay_ms = self
             .preview_delay_ms
             .clamp(*PREVIEW_DELAY_MS.start(), *PREVIEW_DELAY_MS.end());
@@ -893,6 +958,9 @@ impl Settings {
         self.auto_check_updates = false;
         self.show_notification_badges = false;
         self.show_recent_apps = false;
+        self.dock_glass_blur = false;
+        self.recent_jump_lists = false;
+        self.cursor_display_only = false;
         self.show_minimized_windows = false;
         self.show_recycle_bin = false;
         self.folder_stacks = false;
@@ -1733,4 +1801,28 @@ mod advanced_dock_tests {
         assert_eq!(decoded.dock_display_count, 3);
         assert_eq!(decoded.app_rules, settings.app_rules);
     }
+}
+#[cfg(test)]
+#[test]
+fn dock_experience_preferences_roundtrip_and_normalize() {
+    let mut settings: Settings = toml::from_str("icon_size = 48").unwrap();
+    assert_eq!(settings.recent_app_limit, 6);
+    settings.folder_stack_list = true;
+    settings.folder_stack_fan = true;
+    settings.recent_app_limit = 255;
+    settings.glass_transparency = 255;
+    settings.dock_display_count = 3;
+    settings.cursor_display_only = true;
+    settings.avoid_window_overlap = true;
+    settings.magnification_radius = 99.0;
+    settings.normalize_dock_options();
+    assert!(!settings.folder_stack_fan);
+    assert!(!settings.avoid_window_overlap);
+    assert_eq!(settings.recent_app_limit, *RECENT_LIMIT.end());
+    assert_eq!(settings.glass_transparency, *EFFECT_PERCENT.end());
+    assert_eq!(settings.magnification_radius, *MAGNIFICATION_RADIUS.end());
+    let copy: Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+    assert!(copy.cursor_display_only);
+    assert_eq!(copy.recent_app_limit, settings.recent_app_limit);
+    assert_eq!(copy.glass_transparency, settings.glass_transparency);
 }

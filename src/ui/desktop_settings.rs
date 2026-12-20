@@ -11,6 +11,26 @@ pub(super) fn reset_appearance(next: &mut Settings) {
     next.dock_roundness = d.dock_roundness;
     next.icon_spacing = d.icon_spacing;
     next.magnification = d.magnification;
+    next.magnification_radius = d.magnification_radius;
+    next.smooth_dock_resize = d.smooth_dock_resize;
+    next.smooth_app_focus = d.smooth_app_focus;
+    next.dock_shadow = d.dock_shadow;
+    next.dock_glass_blur = d.dock_glass_blur;
+    next.glass_transparency = d.glass_transparency;
+    next.drag_to_remove = d.drag_to_remove;
+    next.drag_remove_distance = d.drag_remove_distance;
+    next.resize_from_dock = d.resize_from_dock;
+    next.recent_app_limit = d.recent_app_limit;
+    next.folder_stack_fan = d.folder_stack_fan;
+    next.animated_stacks = d.animated_stacks;
+    next.reveal_sensitivity = d.reveal_sensitivity;
+    next.foreground_only_hide = d.foreground_only_hide;
+    next.cursor_display_only = d.cursor_display_only;
+    next.quiet_fullscreen = d.quiet_fullscreen;
+    next.recent_jump_lists = d.recent_jump_lists;
+    next.desktop_reveal_action = d.desktop_reveal_action;
+    next.focus_indicator = d.focus_indicator;
+
     next.opacity = d.opacity;
     next.liquid_glass = d.liquid_glass;
     next.control_center_blur = d.control_center_blur;
@@ -314,6 +334,41 @@ pub(super) fn appearance_tab(
                     "Dock opacity",
                 );
                 ui.add(Slider::new(&mut next.opacity, crate::settings::OPACITY).suffix("%"));
+                setting_heading(
+                    ui,
+                    p,
+                    &mut next.dock_shadow,
+                    factory_settings().dock_shadow,
+                    "Dock shadow",
+                );
+                ui.add(
+                    Slider::new(&mut next.dock_shadow, crate::settings::EFFECT_PERCENT).suffix("%"),
+                );
+                resettable_detail_switch(
+                    ui,
+                    p,
+                    &mut next.dock_glass_blur,
+                    factory_settings().dock_glass_blur,
+                    "Native frosted glass",
+                    "Use Windows desktop acrylic when available in the Glass style.",
+                    Some(Icon::Sun),
+                );
+                ui.add_enabled_ui(next.dock_glass_blur, |ui| {
+                    setting_heading(
+                        ui,
+                        p,
+                        &mut next.glass_transparency,
+                        factory_settings().glass_transparency,
+                        "Glass transparency",
+                    );
+                    ui.add(
+                        Slider::new(
+                            &mut next.glass_transparency,
+                            crate::settings::EFFECT_PERCENT,
+                        )
+                        .suffix("%"),
+                    );
+                });
                 CollapsingHeader::new("Advanced appearance").show(ui, |ui| {
                     setting_heading(
                         ui,
@@ -335,13 +390,13 @@ pub(super) fn appearance_tab(
                             "Liquid Glass highlights",
                         );
                     });
-                    ui.add_enabled_ui(!modern, |ui| {
+                    ui.add_enabled_ui(!next.dock_edge.vertical(), |ui| {
                         resettable_switch(
                             ui,
                             p,
                             &mut next.classic_reflections,
                             factory_settings().classic_reflections,
-                            "Classic icon reflections",
+                            "Icon reflections (horizontal dock)",
                         );
                     });
                     ui.add_enabled_ui(
@@ -443,6 +498,51 @@ pub(super) fn appearance_tab(
                         .max_decimals(2)
                         .suffix("×"),
                 );
+            });
+            settings_card(ui, p, "Icon behavior", |ui| {
+                setting_heading(
+                    ui,
+                    p,
+                    &mut next.magnification_radius,
+                    factory_settings().magnification_radius,
+                    "Magnification radius",
+                );
+                ui.add(
+                    Slider::new(
+                        &mut next.magnification_radius,
+                        crate::settings::MAGNIFICATION_RADIUS,
+                    )
+                    .step_by(0.1)
+                    .suffix(" icons"),
+                );
+                resettable_switch(
+                    ui,
+                    p,
+                    &mut next.focus_indicator,
+                    factory_settings().focus_indicator,
+                    "Highlight focused application",
+                );
+                resettable_detail_switch(ui, p, &mut next.resize_from_dock, factory_settings().resize_from_dock,
+                    "Resize directly from dock", "Drag the divider beside the status controls to resize icons and dock thickness.", Some(Icon::Sliders));
+                resettable_detail_switch(ui, p, &mut next.drag_to_remove, factory_settings().drag_to_remove,
+                    "Drag to unpin", "Drag a pinned app away from the dock to remove its shortcut. The app is not uninstalled.", None);
+                ui.add_enabled_ui(next.drag_to_remove, |ui| {
+                    setting_heading(
+                        ui,
+                        p,
+                        &mut next.drag_remove_distance,
+                        factory_settings().drag_remove_distance,
+                        "Unpin distance",
+                    );
+                    ui.add(
+                        Slider::new(
+                            &mut next.drag_remove_distance,
+                            crate::settings::DRAG_REMOVE_DISTANCE,
+                        )
+                        .step_by(0.1)
+                        .suffix(" icons"),
+                    );
+                });
             });
             settings_card(ui, p, "Colors and indicators", |ui| {
                 resettable_switch(
@@ -591,6 +691,36 @@ pub(super) fn appearance_tab(
                     )
                     .suffix(" ms"),
                 );
+                resettable_switch(
+                    ui,
+                    p,
+                    &mut next.quiet_fullscreen,
+                    factory_settings().quiet_fullscreen,
+                    "Quiet notifications during fullscreen",
+                );
+                ui.add_enabled_ui(settings_motion_enabled(next), |ui| {
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut next.smooth_dock_resize,
+                        factory_settings().smooth_dock_resize,
+                        "Animate dock expansion and contraction",
+                    );
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut next.smooth_app_focus,
+                        factory_settings().smooth_app_focus,
+                        "Animate application focus changes",
+                    );
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut next.animated_stacks,
+                        factory_settings().animated_stacks,
+                        "Animate folder stacks",
+                    );
+                });
                 CollapsingHeader::new("Advanced performance").show(ui, |ui| {
                     resettable_switch(
                         ui,
@@ -620,7 +750,7 @@ pub(super) fn appearance_tab(
                             p,
                             &mut next.minimize_feedback,
                             factory_settings().minimize_feedback,
-                            "Minimize feedback animation",
+                            "Animate window toward dock icon",
                         );
                     });
                     resettable_switch(
@@ -650,6 +780,28 @@ pub(super) fn appearance_tab(
                     factory_settings().show_recent_apps,
                     "Recent applications",
                 );
+                ui.add_enabled_ui(next.show_recent_apps, |ui| {
+                    setting_heading(
+                        ui,
+                        p,
+                        &mut next.recent_app_limit,
+                        factory_settings().recent_app_limit,
+                        "Recent application limit",
+                    );
+                    ui.add(Slider::new(
+                        &mut next.recent_app_limit,
+                        crate::settings::RECENT_LIMIT,
+                    ));
+                });
+                resettable_detail_switch(ui, p, &mut next.recent_jump_lists, factory_settings().recent_jump_lists,
+                    "Application recent destinations", "Read supported Windows Jump List recent documents on demand; custom tasks and pinned items are not exposed.", Some(Icon::Window));
+                resettable_switch(
+                    ui,
+                    p,
+                    &mut next.desktop_reveal_action,
+                    factory_settings().desktop_reveal_action,
+                    "Show desktop in dock menu",
+                );
                 resettable_switch(
                     ui,
                     p,
@@ -658,13 +810,21 @@ pub(super) fn appearance_tab(
                     "Pinned folder stacks",
                 );
                 ui.add_enabled_ui(next.folder_stacks, |ui| {
-                    resettable_switch(
-                        ui,
-                        p,
-                        &mut next.folder_stack_list,
-                        factory_settings().folder_stack_list,
-                        "Folder list instead of grid",
-                    );
+                    let mut layout = if next.folder_stack_list {
+                        1u8
+                    } else if next.folder_stack_fan {
+                        2
+                    } else {
+                        0
+                    };
+                    setting_heading(ui, p, &mut layout, 0, "Folder stack layout");
+                    ui.horizontal_wrapped(|ui| {
+                        settings_chip_value(ui, p, &mut layout, 0, "Grid");
+                        settings_chip_value(ui, p, &mut layout, 1, "List");
+                        settings_chip_value(ui, p, &mut layout, 2, "Fan");
+                    });
+                    next.folder_stack_list = layout == 1;
+                    next.folder_stack_fan = layout == 2;
                     resettable_switch(
                         ui,
                         p,
@@ -911,35 +1071,19 @@ pub(super) fn appearance_tab(
                     }
                 });
                 ui.add_enabled_ui(next.dock_display_count > 1, |ui| {
-                    resettable_detail_switch(
-                        ui,
-                        p,
-                        &mut next.per_display_windows,
-                        factory_settings().per_display_windows,
-                        "Show running windows on their own display",
-                        "Pinned apps are shared; running window groups follow their display.",
-                        Some(Icon::Sliders),
-                    );
-                    let extras: Vec<_> = displays
-                        .iter()
-                        .enumerate()
-                        .filter(|(index, _)| *index != next.monitor)
-                        .take(usize::from(next.dock_display_count.saturating_sub(1)))
-                        .collect();
+                    resettable_detail_switch(ui, p, &mut next.per_display_windows, factory_settings().per_display_windows,
+                        "Show running windows on their own display", "Pinned apps are shared; running window groups follow their display.", Some(Icon::Sliders));
+                    resettable_detail_switch(ui, p, &mut next.cursor_display_only, factory_settings().cursor_display_only,
+                        "Only show dock on cursor display", "Applies to configured docks. The main dock remains available if the pointer is on a display without one. Screen-edge reservation is disabled.", None);
+                    let extras: Vec<_> = displays.iter().enumerate().filter(|(index,_)| *index != next.monitor)
+                        .take(usize::from(next.dock_display_count.saturating_sub(1))).collect();
                     for slot in 0..usize::from(next.dock_display_count.saturating_sub(1)) {
-                        let device = extras
-                            .get(slot)
-                            .map(|(_, d)| d.device.as_str())
-                            .unwrap_or("");
+                        let device = extras.get(slot).map(|(_,d)| d.device.as_str()).unwrap_or("");
                         let mut placement = next.extra_placement(device, slot);
                         let before = placement;
                         ui.separator();
-                        let title = extras
-                            .get(slot)
-                            .map(|(index, d)| format!("Display {} · {}", index + 1, d.label))
-                            .unwrap_or_else(|| {
-                                format!("Additional dock {} (not connected)", slot + 1)
-                            });
+                        let title = extras.get(slot).map(|(index,d)| format!("Display {} · {}", index + 1, d.label))
+                            .unwrap_or_else(|| format!("Additional dock {} (not connected)", slot + 1));
                         ui.label(RichText::new(title).strong().color(p.text));
                         ui.horizontal_wrapped(|ui| {
                             for edge in DockEdge::ALL {
@@ -948,9 +1092,7 @@ pub(super) fn appearance_tab(
                         });
                         ui.label("Position along edge");
                         ui.add(Slider::new(&mut placement.alignment, 0.0..=1.0).show_value(false));
-                        if placement != before {
-                            next.set_extra_placement(device, slot, placement);
-                        }
+                        if placement != before { next.set_extra_placement(device, slot, placement); }
                     }
                 });
                 msg(ui, p, "Extra docks follow connected displays and overlay the desktop. Only the main dock reserves Windows work area.");
@@ -1010,7 +1152,28 @@ pub(super) fn appearance_tab(
                     "Hide over fullscreen apps",
                 );
                 if next.intelligent_hide || next.fullscreen_hide {
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut next.foreground_only_hide,
+                        factory_settings().foreground_only_hide,
+                        "Only hide for the foreground app",
+                    );
                     CollapsingHeader::new("Hide and reveal timing").show(ui, |ui| {
+                        setting_heading(
+                            ui,
+                            p,
+                            &mut next.reveal_sensitivity,
+                            factory_settings().reveal_sensitivity,
+                            "Edge reveal sensitivity",
+                        );
+                        ui.add(
+                            Slider::new(
+                                &mut next.reveal_sensitivity,
+                                crate::settings::EDGE_SENSITIVITY,
+                            )
+                            .suffix(" px"),
+                        );
                         setting_heading(
                             ui,
                             p,

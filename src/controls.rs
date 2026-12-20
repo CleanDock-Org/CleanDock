@@ -567,10 +567,7 @@ fn launcher_refresh_glyph(p: &Painter, center: Pos2, color: Color32, rotation: f
     let tangent = vec2(-end.sin(), end.cos());
     let normal = vec2(-tangent.y, tangent.x);
     let base = tip - tangent * 5.0;
-    p.add(Shape::line(
-        vec![base + normal * 3.0, tip, base - normal * 3.0],
-        stroke,
-    ));
+    p.add(Shape::line(vec![base + normal * 3.0, tip, base - normal * 3.0], stroke));
 }
 
 fn glyph(p: &Painter, c: Pos2, icon: Icon, color: Color32) {
@@ -2227,20 +2224,20 @@ where
             .expect("Missing settings page");
         // The update-check card contains its own title and icon.
         if tab != SettingsTab::Updates || entry.icon != NavIcon::UpdateCheck {
-            ui.label(
-                RichText::new(entry.label)
-                    .size(if ui.available_width() < 340.0 {
-                        23.0
-                    } else {
-                        27.0
-                    })
-                    .strong()
-                    .color(p.text),
-            );
-            if !entry.detail.is_empty() {
-                ui.label(RichText::new(entry.detail).size(14.0).color(p.muted));
-            }
-            ui.add_space(8.0);
+        ui.label(
+            RichText::new(entry.label)
+                .size(if ui.available_width() < 340.0 {
+                    23.0
+                } else {
+                    27.0
+                })
+                .strong()
+                .color(p.text),
+        );
+        if !entry.detail.is_empty() {
+            ui.label(RichText::new(entry.detail).size(14.0).color(p.muted));
+        }
+        ui.add_space(8.0);
         }
     }
     if previous != page {
@@ -2328,24 +2325,18 @@ struct DisplayInfo {
 }
 
 pub(crate) fn set_display_info(ctx: &Context, monitors: &[crate::platform::monitors::Mon]) {
-    let displays: Vec<_> = monitors
-        .iter()
-        .map(|m| DisplayInfo {
-            device: m.identity(),
-            label: m.label(),
-            width: m.full.right - m.full.left,
-            height: m.full.bottom - m.full.top,
-            scale: (m.scale() * 100.0).round() as u32,
-            primary: m.primary,
-        })
-        .collect();
+    let displays: Vec<_> = monitors.iter().map(|m| DisplayInfo {
+        device: m.identity(),
+        label: m.label(),
+        width: m.full.right - m.full.left,
+        height: m.full.bottom - m.full.top,
+        scale: (m.scale() * 100.0).round() as u32,
+        primary: m.primary,
+    }).collect();
     ctx.data_mut(|d| d.insert_temp(Id::new("cleandock-display-info"), displays));
 }
 fn display_info(ctx: &Context) -> Vec<DisplayInfo> {
-    ctx.data_mut(|d| {
-        d.get_temp::<Vec<DisplayInfo>>(Id::new("cleandock-display-info"))
-            .unwrap_or_default()
-    })
+    ctx.data_mut(|d| d.get_temp::<Vec<DisplayInfo>>(Id::new("cleandock-display-info")).unwrap_or_default())
 }
 
 static DIAGNOSTIC_LOGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -5281,33 +5272,22 @@ pub fn launcher(
         content.set_opacity(1.0);
     }
 
-    content.horizontal(|ui| {
-        ui.label(RichText::new("Launcher").size(21.0).strong().color(p.text));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(34.0, 32.0), Sense::hover());
-            if launcher_icon_button(
-                ui,
-                r,
-                p,
-                "launcher-refresh",
-                Icon::LauncherRefresh,
-                if loading {
-                    "Refreshing apps…"
-                } else {
-                    "Refresh apps and search results"
-                },
-                loading && settings_motion_enabled(settings) && !settings.low_resource_mode,
-            ) {
-                out.push(Command::LauncherRefresh);
-                if !input.search.trim().is_empty() {
-                    out.push(Command::SearchFiles {
-                        query: input.search.clone(),
-                        refresh: true,
-                    });
-                }
-            }
-        });
-    });
+    if launcher_header(
+        &mut content,
+        p,
+        loading,
+        settings_motion_enabled(settings) && !settings.low_resource_mode,
+    )
+    .clicked()
+    {
+        out.push(Command::LauncherRefresh);
+        if !input.search.trim().is_empty() {
+            out.push(Command::SearchFiles {
+                query: input.search.clone(),
+                refresh: true,
+            });
+        }
+    }
     let response = launcher_search_box(&mut content, p, settings, &mut input.search);
     if input.autofocus {
         response.request_focus();
@@ -5451,16 +5431,48 @@ pub fn launcher(
     }
 }
 
+/// Reserve the entire header row and place the refresh action at its right
+/// edge, using the same distinct-hit-target layout as the launcher footer.
+fn launcher_header(ui: &mut Ui, p: Palette, loading: bool, animate: bool) -> Response {
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width().max(1.0), 32.0), Sense::hover());
+    let button_width = 34.0_f32.min(row.width());
+    let button = Rect::from_min_max(
+        pos2(row.right() - button_width, row.top()),
+        row.max,
+    );
+    let title = Rect::from_min_max(
+        row.min,
+        pos2((button.left() - 8.0).max(row.left()), row.bottom()),
+    );
+    if title.is_positive() {
+        // Keep title painting separate from the button's interaction region.
+        fitted(ui.painter(), title, "Launcher", 21.0, p.text);
+    }
+    let response = ui.interact(button, Id::new("launcher-refresh"), Sense::click());
+    let label = if loading {
+        "Refreshing apps…"
+    } else {
+        "Refresh apps and search results"
+    };
+    launcher_icon_button(
+        ui,
+        response,
+        p,
+        Icon::LauncherRefresh,
+        label,
+        loading && animate,
+    )
+}
+
 fn launcher_icon_button(
-    ui: &mut Ui,
-    r: Rect,
+    ui: &Ui,
+    response: Response,
     p: Palette,
-    id: &'static str,
     icon: Icon,
     label: &'static str,
     spinning: bool,
-) -> bool {
-    let response = ui.interact(r, Id::new(id), Sense::click());
+) -> Response {
+    let r = response.rect;
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
     let painter = ui.painter();
     painter.rect_filled(r, 8.0, if response.hovered() { p.border } else { p.tile });
@@ -5474,15 +5486,13 @@ fn launcher_icon_button(
     if icon == Icon::LauncherRefresh && spinning && ui.is_enabled() {
         let rotation = ui.input(|i| (i.time.fract() as f32) * TAU);
         launcher_refresh_glyph(painter, r.center(), icon_color, rotation);
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(40));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
     } else {
         glyph(painter, r.center(), icon, icon_color);
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(label)
-        .clicked()
 }
 
 fn launcher_search_box(
@@ -5654,15 +5664,8 @@ fn launcher_footer(ui: &mut Ui, p: Palette, out: &mut Vec<Command>) -> Rect {
         [pos2(x, r.top() + 8.0), pos2(x, r.bottom() - 8.0)],
         Stroke::new(1.0_f32, p.border),
     );
-    if launcher_icon_button(
-        ui,
-        power,
-        p,
-        "launcher-power",
-        Icon::Power,
-        "Power options",
-        false,
-    ) {
+    let response = ui.interact(power, Id::new("launcher-power"), Sense::click());
+    if launcher_icon_button(ui, response, p, Icon::Power, "Power options", false).clicked() {
         out.push(Command::PowerMenu);
     }
     power
@@ -5780,39 +5783,18 @@ pub fn tray_panel(
 ) {
     let (mut ui, p) = panel(ui, rect, light);
     p.apply_settings(&mut ui, light);
-    ui.label(
-        RichText::new("System tray")
-            .size(21.0)
-            .strong()
-            .color(p.text),
-    );
+    ui.label(RichText::new("System tray").size(21.0).strong().color(p.text));
     let bounds = rect.shrink(PANEL_PAD);
     let _ = scroll_body(&mut ui, bounds, 0.0, "dedicated-system-tray", |ui| {
         settings_card(ui, p, "System controls", |ui| {
-            let network = if state.net.internet {
-                "Connected"
-            } else {
-                "No internet reported"
-            };
-            let volume = if state.audio.available {
-                format!("{}%", (state.audio.level * 100.0).round() as u8)
-            } else {
-                "Unavailable".into()
-            };
+            let network = if state.net.internet { "Connected" } else { "No internet reported" };
+            let volume = if state.audio.available { format!("{}%", (state.audio.level * 100.0).round() as u8) } else { "Unavailable".into() };
             let (battery, _) = battery_label(state.power);
             for (name, detail, page) in [
                 ("Network", network.to_owned(), Page::Wifi),
                 ("Audio", volume, Page::Sound),
                 ("Battery and quick controls", battery, Page::Quick),
-                (
-                    "Bluetooth",
-                    if state.radios.bluetooth == Some(true) {
-                        "On".into()
-                    } else {
-                        "Off / unavailable".into()
-                    },
-                    Page::Bluetooth,
-                ),
+                ("Bluetooth", if state.radios.bluetooth == Some(true) { "On".into() } else { "Off / unavailable".into() }, Page::Bluetooth),
             ] {
                 if settings_nav_row(ui, p, &format!("{name} · {detail}"), NavIcon::Sliders) {
                     out.push(Command::View(page));
@@ -5826,60 +5808,22 @@ pub fn tray_panel(
             }
         });
         settings_card(ui, p, "App shortcuts", |ui| {
-            for rule in settings
-                .app_rules
-                .iter()
-                .filter(|r| r.tray_shortcut)
-                .take(24)
-            {
-                let pin = settings
-                    .pinned
-                    .iter()
-                    .find(|p| key_of(&p.path) == key_of(&rule.app));
-                let name = pin
-                    .map(|p| p.name.clone())
-                    .unwrap_or_else(|| display_name(&rule.app));
+            for rule in settings.app_rules.iter().filter(|r| r.tray_shortcut).take(24) {
+                let pin = settings.pinned.iter().find(|p| key_of(&p.path) == key_of(&rule.app));
+                let name = pin.map(|p| p.name.clone()).unwrap_or_else(|| display_name(&rule.app));
                 let args = pin.map(|p| p.args.clone()).unwrap_or_default();
-                let (r, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-                response
-                    .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name.as_str()));
-                if response.hovered() {
-                    ui.painter().rect_filled(r, 7.0, p.border);
-                }
-                if response.has_focus() {
-                    focus_ring(ui.painter(), r, 7.0, p);
-                }
-                app_icon(
-                    ui,
-                    p,
-                    Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(24.0, 24.0)),
-                    &name,
-                    &rule.app,
-                    icons,
-                    settings.icon_shape,
-                    out,
-                );
-                fitted(
-                    ui.painter(),
-                    Rect::from_min_max(pos2(r.left() + 35.0, r.top()), r.max - vec2(4.0, 0.0)),
-                    &name,
-                    13.0,
-                    p.text,
-                );
+                let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name.as_str()));
+                if response.hovered() { ui.painter().rect_filled(r, 7.0, p.border); }
+                if response.has_focus() { focus_ring(ui.painter(), r, 7.0, p); }
+                app_icon(ui, p, Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(24.0, 24.0)), &name, &rule.app, icons, settings.icon_shape, out);
+                fitted(ui.painter(), Rect::from_min_max(pos2(r.left() + 35.0, r.top()), r.max - vec2(4.0, 0.0)), &name, 13.0, p.text);
                 if response.clicked() {
-                    out.push(Command::Launch {
-                        target: rule.app.clone(),
-                        args,
-                    });
+                    out.push(Command::Launch { target: rule.app.clone(), args });
                 }
             }
             if !settings.app_rules.iter().any(|r| r.tray_shortcut) {
-                msg(
-                    ui,
-                    p,
-                    "Choose app shortcuts in Desktop & Dock → Dock Items.",
-                );
+                msg(ui, p, "Choose app shortcuts in Desktop & Dock → Dock Items.");
             }
             if ui.button("Manage tray shortcuts").clicked() {
                 out.push(Command::Settings);
@@ -6033,44 +5977,75 @@ mod tests {
     #[test]
     fn launcher_refresh_button_is_click_only_in_both_themes() {
         for light in [false, true] {
-            let ctx = Context::default();
-            let screen = Rect::from_min_size(Pos2::ZERO, vec2(100.0, 80.0));
-            let mut activated = 0;
-            let mut frame = |events| {
-                let mut button = Rect::NOTHING;
-                let _ = ctx.run(
-                    RawInput {
-                        screen_rect: Some(screen),
-                        events,
-                        ..Default::default()
-                    },
-                    |ctx| {
-                        CentralPanel::default()
-                            .frame(Frame::none())
-                            .show(ctx, |ui| {
-                                button = ui.allocate_exact_size(vec2(34.0, 32.0), Sense::hover()).0;
-                                if launcher_icon_button(
-                                    ui,
-                                    button,
-                                    Palette::for_settings(light, true),
-                                    "launcher-refresh",
-                                    Icon::LauncherRefresh,
-                                    "Refresh apps and search results",
-                                    false,
-                                ) {
-                                    activated += 1;
-                                }
-                            });
-                    },
+            for loading in [false, true] {
+                let ctx = Context::default();
+                let screen = Rect::from_min_size(Pos2::ZERO, vec2(418.0, 80.0));
+                let mut activated = 0;
+                let mut frame = |events: Vec<Event>, enabled: bool| {
+                    let mut button = Rect::NOTHING;
+                    let mut hovered = false;
+                    let mut pressed = false;
+                    let _ = ctx.run(
+                        RawInput {
+                            screen_rect: Some(screen),
+                            events,
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            CentralPanel::default()
+                                .frame(Frame::none())
+                                .show(ctx, |ui| {
+                                    if !enabled {
+                                        ui.disable();
+                                    }
+                                    let response = launcher_header(
+                                        ui,
+                                        Palette::for_settings(light, true),
+                                        loading,
+                                        true,
+                                    );
+                                    button = response.rect;
+                                    hovered = response.hovered();
+                                    pressed = response.is_pointer_button_down_on();
+                                    if response.clicked() {
+                                        activated += 1;
+                                    }
+                                });
+                        },
+                    );
+                    (button, activated, hovered, pressed)
+                };
+
+                let (button, count, _, _) = frame(vec![], true);
+                assert_eq!(count, 0);
+                assert!(screen.contains_rect(button));
+                assert!((button.width() - 34.0).abs() < 0.5);
+                assert!((button.right() - screen.right()).abs() < 0.5);
+                let pos = button.center();
+                assert_eq!(frame(vec![Event::PointerMoved(pos)], true).1, 0);
+                let event = |pressed| Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                let down = frame(vec![Event::PointerMoved(pos), event(true)], true);
+                assert_eq!(down.1, 0, "light={light}, loading={loading}, down={down:?}");
+                let up = frame(vec![event(false)], true);
+                assert_eq!(
+                    up.1, 1,
+                    "light={light}, loading={loading}, click={pos:?}, down={down:?}, up={up:?}"
                 );
-                button
-            };
-            let button = frame(vec![]);
-            frame(vec![Event::PointerMoved(button.center())]);
-            click(button.center(), |events| {
-                frame(events);
-            });
-            assert_eq!(activated, 1);
+                assert_eq!(frame(vec![], true).1, 1);
+
+                // A disabled launcher (e.g. its modal power menu is open)
+                // must not dispatch the refresh action.
+                frame(vec![], false);
+                click(pos, |events| {
+                    frame(events, false);
+                });
+                assert_eq!(frame(vec![], false).1, 1);
+            }
         }
     }
 
@@ -7592,17 +7567,21 @@ pub fn folder_stack(
     rect: Rect,
     light: bool,
     path: Option<&Path>,
+    destination_title: Option<&str>,
     entries: &[crate::platform::dock_extras::Entry],
     error: Option<&str>,
     list: bool,
+    fan: bool,
     progress: f32,
     out: &mut Vec<Command>,
 ) {
     let (mut ui, p) = panel(ui, rect, light);
-    let title = path
+    let title = destination_title.map(str::to_owned).or_else(|| path
         .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
+        .map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "Folder".into());
+    let list = list || destination_title.is_some();
+    let fan = fan && !list;
     header(&mut ui, p, &title, out);
     ui.horizontal_wrapped(|ui| {
         if let Some(path) = path {
@@ -7641,20 +7620,26 @@ pub fn folder_stack(
                 ui.set_opacity(0.15 + 0.85 * reveal);
                 let prefix = if entry.folder { "Folder" } else { "File" };
                 let name: String = entry.name.chars().take(26).collect();
-                let button_size = if list {
-                    [ui.available_width(), 32.]
+                let label = if list || fan { format!("{prefix}  {name}") } else { format!("{prefix}\n{name}") };
+                let clicked = if fan {
+                    // Staggered stack cards create a fan while preserving
+                    // non-overlapping, keyboard-reachable targets.
+                    ui.horizontal(|ui| {
+                        let indent = (index.min(6) as f32 * 5.0).min(ui.available_width() * 0.13);
+                        ui.add_space(indent);
+                        ui.add_enabled_ui(reveal >= 0.8, |ui| {
+                            ui.add_sized([ui.available_width().max(1.0), 40.0], Button::new(label))
+                                .on_hover_text(&entry.name).clicked()
+                        }).inner
+                    }).inner
                 } else {
-                    [112., 54.]
+                    let button_size = if list { [ui.available_width().max(1.0), 34.0] }
+                        else { [112.0_f32.min(ui.available_width().max(1.0)), 60.0] };
+                    ui.add_enabled_ui(reveal >= 0.8, |ui| {
+                        ui.add_sized(button_size, Button::new(label)).on_hover_text(&entry.name).clicked()
+                    }).inner
                 };
-                let label = if list {
-                    format!("{prefix}  {name}")
-                } else {
-                    format!("{prefix}\n{name}")
-                };
-                if ui
-                    .add_sized(button_size, Button::new(label))
-                    .on_hover_text(&entry.name)
-                    .clicked()
+                if clicked
                 {
                     if entry.folder {
                         out.push(Command::OpenStack(entry.path.clone()));
@@ -7668,7 +7653,7 @@ pub fn folder_stack(
                 ui.set_opacity(1.0);
             }
         };
-        if list {
+        if list || fan {
             ui.vertical(draw_entries);
         } else {
             ui.horizontal_wrapped(draw_entries);

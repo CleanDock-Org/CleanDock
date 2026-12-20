@@ -1,3 +1,15 @@
+## Dock experience and customization
+
+- Refined cursor-based icon magnification with adjustable influence radius, smoother dock expansion and contraction, optional active-app motion, focus indicators, and sustained launch feedback. Horizontal icon reflections are now available across dock styles.
+- Added adjustable dock shadows, optional native frosted-glass backing with transparency control and a translucent fallback, and improved separators between pinned and running apps.
+- Drag the primary dock separator to resize it; drag a pinned app away from the dock to unpin it, with adjustable distance and visible feedback. Unpinning does not delete files or uninstall apps.
+- Added animated grid, list and fan folder stacks, a configurable recent-app limit, and a Show desktop action in the dock menu.
+- Added on-demand recent application documents through the public Windows Jump List interface. Only supported local document/media paths are shown; no arbitrary shell task/shortcut execution or private Jump List parsing. Windows may not expose an app identity or history; files open in their registered default application.
+- Added configurable edge reveal sensitivity, foreground-only intelligent hiding on the primary dock, cursor-display-only visibility and optional quiet notifications during fullscreen. Cursor-display-only mode does not reserve work area on inactive displays.
+- Added a lightweight, non-interactive minimize-to-icon silhouette animation for primary dock clicks. It does not capture window contents, move other windows, or change Windows system animations.
+- Secondary docks share magnification, animated width, glass, indicators, separators, fullscreen quiet mode and display visibility preferences; recent-document and folder-stack actions use the shared primary panel. Drag resizing/unpinning, outer shadows and minimize motion are primary-dock interactions.
+- Added regressions for geometry, document filtering and preference migration/normalization. Existing updater, installer and taskbar restoration paths are unchanged. Windows compilation, actual graphics/blur behavior, multi-display interaction, and release tests still require verification.
+
 ## Release polish and App Updates redesign
 
 - Reworked Check for Updates into a single, compact theme-aware card: status values aligned on the right, full-width check action, green preference switches, and simple navigation to advanced preferences and release notes. Update progress, failures and retry controls appear only when needed.

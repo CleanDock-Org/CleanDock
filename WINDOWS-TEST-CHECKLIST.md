@@ -1,3 +1,14 @@
+## Dock experience and customization
+
+- [ ] On Windows 11, verify all new controls in both themes and Settings layouts, save/restart and individual resets. Load a pre-update profile and confirm existing pins, shortcuts, mode and display positions survive.
+- [ ] Hover at different magnification strengths/radii; open and close apps rapidly; check expansion, icon movement, focus indicators, launch bounce and reflections on all four edges. Test reduced-motion, low-resource, battery saver and gaming settings.
+- [ ] With work saved, minimize, restore, and switch windows; ensure the translucent animation never steals input or focus and disappears on hide, exit or sleep. Verify no external window or Windows animation preference is modified.
+- [ ] Try glass, tint, transparency and shadow settings; verify fallback with native composition unavailable, DPI changes and multiple displays. Confirm no persistent blank windows, blocked input outside the dock, or taskbar changes.
+- [ ] Drag the primary divider in and out; verify bounds, persistence and reserved space after release. Drag pinned items outward across the configured threshold and reorder them; confirm disabled removal preserves pins and no files are deleted.
+- [ ] Test grid/list/fan stacks and the animation toggle, recent-app limit, right-click recent documents (including apps with no history), and Show desktop. Test multiple windows per app and stale window handles. Confirm no executable shortcuts appear in recent destinations.
+- [ ] Test intelligent hiding with foreground and background overlap, reveal sensitivity, full-screen quiet mode, and cursor-only visibility across up to three mixed-DPI monitors. Open panels, drag, disconnect/reconnect monitors, resume sleep and restart Explorer. Verify the original taskbar restores normally.
+- [ ] Run cargo fmt --all, cargo check --locked --all-targets, cargo test --locked --target x86_64-pc-windows-msvc, then build/package and test an installed copy. Do not publish until the Windows tests pass.
+
 ## Release polish and App Updates
 
 - [ ] Open App Updates → Check for Updates in light/dark and classic/modern Settings at 100%, 150% and 200% DPI. Confirm status labels, values, the full-width check action, toggles, keyboard focus, retry, advanced preferences and release notes remain readable/clickable without clipping.
