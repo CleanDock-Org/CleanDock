@@ -410,7 +410,9 @@ fn profile_xml(
     // that up front and the key is never copied by a reallocation.
     let cap = 1024 + name.len() * 6 + key.map_or(0, |(k, _)| k.len() * 6);
     let mut xml = Zeroizing::new(String::with_capacity(cap));
-    xml.push_str(r#"<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1"><name>"#);
+    xml.push_str(
+        r#"<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1"><name>"#,
+    );
     escape_into(&mut xml, name);
     xml.push_str("</name><SSIDConfig><SSID><hex>");
     xml.push_str(&hex_ssid(n));
@@ -454,7 +456,9 @@ fn wait_connected(
 ) -> bool {
     for _ in 0..CONNECT_POLLS {
         std::thread::sleep(Duration::from_secs(1));
-        let Ok(list) = client.networks() else { continue };
+        let Ok(list) = client.networks() else {
+            continue;
+        };
         let connected = list
             .iter()
             .any(|item| item.same_network(network) && item.connected);
@@ -626,7 +630,10 @@ mod tests {
     fn rejects_bad_passwords() {
         let n = net("Home", WifiSecurity::Wpa2Personal);
         for bad in ["", "short", &"x".repeat(64), "pässword123"] {
-            assert!(profile_xml(&n, "Home", Some(&pw(bad)), true).is_err(), "{bad}");
+            assert!(
+                profile_xml(&n, "Home", Some(&pw(bad)), true).is_err(),
+                "{bad}"
+            );
         }
         assert!(profile_xml(&n, "Home", None, true).is_err());
     }

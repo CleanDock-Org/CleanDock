@@ -241,7 +241,10 @@ pub fn resume_replacement() -> Result<()> {
 
 pub fn recovery_pending() -> bool {
     flag().try_exists().unwrap_or(true)
-        || crate::settings::dir().join("taskbar_hidden_windows.json").try_exists().unwrap_or(true)
+        || crate::settings::dir()
+            .join("taskbar_hidden_windows.json")
+            .try_exists()
+            .unwrap_or(true)
 }
 
 pub fn ensure_watcher() -> Result<()> {
@@ -252,7 +255,9 @@ pub fn ensure_watcher() -> Result<()> {
 pub fn restore_with_retry(attempts: u32) -> Result<()> {
     let mut last = restore();
     for _ in 1..attempts {
-        if last.is_ok() { break; }
+        if last.is_ok() {
+            break;
+        }
         std::thread::sleep(std::time::Duration::from_millis(500));
         last = restore();
     }

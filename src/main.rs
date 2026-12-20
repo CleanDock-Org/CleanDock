@@ -87,7 +87,9 @@ fn main() -> anyhow::Result<()> {
         // The installer launches us shortly before its process exits.
         // Wait for the setup mutex to disappear instead of racing file replacement.
         for _ in 0..300 {
-            if !platform::setup_active() { break; }
+            if !platform::setup_active() {
+                break;
+            }
             std::thread::sleep(INSTANCE_RETRY_DELAY);
         }
         if platform::setup_active() || !acquire_instance(100) {
@@ -225,7 +227,9 @@ fn main() -> anyhow::Result<()> {
             if let Err(e) = platform::taskbar::recover() {
                 safe_mode = true;
                 settings.apply_safe_mode();
-                let _ = tx.send(Event::Notice(format!("Taskbar recovery incomplete: {e}. Safe mode is active.")));
+                let _ = tx.send(Event::Notice(format!(
+                    "Taskbar recovery incomplete: {e}. Safe mode is active."
+                )));
             }
         }
     }

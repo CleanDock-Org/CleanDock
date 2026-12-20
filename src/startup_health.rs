@@ -3,7 +3,10 @@
 //! or user preferences. The main single-instance lock serializes updates.
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+    },
     time::{Duration, Instant},
 };
 
@@ -47,7 +50,10 @@ fn persist(state: &State) -> anyhow::Result<()> {
 }
 
 fn newer(current: &str, previous: &str) -> bool {
-    match (semver::Version::parse(current), semver::Version::parse(previous)) {
+    match (
+        semver::Version::parse(current),
+        semver::Version::parse(previous),
+    ) {
         (Ok(current), Ok(previous)) => current > previous,
         _ => false,
     }
@@ -60,7 +66,10 @@ impl State {
             self.unfinished_starts = 0;
         }
         let safe = self.unfinished_starts >= FAILURE_LIMIT;
-        self.unfinished_starts = self.unfinished_starts.saturating_add(1).min(FAILURE_LIMIT + 1);
+        self.unfinished_starts = self
+            .unfinished_starts
+            .saturating_add(1)
+            .min(FAILURE_LIMIT + 1);
         if self.newest_seen_version.is_empty() {
             // The first tracking-capable release can recognize an existing
             // installation by its saved profile. A fresh profile gets Welcome.
@@ -104,7 +113,10 @@ pub(crate) fn begin(existing_profile: bool) -> bool {
 }
 
 pub(crate) fn automatic_safe_mode() -> bool {
-    session().lock().unwrap_or_else(|e| e.into_inner()).automatic_safe_mode
+    session()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .automatic_safe_mode
 }
 
 pub(crate) fn whats_new_pending() -> bool {

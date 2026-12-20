@@ -2,7 +2,10 @@
 use eframe::egui::*;
 use std::{
     io::{Read, Seek, SeekFrom, Write},
-    sync::{mpsc, Arc, atomic::{AtomicBool, Ordering}},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
 };
 const MARKER: &[u8; 8] = b"CDSETUP1";
 fn install() -> anyhow::Result<()> {
@@ -52,7 +55,9 @@ fn install() -> anyhow::Result<()> {
         anyhow::ensure!(status.success(), "Installation failed: {status}");
         Ok(())
     })();
-    if safe_to_clean { let _ = std::fs::remove_dir_all(dir); }
+    if safe_to_clean {
+        let _ = std::fs::remove_dir_all(dir);
+    }
     result
 }
 struct Setup {
@@ -163,7 +168,11 @@ fn main() -> eframe::Result<()> {
         },
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(Visuals::dark());
-            Ok(Box::new(Setup { succeeded: app_succeeded, pending: None, result: None }))
+            Ok(Box::new(Setup {
+                succeeded: app_succeeded,
+                pending: None,
+                result: None,
+            }))
         }),
     );
     // Closing before a successful install must not report success to the

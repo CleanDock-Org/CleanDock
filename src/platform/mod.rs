@@ -156,18 +156,24 @@ pub fn single_instance() -> bool {
 }
 pub mod dock_extras;
 
-
 // SetupMutex is held by the Inno installation engine throughout file
 // replacement. Check existence without acquiring ownership or keeping a handle.
 pub fn setup_active() -> bool {
     use windows::{
         core::{w, HRESULT},
-        Win32::{Foundation::ERROR_FILE_NOT_FOUND, System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS}},
+        Win32::{
+            Foundation::ERROR_FILE_NOT_FOUND,
+            System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS},
+        },
     };
     // SAFETY: constant name and documented SYNCHRONIZE access; close every
     // successfully opened handle. Permission errors conservatively block launch.
     unsafe {
-        match OpenMutexW(SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), false, w!("Local\\CleanDock.Installing")) {
+        match OpenMutexW(
+            SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000),
+            false,
+            w!("Local\\CleanDock.Installing"),
+        ) {
             Ok(handle) => {
                 let _ = CloseHandle(handle);
                 true

@@ -1,14 +1,21 @@
 use std::path::{Path, PathBuf};
 
 fn valid_ico(bytes: &[u8]) -> bool {
-    if bytes.len() < 6 || bytes[..4] != [0, 0, 1, 0] { return false; }
+    if bytes.len() < 6 || bytes[..4] != [0, 0, 1, 0] {
+        return false;
+    }
     let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
     let directory_end = 6 + count * 16;
-    if count == 0 || directory_end > bytes.len() { return false; }
+    if count == 0 || directory_end > bytes.len() {
+        return false;
+    }
     for entry in bytes[6..directory_end].chunks_exact(16) {
         let size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
         let offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
-        if size == 0 || offset < directory_end || offset.checked_add(size).is_none_or(|end| end > bytes.len()) {
+        if size == 0
+            || offset < directory_end
+            || offset.checked_add(size).is_none_or(|end| end > bytes.len())
+        {
             return false;
         }
     }
@@ -98,7 +105,10 @@ fn main() {
         "Installer/cleandock.ico"
     };
     let icon_bytes = std::fs::read(icon).expect("Missing Windows application icon");
-    assert!(valid_ico(&icon_bytes), "Invalid Windows application icon: {icon}");
+    assert!(
+        valid_ico(&icon_bytes),
+        "Invalid Windows application icon: {icon}"
+    );
     winresource::WindowsResource::new()
         .set_icon(icon)
         .compile()

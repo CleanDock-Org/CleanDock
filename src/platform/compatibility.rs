@@ -3,10 +3,7 @@
 use std::mem::size_of;
 use windows::Win32::{
     Foundation::{CloseHandle, HWND},
-    System::{
-        Diagnostics::ToolHelp::*,
-        RemoteDesktop::ProcessIdToSessionId,
-    },
+    System::{Diagnostics::ToolHelp::*, RemoteDesktop::ProcessIdToSessionId},
     UI::WindowsAndMessaging::GetWindowThreadProcessId,
 };
 
@@ -122,7 +119,10 @@ mod tests {
     fn names_require_specific_matches() {
         assert_eq!(process_name("TRANSLUCENTTB.EXE"), Some("TranslucentTB"));
         assert_eq!(process_name("NotTaskbarX.exe"), None);
-        assert_eq!(module_name("ExplorerPatcher.amd64.dll"), Some("ExplorerPatcher"));
+        assert_eq!(
+            module_name("ExplorerPatcher.amd64.dll"),
+            Some("ExplorerPatcher")
+        );
         assert_eq!(module_name("ep_taskbar.7.dll"), Some("ExplorerPatcher"));
         assert_eq!(module_name("dxgi.dll"), None);
         assert_eq!(module_name("unrelated.dll"), None);

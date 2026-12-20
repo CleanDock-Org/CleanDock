@@ -232,13 +232,17 @@ fn answer(bus: &Sender<Event>, cache: &Cache, req: Request) {
     publish(bus, req.id, req.query, files, false, cache.limited);
 }
 
-fn handle(bus: &Sender<Event>, rx: &mpsc::Receiver<Request>, cache: &mut Option<Cache>, mut req: Request) {
+fn handle(
+    bus: &Sender<Event>,
+    rx: &mpsc::Receiver<Request>,
+    cache: &mut Option<Cache>,
+    mut req: Request,
+) {
     if let Some(files) = instant(&req.query) {
         publish(bus, req.id, req.query, files, false, false);
         return;
     }
-    let stale =
-        req.refresh || cache.as_ref().is_none_or(|c| c.at.elapsed() > CACHE_TTL);
+    let stale = req.refresh || cache.as_ref().is_none_or(|c| c.at.elapsed() > CACHE_TTL);
     if !stale {
         if let Some(c) = cache.as_ref() {
             answer(bus, c, req);
@@ -281,9 +285,7 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<Request> {
             }
             let (id, query) = (req.id, req.query.clone());
             // A panic must not kill the worker and silently end all searching.
-            let outcome = catch_unwind(AssertUnwindSafe(|| {
-                handle(&bus, &rx, &mut cache, req)
-            }));
+            let outcome = catch_unwind(AssertUnwindSafe(|| handle(&bus, &rx, &mut cache, req)));
             if outcome.is_err() {
                 cache = None;
                 publish(&bus, id, query, Vec::new(), false, false);
@@ -306,10 +308,8 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let dir = std::env::temp_dir().join(format!(
-                "cleandock-index-{}-{nanos}",
-                std::process::id()
-            ));
+            let dir = std::env::temp_dir()
+                .join(format!("cleandock-index-{}-{nanos}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }

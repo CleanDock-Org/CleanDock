@@ -1409,7 +1409,8 @@ impl DockApp {
             Page::Notifications => controls::notification_height(
                 self.notification_badges().len(),
                 controls::notification_group_count(&self.badge_history),
-                self.settings.update_notifications && !self.safe_mode
+                self.settings.update_notifications
+                    && !self.safe_mode
                     && controls::update_notification_visible(Some(&self.update)),
                 controls::has_conflict_warning(),
                 self.settings.do_not_disturb,
@@ -1671,8 +1672,14 @@ impl DockApp {
         if !classic && !self.settings.effective_glass() {
             let inner = lay.panel.shrink(1.0);
             if inner.is_positive() {
-                p.rect_stroke(inner, Rounding::same((radius - 1.0).max(0.0)),
-                    Stroke::new(0.65_f32, Color32::from_white_alpha(if light { 140 } else { 18 })));
+                p.rect_stroke(
+                    inner,
+                    Rounding::same((radius - 1.0).max(0.0)),
+                    Stroke::new(
+                        0.65_f32,
+                        Color32::from_white_alpha(if light { 140 } else { 18 }),
+                    ),
+                );
             }
         }
         if self.settings.effective_glass() {
@@ -1934,7 +1941,12 @@ impl DockApp {
                             },
                         ),
                         2.0,
-                        (if light { Color32::from_rgb(32, 111, 208) } else { Color32::from_rgb(119, 184, 255) }).gamma_multiply(alpha * if fg_win { 1.0 } else { 0.6 }),
+                        (if light {
+                            Color32::from_rgb(32, 111, 208)
+                        } else {
+                            Color32::from_rgb(119, 184, 255)
+                        })
+                        .gamma_multiply(alpha * if fg_win { 1.0 } else { 0.6 }),
                     );
                 } else {
                     p.circle_filled(c, 2.0, fg.gamma_multiply(0.55 * alpha));
@@ -2226,7 +2238,15 @@ impl DockApp {
         };
         let sr = ui.interact(lay.status, Id::new("status"), Sense::click());
         // A quiet grouped status capsule separates system controls from apps.
-        p.rect_filled(lay.status, 11.0, fg.gamma_multiply(if sr.hovered() || self.quick_open { 0.13 } else { 0.045 }));
+        p.rect_filled(
+            lay.status,
+            11.0,
+            fg.gamma_multiply(if sr.hovered() || self.quick_open {
+                0.13
+            } else {
+                0.045
+            }),
+        );
         if sr.hovered() || self.quick_open {
             p.rect_stroke(lay.status, 11.0, Stroke::new(0.7_f32, border));
         }
@@ -2918,7 +2938,9 @@ impl DockApp {
     }
 
     fn draw_whats_new(&mut self, ctx: &Context) {
-        if !self.whats_new_open || self.safe_mode { return; }
+        if !self.whats_new_open || self.safe_mode {
+            return;
+        }
         let mut close = false;
         let mut notes = false;
         ctx.show_viewport_immediate(
@@ -2939,7 +2961,8 @@ impl DockApp {
                     close = true;
                     return;
                 }
-                let (done, open_notes) = controls::whats_new_window(child, &self.settings, self.light);
+                let (done, open_notes) =
+                    controls::whats_new_window(child, &self.settings, self.light);
                 close |= done || open_notes;
                 notes |= open_notes;
             },
@@ -2948,7 +2971,9 @@ impl DockApp {
             self.whats_new_open = false;
             if crate::startup_health::whats_new_pending() {
                 if let Err(e) = crate::startup_health::acknowledge_whats_new() {
-                    self.notify(format!("Failed · Could not save release acknowledgement: {e}"));
+                    self.notify(format!(
+                        "Failed · Could not save release acknowledgement: {e}"
+                    ));
                 }
             }
         }
@@ -3041,7 +3066,9 @@ impl DockApp {
         }
     }
     fn sync_replacement_controls(&mut self) {
-        platform::win_key::set_enabled(self.settings.windows_key_enabled() && !self.replacement_pending);
+        platform::win_key::set_enabled(
+            self.settings.windows_key_enabled() && !self.replacement_pending,
+        );
         if let Err(e) = platform::taskbar::set_edge_suppression(
             self.settings.edge_suppression_enabled() && !self.replacement_pending,
         ) {
@@ -4360,7 +4387,8 @@ impl eframe::App for DockApp {
         // A long frame gap may be system resume, a clock change, or an OS stall.
         // Refresh read-only state without treating it as permission to re-hide Explorer.
         let native_resume = platform::notifications::take_resume();
-        let resumed = native_resume || now.saturating_duration_since(self.last_frame) > Duration::from_secs(15)
+        let resumed = native_resume
+            || now.saturating_duration_since(self.last_frame) > Duration::from_secs(15)
             || wall
                 .duration_since(self.last_wall_frame)
                 .is_ok_and(|gap| gap > Duration::from_secs(15));
@@ -4536,7 +4564,10 @@ impl eframe::App for DockApp {
                     Err(e) => self.notify(e.to_string()),
                 }
             }
-            if self.settings.mode == Mode::Floating && shell.is_some() && platform::taskbar::recovery_pending() {
+            if self.settings.mode == Mode::Floating
+                && shell.is_some()
+                && platform::taskbar::recovery_pending()
+            {
                 // Recover journals on the next available Explorer instance,
                 // even when the user has already selected Floating.
                 if let Err(e) = platform::taskbar::recover() {
@@ -4552,7 +4583,9 @@ impl eframe::App for DockApp {
                 let armed = platform::taskbar::ensure_watcher().and_then(|_| {
                     if self.settings.edge_suppression_enabled() {
                         platform::taskbar::set_edge_suppression(true)
-                    } else { Ok(()) }
+                    } else {
+                        Ok(())
+                    }
                 });
                 if let Err(e) = armed {
                     self.set_mode(Mode::Floating);

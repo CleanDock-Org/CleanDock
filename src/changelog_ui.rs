@@ -1190,10 +1190,20 @@ mod tests {
     fn installed_upgrade_highlights_render_offline() {
         for light in [true, false] {
             let ctx = Context::default();
-            let result = ctx.run(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(460.0, 340.0))), ..Default::default() }, |ctx| {
-                let (done, notes) = super::super::whats_new_window(ctx, &crate::settings::Settings::default(), light);
-                assert!(!done && !notes);
-            });
+            let result = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(460.0, 340.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    let (done, notes) = super::super::whats_new_window(
+                        ctx,
+                        &crate::settings::Settings::default(),
+                        light,
+                    );
+                    assert!(!done && !notes);
+                },
+            );
             assert!(!result.shapes.is_empty());
             assert!(result.platform_output.copied_text.is_empty());
         }

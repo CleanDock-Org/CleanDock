@@ -274,8 +274,12 @@ fn temp_dir() -> Result<PathBuf> {
 // recursively remove arbitrary temp folders or follow directory junctions.
 fn installer_dir_owner(name: &str) -> Option<u32> {
     let (pid, nonce) = name.strip_prefix("CleanDock-Setup-")?.split_once('-')?;
-    if pid.is_empty() || nonce.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit())
-        || !nonce.bytes().all(|b| b.is_ascii_digit()) || nonce.parse::<u128>().is_err() {
+    if pid.is_empty()
+        || nonce.is_empty()
+        || !pid.bytes().all(|b| b.is_ascii_digit())
+        || !nonce.bytes().all(|b| b.is_ascii_digit())
+        || nonce.parse::<u128>().is_err()
+    {
         return None;
     }
     let pid = pid.parse::<u32>().ok()?;
@@ -284,13 +288,16 @@ fn installer_dir_owner(name: &str) -> Option<u32> {
 
 fn installer_marker_pid(name: &str) -> Option<u32> {
     let pid = name.strip_prefix("installer-")?.strip_suffix(".pid")?;
-    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let pid = pid.parse::<u32>().ok()?;
     (pid != 0).then_some(pid)
 }
 
 fn verified_setup_name(name: &str) -> bool {
-    name.strip_prefix("CleanDock-Setup-").and_then(|rest| rest.strip_suffix(".exe"))
+    name.strip_prefix("CleanDock-Setup-")
+        .and_then(|rest| rest.strip_suffix(".exe"))
         .is_some_and(|version| semver::Version::parse(version).is_ok())
 }
 
@@ -298,8 +305,10 @@ fn verified_setup_name(name: &str) -> bool {
 fn live_processes() -> Option<std::collections::HashSet<u32>> {
     use windows::Win32::{
         Foundation::{CloseHandle, ERROR_NO_MORE_FILES},
-        System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW,
-            PROCESSENTRY32W, TH32CS_SNAPPROCESS},
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        },
     };
     // A read-only snapshot includes processes we may not have permission to
     // open. An incomplete snapshot is never treated as evidence of an exit.
@@ -316,7 +325,12 @@ fn live_processes() -> Option<std::collections::HashSet<u32>> {
                 pids.insert(entry.th32ProcessID);
                 match Process32NextW(snapshot, &mut entry) {
                     Ok(()) => {}
-                    Err(error) if error.code() == windows::core::HRESULT::from_win32(ERROR_NO_MORE_FILES.0) => return Some(pids),
+                    Err(error)
+                        if error.code()
+                            == windows::core::HRESULT::from_win32(ERROR_NO_MORE_FILES.0) =>
+                    {
+                        return Some(pids)
+                    }
                     Err(_) => return None,
                 }
             }
@@ -331,9 +345,13 @@ fn stale_plain_entry(path: &Path, directory: bool, now: SystemTime) -> bool {
     use std::os::windows::fs::MetadataExt;
     use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
     fs::symlink_metadata(path).ok().is_some_and(|meta| {
-        meta.is_dir() == directory && (directory || meta.is_file())
+        meta.is_dir() == directory
+            && (directory || meta.is_file())
             && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0
-            && meta.modified().ok().and_then(|t| now.duration_since(t).ok())
+            && meta
+                .modified()
+                .ok()
+                .and_then(|t| now.duration_since(t).ok())
                 .is_some_and(|age| age >= Duration::from_secs(24 * 60 * 60))
     })
 }
@@ -345,46 +363,76 @@ fn stale_plain_entry(path: &Path, directory: bool, now: SystemTime) -> bool {
 pub fn sweep_stale_installers() {
     #[cfg(windows)]
     {
-        let Ok(entries) = fs::read_dir(std::env::temp_dir()) else { return; };
-        let Some(live) = live_processes() else { return; };
+        let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+            return;
+        };
+        let Some(live) = live_processes() else {
+            return;
+        };
         let now = SystemTime::now();
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let Some(owner) = name.to_str().and_then(installer_dir_owner) else { continue; };
+            let Some(owner) = name.to_str().and_then(installer_dir_owner) else {
+                continue;
+            };
             let dir = entry.path();
-            if owner == std::process::id() || live.contains(&owner) || !stale_plain_entry(&dir, true, now) {
+            if owner == std::process::id()
+                || live.contains(&owner)
+                || !stale_plain_entry(&dir, true, now)
+            {
                 continue;
             }
-            let Ok(children) = fs::read_dir(&dir) else { continue; };
+            let Ok(children) = fs::read_dir(&dir) else {
+                continue;
+            };
             let mut files = Vec::new();
             let mut marker = None;
             let mut has_exe = false;
             let mut safe = true;
             for child in children {
-                let Ok(child) = child else { safe = false; break; };
+                let Ok(child) = child else {
+                    safe = false;
+                    break;
+                };
                 let path = child.path();
                 let name = child.file_name();
-                let Some(name) = name.to_str() else { safe = false; break; };
-                if !stale_plain_entry(&path, false, now) { safe = false; break; }
+                let Some(name) = name.to_str() else {
+                    safe = false;
+                    break;
+                };
+                if !stale_plain_entry(&path, false, now) {
+                    safe = false;
+                    break;
+                }
                 if name == "setup.part" {
                     files.push(path);
                 } else if verified_setup_name(name) && !has_exe {
                     has_exe = true;
                     files.push(path);
                 } else if let Some(pid) = installer_marker_pid(name) {
-                    if marker.is_some() || live.contains(&pid) { safe = false; break; }
+                    if marker.is_some() || live.contains(&pid) {
+                        safe = false;
+                        break;
+                    }
                     marker = Some(path);
                 } else {
                     safe = false;
                     break;
                 }
             }
-            if !safe || (has_exe && marker.is_none()) { continue; }
+            if !safe || (has_exe && marker.is_none()) {
+                continue;
+            }
             // Only remove recognized files; keep the marker if removal fails.
             // Windows may reject deletion of an executable still being used.
-            if files.iter().all(|path| stale_plain_entry(path, false, now) && fs::remove_file(path).is_ok()) {
+            if files
+                .iter()
+                .all(|path| stale_plain_entry(path, false, now) && fs::remove_file(path).is_ok())
+            {
                 if let Some(path) = marker {
-                    if stale_plain_entry(&path, false, now) { let _ = fs::remove_file(path); }
+                    if stale_plain_entry(&path, false, now) {
+                        let _ = fs::remove_file(path);
+                    }
                 }
                 let _ = fs::remove_dir(&dir);
             }
@@ -502,7 +550,9 @@ pub fn install(release: Release, cancelled: &AtomicBool, mut publish: impl FnMut
             safe_to_clean = false;
             // If setup closes the dock, a later startup may remove the download
             // only after the installer itself is no longer present.
-            let _ = OpenOptions::new().write(true).create_new(true)
+            let _ = OpenOptions::new()
+                .write(true)
+                .create_new(true)
                 .open(dir.join(format!("installer-{}.pid", child.id())));
             publish(Status::InstallerOpen);
             let status = child.wait()?;
@@ -534,7 +584,13 @@ mod tests {
     #[test]
     fn cleanup_matches_only_owned_names() {
         assert_eq!(installer_dir_owner("CleanDock-Setup-123-456789"), Some(123));
-        for bad in ["CleanDock-Setup-0-123", "CleanDock-Setup-other", "CleanDock-Setup-2-3-extra", "CleanDock-Setup-2-../x", "CleanDock-setup-2-3"] {
+        for bad in [
+            "CleanDock-Setup-0-123",
+            "CleanDock-Setup-other",
+            "CleanDock-Setup-2-3-extra",
+            "CleanDock-Setup-2-../x",
+            "CleanDock-setup-2-3",
+        ] {
             assert_eq!(installer_dir_owner(bad), None);
         }
         assert_eq!(installer_marker_pid("installer-42.pid"), Some(42));

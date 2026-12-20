@@ -542,8 +542,13 @@ impl LoadOutcome {
             Self::Unreadable(error) => Some(format!(
                 "Your settings file could not be read ({error}); safe mode will not overwrite it."
             )),
-            Self::Protected(reason) => Some(format!("Preferences protected: {reason}. Safe mode will not overwrite the original file.")),
-            Self::Migrated { from, backup } => Some(format!("Preferences upgraded from schema {from}. Original saved as {}.", backup.display())),
+            Self::Protected(reason) => Some(format!(
+                "Preferences protected: {reason}. Safe mode will not overwrite the original file."
+            )),
+            Self::Migrated { from, backup } => Some(format!(
+                "Preferences upgraded from schema {from}. Original saved as {}.",
+                backup.display()
+            )),
         }
     }
 }
@@ -708,9 +713,11 @@ impl Settings {
     }
 
     pub(crate) fn load_read_only() -> Self {
-        fs::read_to_string(Self::path()).ok()
+        fs::read_to_string(Self::path())
+            .ok()
             .and_then(|text| toml::from_str::<Self>(&text).ok())
-            .map(Self::validate).unwrap_or_default()
+            .map(Self::validate)
+            .unwrap_or_default()
     }
 
     pub(crate) fn apply_safe_mode(&mut self) {
@@ -740,7 +747,10 @@ impl Settings {
         tracing::warn!(%reason, "settings unusable; backing up and using defaults");
         let backup = make_backup(p, |from, to| fs::rename(from, to), "back up");
         if backup.is_none() {
-            return (Self::default(), LoadOutcome::Protected("Could not back up unreadable preferences".into()));
+            return (
+                Self::default(),
+                LoadOutcome::Protected("Could not back up unreadable preferences".into()),
+            );
         }
         (Self::default(), LoadOutcome::Reset { reason, backup })
     }
@@ -764,12 +774,18 @@ impl Settings {
             Ok(t) => t,
             Err(e) => return Self::reset(p, format!("invalid TOML: {}", e.message())),
         };
-        let schema = table.get("version").and_then(toml::Value::as_integer)
+        let schema = table
+            .get("version")
+            .and_then(toml::Value::as_integer)
             .unwrap_or(LEGACY_VERSION as i64);
         if schema > SCHEMA_VERSION as i64 {
             let (decoded, _) = salvage(table);
-            return (decoded.validate(), LoadOutcome::Protected(
-                format!("Settings schema {schema} belongs to a newer CleanDock")));
+            return (
+                decoded.validate(),
+                LoadOutcome::Protected(format!(
+                    "Settings schema {schema} belongs to a newer CleanDock"
+                )),
+            );
         }
         match table.clone().try_into::<Settings>() {
             Ok(s) if s.version < SCHEMA_VERSION && !table.is_empty() => {
@@ -784,10 +800,15 @@ impl Settings {
                     }
                 } else if write_atomic(&backup, text.as_bytes()).is_ok() {
                     Some(backup)
-                } else { None };
+                } else {
+                    None
+                };
                 match snapshot {
                     Some(backup) => (s.validate(), LoadOutcome::Migrated { from: old, backup }),
-                    None => (s.validate(), LoadOutcome::Protected("Could not save pre-migration snapshot".into())),
+                    None => (
+                        s.validate(),
+                        LoadOutcome::Protected("Could not save pre-migration snapshot".into()),
+                    ),
                 }
             }
             Ok(s) => (s.validate(), LoadOutcome::Loaded),
@@ -799,9 +820,17 @@ impl Settings {
                 tracing::warn!(?dropped, "invalid settings values reset; keeping the rest");
                 let backup = make_backup(p, |from, to| fs::copy(from, to).map(drop), "copy");
                 if backup.is_none() {
-                    return (settings.validate(), LoadOutcome::Protected("Could not preserve invalid preferences before repair".into()));
+                    return (
+                        settings.validate(),
+                        LoadOutcome::Protected(
+                            "Could not preserve invalid preferences before repair".into(),
+                        ),
+                    );
                 }
-                (settings.validate(), LoadOutcome::Salvaged { dropped, backup })
+                (
+                    settings.validate(),
+                    LoadOutcome::Salvaged { dropped, backup },
+                )
             }
         }
     }
@@ -817,7 +846,10 @@ impl Settings {
         let text = fs::read_to_string(&p)
             .context("Place CleanDock-profile.toml in the settings directory first")?;
         let decoded = toml::from_str::<Self>(&text)?;
-        anyhow::ensure!(decoded.version <= SCHEMA_VERSION, "Profile was created by a newer CleanDock");
+        anyhow::ensure!(
+            decoded.version <= SCHEMA_VERSION,
+            "Profile was created by a newer CleanDock"
+        );
         let mut next = decoded.validate();
         // Import appearance/preferences, never opt the user into replacement.
         next.mode = self.mode;
@@ -850,7 +882,10 @@ impl Settings {
         let path = dir().join("settings.pre-update.toml");
         let raw = fs::read_to_string(path).context("No readable update backup found")?;
         let decoded = toml::from_str::<Self>(&raw)?;
-        anyhow::ensure!(decoded.version <= SCHEMA_VERSION, "Backup was created by a newer CleanDock");
+        anyhow::ensure!(
+            decoded.version <= SCHEMA_VERSION,
+            "Backup was created by a newer CleanDock"
+        );
         let mut next = decoded.validate();
         // Never activate replacement mode or a prerelease channel via restore.
         next.mode = self.mode;
@@ -1287,7 +1322,9 @@ path='C:\Example.exe'
         let (s, outcome) = Settings::load_from(&p);
         assert_eq!(s.icon_size, 68.0);
         assert!(!s.show_clock);
-        let LoadOutcome::Migrated { from, backup } = outcome else { panic!("missing migration backup"); };
+        let LoadOutcome::Migrated { from, backup } = outcome else {
+            panic!("missing migration backup");
+        };
         assert_eq!(from, 4);
         assert_eq!(fs::read_to_string(backup).unwrap(), raw);
         assert_eq!(fs::read_to_string(&p).unwrap(), raw);

@@ -17,7 +17,10 @@ use std::{
     ffi::{c_void, OsString},
     os::windows::ffi::OsStringExt,
     path::PathBuf,
-    sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, OnceLock,
+    },
     time::{Duration, Instant},
 };
 
@@ -101,7 +104,10 @@ pub fn spawn(bus: Sender<Event>) {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
                 let shell = super::taskbar::shell_handle();
-                if RESCAN.swap(false, Ordering::AcqRel) || shell != shell_seen || scan_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(30)) {
+                if RESCAN.swap(false, Ordering::AcqRel)
+                    || shell != shell_seen
+                    || scan_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(30))
+                {
                     scan_at = Some(Instant::now());
                     if shell != shell_seen {
                         modules.clear();

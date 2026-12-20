@@ -370,7 +370,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 state.emergency_attempted.set(false);
             }
             let shell = super::taskbar::shell_handle();
-            let changed = (state.taskbar_created != 0 && m == state.taskbar_created) || shell != state.shell.get();
+            let changed = (state.taskbar_created != 0 && m == state.taskbar_created)
+                || shell != state.shell.get();
             if changed || !state.registered.get() {
                 state.shell.set(shell);
                 if state.registered.get() {
@@ -431,7 +432,9 @@ fn shell_thread(tx: SyncSender<Update>, ctx: eframe::egui::Context) {
             ctx,
         });
         if state.shell_message == 0 || state.taskbar_created == 0 {
-            tracing::warn!("Some shell broadcasts are unavailable; continuing with the recovery timer");
+            tracing::warn!(
+                "Some shell broadcasts are unavailable; continuing with the recovery timer"
+            );
         }
         SetWindowLongPtrW(h, GWLP_USERDATA, (&mut *state as *mut ShellState) as isize);
         state.registered.set(register_shell_listener(h).as_bool());
