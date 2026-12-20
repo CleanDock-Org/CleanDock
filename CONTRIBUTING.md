@@ -6,6 +6,8 @@ We try to be friendly to first-time contributors. A few simple rules make review
 Everyone works from their own fork, and maintainers review and merge. The text and the rules
 below are written for CleanDock.
 
+**Notice: please fill in the template pull request given to you, failure to do follow these steps/rules can be corrected or the pull request may be declined.
+
 ## Contents
 
 - [Ways to contribute](#ways-to-contribute)
