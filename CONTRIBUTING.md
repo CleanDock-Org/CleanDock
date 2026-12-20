@@ -3,9 +3,10 @@
 Thanks for wanting to help! CleanDock welcomes bug reports, ideas, documentation fixes, design feedback and code.
 We try to be friendly to first-time contributors. A few simple rules make reviews faster for everyone.
 
-This guide was inspired by how larger open projects such as [PaperMC](https://github.com/PaperMC/Paper/blob/main/CONTRIBUTING.md)
-run contributions: everyone works from their own fork, and maintainers review and merge. The text and the rules
+Everyone works from their own fork, and maintainers review and merge. The text and the rules
 below are written for CleanDock.
+
+**Notice: please fill in the template pull request given to you, failure to do follow these steps/rules (mentioned in this file) can be corrected or the pull request may be declined.**
 
 ## Contents
 
