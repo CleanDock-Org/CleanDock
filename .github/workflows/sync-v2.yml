@@ -67,7 +67,8 @@ jobs:
             exit 1
           fi
           git commit -m "Merge main into v2 (${MAIN_SHA::7})"
-          git push origin "$branch"
+          # This branch is owned by this workflow, so a re-run may safely replace it.
+          git push --force origin "$branch"
           echo "needed=true" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
@@ -81,9 +82,13 @@ jobs:
           set -euo pipefail
           # Close older automatic sync PRs that this one replaces.
           for n in $(gh pr list --base v2 --state open --json number,headRefName \
-                       --jq '.[] | select(.headRefName | startswith("sync/main-")) | .number'); do
+                       --jq '.[] | select((.headRefName | startswith("sync/main-")) and .headRefName != env.BRANCH) | .number'); do
             gh pr close "$n" --comment "Superseded by ${BRANCH}." --delete-branch || true
           done
+          if [ -n "$(gh pr list --base v2 --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            echo "A pull request for $BRANCH is already open."
+            exit 0
+          fi
           gh pr create --base v2 --head "$BRANCH" \
             --title "Merge main into v2 (${MAIN_SHA::7})" \
             --body "Automatic sync of main commit ${MAIN_SHA} (checks passed) into v2. v2 keeps its own README, LICENSE, CONTRIBUTING and PR template. This only changes v2; main is not touched."
