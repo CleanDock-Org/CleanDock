@@ -3,6 +3,7 @@ use crate::{bus::Event, platform::wide};
 use std::{
     collections::VecDeque,
     ffi::c_void,
+    io::Read,
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
     time::{Duration, Instant},
@@ -104,6 +105,48 @@ pub(super) fn media_source_name(id: &str) -> Option<String> {
 }
 
 fn load(path: &Path, px: i32) -> Option<(usize, usize, Vec<u8>)> {
+    // Custom artwork is decoded from a bounded local file, never through
+    // an executable or a shell verb. Invalid artwork leaves the app fallback.
+    if matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_)))
+    {
+        let format = path.extension().and_then(|ext| {
+            if ext.eq_ignore_ascii_case("ico") {
+                Some(image::ImageFormat::Ico)
+            } else if ext.eq_ignore_ascii_case("png") {
+                Some(image::ImageFormat::Png)
+            } else {
+                None
+            }
+        });
+        if let Some(format) = format {
+            let mut bytes = Vec::new();
+            const MAX_BYTES: usize = 4 * 1024 * 1024;
+            std::fs::File::open(path)
+                .ok()?
+                .take((MAX_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            if bytes.len() > MAX_BYTES {
+                return None;
+            }
+            let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(4096);
+            limits.max_image_height = Some(4096);
+            limits.max_alloc = Some(64 * 1024 * 1024);
+            reader.limits(limits);
+            let rgba = reader
+                .decode()
+                .ok()?
+                .thumbnail(px as u32, px as u32)
+                .into_rgba8();
+            return Some((
+                rgba.width() as usize,
+                rgba.height() as usize,
+                rgba.into_raw(),
+            ));
+        }
+    }
     unsafe {
         let w = super::launcher::parsing_name(path);
         let item: IShellItemImageFactory =

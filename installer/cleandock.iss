@@ -35,8 +35,8 @@ UninstallDisplayName=CleanDock
 UninstallDisplayIcon={app}\cleandock.exe
 
 ; Use custom icon only when available
-#if FileExists("cleandock.ico")
-SetupIconFile=cleandock.ico
+#if FileExists("..\Icons\cleandock.ico")
+SetupIconFile=..\Icons\cleandock.ico
 #endif
 
 ; Use built-in wizard graphics
@@ -60,12 +60,12 @@ Source: "{#SourceExe}"; DestName: "clean-maintenance.exe"; Flags: dontcopy noenc
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "cleandock.exe"; Flags: ignoreversion
 
 ; Install custom icon if available
-#if FileExists("cleandock.ico")
-Source: "cleandock.ico"; DestDir: "{app}"; Flags: ignoreversion
+#if FileExists("..\Icons\cleandock.ico")
+Source: "..\Icons\cleandock.ico"; DestDir: "{app}"; Flags: ignoreversion
 #endif
 
 [Icons]
-#if FileExists("cleandock.ico")
+#if FileExists("..\Icons\cleandock.ico")
 Name: "{autoprograms}\CleanDock"; Filename: "{app}\cleandock.exe"; IconFilename: "{app}\cleandock.ico"
 Name: "{autodesktop}\CleanDock"; Filename: "{app}\cleandock.exe"; IconFilename: "{app}\cleandock.ico"; Tasks: desktopicon
 #else

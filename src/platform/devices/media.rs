@@ -85,6 +85,7 @@ pub enum Action {
     Previous,
     Play,
     Pause,
+    Toggle,
     Next,
 }
 
@@ -267,6 +268,14 @@ fn plan(action: Action, playing: Option<bool>, ctl: Ctl) -> Option<Op> {
     match action {
         Action::Previous => Some(Op::Previous),
         Action::Next => Some(Op::Next),
+        // Global shortcut resolves the actual playback state on the media
+        // worker; a delayed UI snapshot must not turn two presses into two pauses.
+        Action::Toggle if ctl.toggle => Some(Op::Toggle),
+        Action::Toggle => match playing {
+            Some(true) if ctl.pause => Some(Op::Pause),
+            Some(false) if ctl.play => Some(Op::Play),
+            _ => None,
+        },
         Action::Play if playing == Some(true) => None,
         Action::Pause if playing == Some(false) => None,
         // Toggle-only players (play/pause not individually enabled) need Toggle.
@@ -774,6 +783,25 @@ pub fn spawn(ctx: eframe::egui::Context) -> (Sender<Command>, Receiver<Option<No
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_toggle_uses_live_playback_state() {
+        let ctl = Ctl::default();
+        assert_eq!(plan(Action::Toggle, Some(true), ctl), Some(Op::Pause));
+        assert_eq!(plan(Action::Toggle, Some(false), ctl), Some(Op::Play));
+        assert_eq!(plan(Action::Toggle, None, ctl), None);
+        assert_eq!(
+            plan(
+                Action::Toggle,
+                None,
+                Ctl {
+                    toggle: true,
+                    ..ctl
+                }
+            ),
+            Some(Op::Toggle)
+        );
+    }
 
     #[test]
     fn common_source_ids_use_the_real_executable() {

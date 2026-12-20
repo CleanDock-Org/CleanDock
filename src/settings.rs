@@ -31,6 +31,13 @@ const DEFAULT_DOCK_ROUNDNESS: u8 = 50;
 const DEFAULT_ICON_SPACING: f32 = 6.0;
 pub const MAGNIFICATION: RangeInclusive<f32> = 1.0..=1.8;
 pub const OPACITY: RangeInclusive<u8> = 60..=100;
+pub const MAX_DOCK_DISPLAYS: u8 = 3;
+pub const MAGNIFICATION_RADIUS: RangeInclusive<f32> = 0.75..=3.0;
+pub const DRAG_REMOVE_DISTANCE: RangeInclusive<f32> = 1.0..=3.0;
+pub const EFFECT_PERCENT: RangeInclusive<u8> = 0..=100;
+pub const EDGE_SENSITIVITY: RangeInclusive<u8> = 1..=16;
+pub const PREVIEW_DELAY_MS: RangeInclusive<u32> = 0..=1500;
+pub const RECENT_LIMIT: RangeInclusive<u8> = 1..=12;
 
 const DEFAULT_ICON_SIZE: f32 = 48.0;
 const DEFAULT_MAGNIFICATION: f32 = 1.35;
@@ -189,6 +196,40 @@ impl AnimationProfile {
     }
 }
 
+/// Rules are keyed by the executable or registered app path, not its display name.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AppRule {
+    pub app: PathBuf,
+    pub icon: PathBuf,
+    pub hidden: bool,
+    pub separator_before: bool,
+    pub tray_shortcut: bool,
+    pub accept_files: bool,
+}
+
+/// Extra displays have their own edge/alignment, with shared pinned apps.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ExtraDisplay {
+    pub edge: DockEdge,
+    pub alignment: f32,
+}
+impl Default for ExtraDisplay {
+    fn default() -> Self {
+        Self {
+            edge: DockEdge::Bottom,
+            alignment: 0.5,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ExtraDisplayProfile {
+    pub device: String,
+    pub placement: ExtraDisplay,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -206,9 +247,41 @@ pub struct Settings {
     pub icon_spacing: f32,
     #[serde(serialize_with = "short_f32")]
     pub magnification: f32,
+    pub magnification_radius: f32,
+    pub smooth_dock_resize: bool,
+    pub smooth_app_focus: bool,
+    pub dock_shadow: u8,
+    pub dock_glass_blur: bool,
+    pub glass_transparency: u8,
+    pub drag_to_remove: bool,
+    pub drag_remove_distance: f32,
+    pub resize_from_dock: bool,
+    pub recent_app_limit: u8,
+    pub folder_stack_fan: bool,
+    pub animated_stacks: bool,
+    pub reveal_sensitivity: u8,
+    pub foreground_only_hide: bool,
+    pub cursor_display_only: bool,
+    pub quiet_fullscreen: bool,
+    pub recent_jump_lists: bool,
+    pub desktop_reveal_action: bool,
+    pub focus_indicator: bool,
     pub monitor: usize,
     /// Stable display identity; index remains a fallback for old settings.
     pub monitor_device: String,
+    pub dock_display_count: u8,
+    pub per_display_windows: bool,
+    pub extra_displays: [ExtraDisplay; 2],
+    pub extra_display_profiles: Vec<ExtraDisplayProfile>,
+    pub app_rules: Vec<AppRule>,
+    pub custom_indicator_color: bool,
+    pub indicator_color: [u8; 3],
+    pub dedicated_tray: bool,
+    pub current_desktop_only: bool,
+    pub gaming_optimization: bool,
+    pub preview_delay_ms: u32,
+    pub launcher_default_filter: u8,
+    pub recent_document_limit: u8,
     #[serde(serialize_with = "short_f32")]
     pub dock_x: f32,
     #[serde(serialize_with = "short_f32")]
@@ -261,6 +334,7 @@ pub struct Settings {
     pub quick_commands: bool,
     pub recent_documents: bool,
     pub emergency_restore: bool,
+    pub shortcuts: crate::shortcuts::Shortcuts,
     pub dock_edge: DockEdge,
     // Legacy preference retained for on-disk compatibility. Mode now controls routing.
     pub remap_windows_key: bool,
@@ -280,6 +354,8 @@ pub struct Settings {
     pub auto_check_updates: bool,
     pub update_notifications: bool,
     pub beta_updates: bool,
+    /// Local timestamp of the most recent completed check (including failure).
+    pub last_update_check: String,
     pub show_welcome: bool,
     pub pinned: Vec<PinnedApp>,
 }
@@ -320,8 +396,40 @@ impl Default for Settings {
             dock_roundness: DEFAULT_DOCK_ROUNDNESS,
             icon_spacing: DEFAULT_ICON_SPACING,
             magnification: DEFAULT_MAGNIFICATION,
+            magnification_radius: 1.65,
+            smooth_dock_resize: true,
+            smooth_app_focus: true,
+            dock_shadow: 45,
+            dock_glass_blur: true,
+            glass_transparency: 55,
+            drag_to_remove: true,
+            drag_remove_distance: 1.6,
+            resize_from_dock: true,
+            recent_app_limit: 6,
+            folder_stack_fan: false,
+            animated_stacks: true,
+            reveal_sensitivity: 3,
+            foreground_only_hide: true,
+            cursor_display_only: false,
+            quiet_fullscreen: true,
+            recent_jump_lists: true,
+            desktop_reveal_action: true,
+            focus_indicator: true,
             monitor: 0,
             monitor_device: String::new(),
+            dock_display_count: 1,
+            per_display_windows: true,
+            extra_displays: [ExtraDisplay::default(); 2],
+            extra_display_profiles: Vec::new(),
+            app_rules: Vec::new(),
+            custom_indicator_color: false,
+            indicator_color: [119, 184, 255],
+            dedicated_tray: true,
+            current_desktop_only: true,
+            gaming_optimization: true,
+            preview_delay_ms: 280,
+            launcher_default_filter: 0,
+            recent_document_limit: 8,
             dock_x: DEFAULT_DOCK_X,
             dock_y: DEFAULT_DOCK_Y,
             theme: Theme::System,
@@ -372,6 +480,7 @@ impl Default for Settings {
             quick_commands: true,
             recent_documents: true,
             emergency_restore: true,
+            shortcuts: crate::shortcuts::Shortcuts::default(),
             dock_edge: DockEdge::Bottom,
             remap_windows_key: true,
             hide_native_taskbar: true,
@@ -389,6 +498,7 @@ impl Default for Settings {
             auto_check_updates: true,
             update_notifications: true,
             beta_updates: false,
+            last_update_check: String::new(),
             show_welcome: true,
             pinned: default_pins(),
         }
@@ -595,6 +705,118 @@ fn salvage(user: toml::Table) -> (Settings, Vec<String>) {
 }
 
 impl Settings {
+    pub fn app_rule(&self, path: &Path) -> Option<&AppRule> {
+        let key = crate::types::key_of(path);
+        self.app_rules
+            .iter()
+            .find(|rule| crate::types::key_of(&rule.app) == key)
+    }
+
+    pub fn app_hidden(&self, path: &Path) -> bool {
+        self.app_rule(path).is_some_and(|rule| rule.hidden)
+    }
+
+    pub fn custom_icon(&self, path: &Path) -> Option<&Path> {
+        let icon = &self.app_rule(path)?.icon;
+        // Only local drive paths to explicitly supported image files.
+        let text = icon.to_string_lossy();
+        let bytes = text.as_bytes();
+        (icon.is_absolute()
+            && bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/')
+            && icon.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("ico") || ext.eq_ignore_ascii_case("png")
+            }))
+        .then_some(icon.as_path())
+    }
+
+    pub fn extra_placement(&self, device: &str, slot: usize) -> ExtraDisplay {
+        if self.remember_display_positions {
+            if let Some(profile) = self
+                .extra_display_profiles
+                .iter()
+                .find(|p| p.device.eq_ignore_ascii_case(device))
+            {
+                return profile.placement;
+            }
+        }
+        self.extra_displays.get(slot).copied().unwrap_or_default()
+    }
+
+    pub fn set_extra_placement(&mut self, device: &str, slot: usize, placement: ExtraDisplay) {
+        if self.remember_display_positions && !device.is_empty() {
+            self.extra_display_profiles
+                .retain(|p| !p.device.eq_ignore_ascii_case(device));
+            self.extra_display_profiles.insert(
+                0,
+                ExtraDisplayProfile {
+                    device: device.to_owned(),
+                    placement,
+                },
+            );
+            self.extra_display_profiles.truncate(32);
+        } else if let Some(value) = self.extra_displays.get_mut(slot) {
+            *value = placement;
+        }
+    }
+
+    pub fn normalize_dock_options(&mut self) {
+        self.dock_display_count = self.dock_display_count.clamp(1, MAX_DOCK_DISPLAYS);
+        self.magnification_radius =
+            clamp_finite(self.magnification_radius, &MAGNIFICATION_RADIUS, 1.65);
+        self.drag_remove_distance =
+            clamp_finite(self.drag_remove_distance, &DRAG_REMOVE_DISTANCE, 1.6);
+        self.dock_shadow = self
+            .dock_shadow
+            .clamp(*EFFECT_PERCENT.start(), *EFFECT_PERCENT.end());
+        self.glass_transparency = self
+            .glass_transparency
+            .clamp(*EFFECT_PERCENT.start(), *EFFECT_PERCENT.end());
+        self.recent_app_limit = self
+            .recent_app_limit
+            .clamp(*RECENT_LIMIT.start(), *RECENT_LIMIT.end());
+        self.reveal_sensitivity = self
+            .reveal_sensitivity
+            .clamp(*EDGE_SENSITIVITY.start(), *EDGE_SENSITIVITY.end());
+        if self.folder_stack_list {
+            self.folder_stack_fan = false;
+        }
+        // A cursor-only dock cannot reserve an edge on an inactive display.
+        if self.cursor_display_only && self.dock_display_count > 1 {
+            self.avoid_window_overlap = false;
+        }
+        self.preview_delay_ms = self
+            .preview_delay_ms
+            .clamp(*PREVIEW_DELAY_MS.start(), *PREVIEW_DELAY_MS.end());
+        self.recent_document_limit = self
+            .recent_document_limit
+            .clamp(*RECENT_LIMIT.start(), *RECENT_LIMIT.end());
+        self.launcher_default_filter = self.launcher_default_filter.min(2);
+        self.last_update_check = self
+            .last_update_check
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect();
+        for d in &mut self.extra_displays {
+            d.alignment = clamp_finite(d.alignment, &(0.0..=1.0), 0.5);
+        }
+        let mut displays = std::collections::HashSet::new();
+        self.extra_display_profiles
+            .retain(|p| !p.device.is_empty() && displays.insert(p.device.to_lowercase()));
+        self.extra_display_profiles.truncate(32);
+        for profile in &mut self.extra_display_profiles {
+            profile.placement.alignment =
+                clamp_finite(profile.placement.alignment, &(0.0..=1.0), 0.5);
+        }
+        let mut seen = std::collections::HashSet::new();
+        self.app_rules
+            .retain(|r| !r.app.as_os_str().is_empty() && seen.insert(crate::types::key_of(&r.app)));
+        self.app_rules.truncate(128);
+    }
+
     pub fn effective_glass(&self) -> bool {
         self.dock_style == DockStyle::Glass
             || (self.dock_style == DockStyle::Modern && self.liquid_glass)
@@ -631,6 +853,7 @@ impl Settings {
 
     /// Clamp everything into range, drop junk pins and apply migrations.
     fn validate(mut self) -> Self {
+        self.normalize_dock_options();
         self.icon_size = clamp_finite(self.icon_size, &ICON_SIZE, DEFAULT_ICON_SIZE);
         self.icon_spacing = clamp_finite(self.icon_spacing, &ICON_SPACING, DEFAULT_ICON_SPACING);
         self.dock_size = clamp_finite(self.dock_size, &(32.0..=99.0), 60.0);
@@ -642,6 +865,7 @@ impl Settings {
         self.hide_delay_ms = self.hide_delay_ms.clamp(0, 2500);
         self.reveal_delay_ms = self.reveal_delay_ms.clamp(0, 1500);
         self.notification_bounce_secs = self.notification_bounce_secs.clamp(1, 15);
+        self.shortcuts.validate();
         self.recent_apps.truncate(12);
         self.display_profiles
             .retain(|p| !p.device.is_empty() && p.x.is_finite() && p.y.is_finite());
@@ -721,6 +945,9 @@ impl Settings {
     }
 
     pub(crate) fn apply_safe_mode(&mut self) {
+        self.dock_display_count = 1;
+        self.app_rules.clear();
+        self.shortcuts.enabled = false;
         self.mode = Mode::Floating;
         self.avoid_window_overlap = false;
         self.intelligent_hide = false;
@@ -731,6 +958,9 @@ impl Settings {
         self.auto_check_updates = false;
         self.show_notification_badges = false;
         self.show_recent_apps = false;
+        self.dock_glass_blur = false;
+        self.recent_jump_lists = false;
+        self.cursor_display_only = false;
         self.show_minimized_windows = false;
         self.show_recycle_bin = false;
         self.folder_stacks = false;
@@ -907,6 +1137,48 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extra_display_positions_follow_device_identity() {
+        let mut settings = Settings::default();
+        settings.remember_display_positions = true;
+        let left = ExtraDisplay {
+            edge: DockEdge::Left,
+            alignment: 0.2,
+        };
+        let right = ExtraDisplay {
+            edge: DockEdge::Right,
+            alignment: 0.8,
+        };
+        settings.set_extra_placement("display-a", 0, left);
+        settings.set_extra_placement("display-b", 1, right);
+        assert_eq!(settings.extra_placement("DISPLAY-A", 1), left);
+        assert_eq!(settings.extra_placement("display-b", 0), right);
+        let mut loaded: Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+        loaded.normalize_dock_options();
+        assert_eq!(loaded.extra_placement("display-a", 1), left);
+        assert_eq!(loaded.extra_placement("display-b", 0), right);
+        loaded.set_extra_placement("DISPLAY-A", 0, right);
+        assert_eq!(loaded.extra_display_profiles.len(), 2);
+        loaded.remember_display_positions = false;
+        assert_eq!(
+            loaded.extra_placement("display-a", 0),
+            loaded.extra_displays[0]
+        );
+    }
+
+    #[test]
+    fn shortcut_preferences_round_trip_and_old_profiles_get_defaults() {
+        use crate::shortcuts::{ShortcutAction, Shortcuts};
+        let mut settings = Settings::default();
+        settings.shortcuts.set(ShortcutAction::Previous, None);
+        let text = toml::to_string(&settings).unwrap();
+        let loaded: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(loaded.shortcuts, settings.shortcuts);
+        assert_eq!(loaded.shortcuts.get(ShortcutAction::Previous), None);
+        let old: Settings = toml::from_str("version = 5").unwrap();
+        assert_eq!(old.shortcuts, Shortcuts::default());
+    }
+
     #[test]
     fn motion_and_layout_preferences_roundtrip() {
         for profile in [
@@ -1457,4 +1729,100 @@ path='C:\Example.exe'
         assert!(p.is_dir(), "must not be moved or deleted");
         assert!(!p.with_extension("toml.bad").exists());
     }
+}
+
+#[cfg(test)]
+mod advanced_dock_tests {
+    use super::*;
+
+    #[test]
+    fn dock_configuration_is_bounded_and_deduplicates_rules() {
+        let mut settings = Settings::default();
+        settings.dock_display_count = 255;
+        settings.preview_delay_ms = u32::MAX;
+        settings.recent_document_limit = 255;
+        settings.launcher_default_filter = 255;
+        settings.extra_displays[0].alignment = f32::NAN;
+        settings.app_rules = vec![
+            AppRule {
+                app: PathBuf::from(r"C:\Test.exe"),
+                hidden: true,
+                ..AppRule::default()
+            },
+            AppRule {
+                app: PathBuf::from(r"c:\test.exe"),
+                ..AppRule::default()
+            },
+            AppRule::default(),
+        ];
+        settings.normalize_dock_options();
+        assert_eq!(settings.dock_display_count, 3);
+        assert_eq!(settings.preview_delay_ms, 1500);
+        assert_eq!(settings.recent_document_limit, 12);
+        assert_eq!(settings.launcher_default_filter, 2);
+        assert_eq!(settings.extra_displays[0].alignment, 0.5);
+        assert_eq!(settings.app_rules.len(), 1);
+        assert!(settings.app_hidden(Path::new(r"C:\Test.exe")));
+    }
+
+    #[test]
+    fn custom_icon_rule_rejects_network_and_non_image_paths() {
+        let app = PathBuf::from(r"C:\App.exe");
+        let mut settings = Settings::default();
+        settings.app_rules.push(AppRule {
+            app: app.clone(),
+            icon: PathBuf::from(r"\\server\share\app.ico"),
+            ..AppRule::default()
+        });
+        assert!(settings.custom_icon(&app).is_none());
+        settings.app_rules[0].icon = PathBuf::from(r"C:\Icons\app.exe");
+        assert!(settings.custom_icon(&app).is_none());
+        settings.app_rules[0].icon = PathBuf::from(r"C:\Icons\app.png");
+        assert_eq!(
+            settings.custom_icon(&app),
+            Some(settings.app_rules[0].icon.as_path())
+        );
+    }
+
+    #[test]
+    fn extended_display_and_rule_preferences_round_trip() {
+        let mut settings = Settings::default();
+        settings.dock_display_count = 3;
+        settings.extra_displays[1].edge = DockEdge::Left;
+        settings.extra_displays[1].alignment = 0.25;
+        settings.app_rules.push(AppRule {
+            app: PathBuf::from(r"C:\App.exe"),
+            accept_files: true,
+            ..AppRule::default()
+        });
+        let encoded = toml::to_string_pretty(&settings).unwrap();
+        let decoded: Settings = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded.extra_displays, settings.extra_displays);
+        assert_eq!(decoded.dock_display_count, 3);
+        assert_eq!(decoded.app_rules, settings.app_rules);
+    }
+}
+#[cfg(test)]
+#[test]
+fn dock_experience_preferences_roundtrip_and_normalize() {
+    let mut settings: Settings = toml::from_str("icon_size = 48").unwrap();
+    assert_eq!(settings.recent_app_limit, 6);
+    settings.folder_stack_list = true;
+    settings.folder_stack_fan = true;
+    settings.recent_app_limit = 255;
+    settings.glass_transparency = 255;
+    settings.dock_display_count = 3;
+    settings.cursor_display_only = true;
+    settings.avoid_window_overlap = true;
+    settings.magnification_radius = 99.0;
+    settings.normalize_dock_options();
+    assert!(!settings.folder_stack_fan);
+    assert!(!settings.avoid_window_overlap);
+    assert_eq!(settings.recent_app_limit, *RECENT_LIMIT.end());
+    assert_eq!(settings.glass_transparency, *EFFECT_PERCENT.end());
+    assert_eq!(settings.magnification_radius, *MAGNIFICATION_RADIUS.end());
+    let copy: Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+    assert!(copy.cursor_display_only);
+    assert_eq!(copy.recent_app_limit, settings.recent_app_limit);
+    assert_eq!(copy.glass_transparency, settings.glass_transparency);
 }

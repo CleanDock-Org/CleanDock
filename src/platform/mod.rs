@@ -7,35 +7,67 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "desktop/appbar.rs"]
 pub mod appbar;
+#[path = "desktop/appearance.rs"]
 pub mod appearance;
+#[path = "devices/audio.rs"]
 pub mod audio;
+#[path = "system/autostart.rs"]
 pub mod autostart;
+#[path = "devices/battery.rs"]
 pub mod battery;
+#[path = "devices/bluetooth.rs"]
 pub mod bluetooth;
+#[path = "devices/brightness.rs"]
 pub mod brightness;
+#[path = "desktop/clickaway.rs"]
 pub mod clickaway;
+#[path = "desktop/compatibility.rs"]
 pub mod compatibility;
+#[path = "system/file_search.rs"]
 pub mod file_search;
+#[path = "input/global_hotkeys.rs"]
+mod global_hotkeys;
+#[path = "system/icons.rs"]
 pub mod icons;
+#[path = "desktop/launcher.rs"]
 pub mod launcher;
+#[path = "system/maintenance.rs"]
 pub mod maintenance;
+#[path = "devices/media.rs"]
 pub mod media;
+#[path = "desktop/menu.rs"]
 pub mod menu;
+#[path = "desktop/monitors.rs"]
 pub mod monitors;
+#[path = "devices/native_quick.rs"]
 pub mod native_quick;
+#[path = "devices/net.rs"]
 pub mod net;
+#[path = "system/notifications.rs"]
 pub mod notifications;
+#[path = "devices/power.rs"]
 pub mod power;
+#[path = "desktop/preview.rs"]
 pub mod preview;
+#[path = "devices/radios.rs"]
 pub mod radios;
+#[path = "desktop/shell.rs"]
 pub mod shell;
+#[path = "desktop/taskbar.rs"]
 pub mod taskbar;
+#[path = "desktop/taskbar_visibility.rs"]
 pub mod taskbar_visibility;
+#[path = "desktop/theme.rs"]
 pub mod theme;
+#[path = "desktop/widgets.rs"]
 pub mod widgets;
+#[path = "devices/wifi.rs"]
 pub mod wifi;
+#[path = "input/win_key.rs"]
 pub mod win_key;
+#[path = "desktop/winwatch.rs"]
 pub mod winwatch;
 
 use std::{
@@ -154,6 +186,7 @@ pub fn single_instance() -> bool {
         }
     }
 }
+#[path = "desktop/dock_extras.rs"]
 pub mod dock_extras;
 
 // SetupMutex is held by the Inno installation engine throughout file

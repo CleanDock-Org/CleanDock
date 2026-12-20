@@ -1,0 +1,89 @@
+name: Sync main into v2
+
+# After the "Windows checks" workflow succeeds on a push to main, open a pull request that
+# merges that exact commit into v2, so v2 can stay up to date. main is never touched, and
+# nothing is pushed to v2 directly (v2 requires pull requests), so a person merges the PR.
+#
+# v2 keeps its own README.md, LICENSE, CONTRIBUTING.md and PR template: whatever main does
+# to those four files is ignored. If any other file conflicts, the job fails and no PR is
+# opened, so merge by hand.
+#
+# Needs: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+on:
+  workflow_run:
+    workflows: ["Windows checks"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-v2
+  cancel-in-progress: false
+
+jobs:
+  open-sync-pr:
+    # Only for successful runs triggered by a push to main in this repository.
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out v2
+        uses: actions/checkout@v4
+        with:
+          ref: v2
+          fetch-depth: 0
+
+      - name: Merge the tested main commit into a sync branch
+        id: merge
+        env:
+          MAIN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          branch="sync/main-${MAIN_SHA::7}"
+          git checkout -b "$branch"
+          # Merge the commit that passed the checks, not whatever main has become since.
+          git merge --no-commit --no-ff "$MAIN_SHA" || true
+          if [ ! -f .git/MERGE_HEAD ]; then
+            echo "v2 already contains $MAIN_SHA; nothing to merge."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Keep v2's own versions of these files, even where main changed them or they conflict.
+          for f in README.md LICENSE CONTRIBUTING.md .github/PULL_REQUEST_TEMPLATE.md; do
+            git checkout HEAD -- "$f"
+          done
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "::error::Unresolved merge conflicts in files other than the v2-owned docs:"
+            git diff --name-only --diff-filter=U
+            git merge --abort
+            exit 1
+          fi
+          git commit -m "Merge main into v2 (${MAIN_SHA::7})"
+          git push origin "$branch"
+          echo "needed=true" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Open the pull request into v2
+        if: steps.merge.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+          MAIN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # Close older automatic sync PRs that this one replaces.
+          for n in $(gh pr list --base v2 --state open --json number,headRefName \
+                       --jq '.[] | select(.headRefName | startswith("sync/main-")) | .number'); do
+            gh pr close "$n" --comment "Superseded by ${BRANCH}." --delete-branch || true
+          done
+          gh pr create --base v2 --head "$BRANCH" \
+            --title "Merge main into v2 (${MAIN_SHA::7})" \
+            --body "Automatic sync of main commit ${MAIN_SHA} (checks passed) into v2. v2 keeps its own README, LICENSE, CONTRIBUTING and PR template. This only changes v2; main is not touched."

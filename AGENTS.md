@@ -24,7 +24,7 @@ confirmed from those files, it is deliberately left out or marked as unverified.
    CleanDock is *described* as macOS-inspired in the README. That means general layout ideas
    (a dock, magnification, a control center). It does **not** mean using Apple assets, names or
    proprietary designs. The only image assets that belong in the repo are the project's own files
-   under `installer/` and `docs/`. Do not replace or "improve" them with new generated art.
+   under `Icons/` and `docs/`. Do not replace or "improve" them with new generated art.
 4. **Smallest correct change.** Do not refactor, rename, reformat or reorganise code that the task
    does not require. Do not add dependencies unless the task needs them and you can justify them.
 5. **Stay honest about limits.** This is a Windows-only app. If you are not on Windows 11 you cannot
@@ -49,11 +49,11 @@ Features that exist in the code or README (verify in source before relying on an
 - Control center: Wi-Fi, Bluetooth, volume, brightness, battery, media (now playing), quick toggles.
 - Two taskbar modes: **Floating** (use alongside the Windows taskbar) and **Replacement** (hide the
   native taskbar, reversibly).
-- Start at sign-in through a per-user Task Scheduler task.
+- Start at sign-in and recover on unlock through a per-user Task Scheduler task.
 - In-app updates from public GitHub releases, with verified downloads.
 - Custom installers (offline setup, downloader, web installer) built from this repo.
 
-Official website: <https://cleandock.1chenyip.dev>. Repository: `Aidenthebest6789/CleanDock`.
+Official website: <https://cleandock-web.web.app>. Repository: `CleanDock-Org/CleanDock`.
 Current crate version: see `Cargo.toml` (do not hard-code a version in new text).
 
 ---
@@ -68,7 +68,7 @@ in the file at the time this was authored:
   for personal or commercial purposes, subject to the restrictions in the file.
 - **Excluded assets:** all UI elements, visual designs, images, graphics, branding, trademarks, logos
   and other assets are **excluded** from the code license. No rights to copy, reuse, modify or
-  distribute them are granted. This covers the icons, bitmaps and screenshots in `installer/` and `docs/`.
+  distribute them are granted. This covers the icons, bitmaps and screenshots in `Icons/` and `docs/`.
 - **Redistribution:** only the Owner and the named person listed in `LICENSE` may fork, duplicate or
   redistribute the project or its complete distribution. Nobody else may publish, mirror, sublicense,
   sell or redistribute a distribution containing the UI or assets.
@@ -79,7 +79,7 @@ Rules for AI agents:
 - **Never** add SPDX identifiers (`MIT`, `Apache-2.0`, `GPL`, …), a `license =` field in `Cargo.toml`,
   per-file license headers, or text calling CleanDock "MIT", "public domain" or "free to fork". If a tool
   wants a license field, ask the maintainer.
-- **Never** edit `LICENSE`, `Privacy Policy.md` or `Terms of Service.md` unless the maintainer explicitly
+- **Never** edit `LICENSE`, `Privacy-Policy.md` or `TermsofService.md` unless the maintainer explicitly
   asks. Re-read `LICENSE` before answering any licensing question; it may have changed.
 - **Never** copy, trace, regenerate, restyle or redistribute the project's UI designs, icons, images or
   branding outside this repository, and never publish mirrors or forks on the maintainer's behalf.
@@ -97,17 +97,20 @@ Rules for AI agents:
 | --- | --- |
 | `src/main.rs` | Startup, CLI flags, worker thread spawning, panic hook, shutdown restore |
 | `src/app.rs` | Dock rendering, layout, actions, update timer, settings window integration |
-| `src/controls.rs` | Launcher, control center, media card, settings UI, many UI tests (very large) |
+| `src/controls.rs`, `src/ui/` | Shared controls, launcher, control center, General and Desktop settings pages |
+| `Icons/` | All supplied icons and installer graphics |
+| `Updates/` | Update state, network verification, update UI and online installers |
+| `src/shortcuts.rs`, `src/platform/input/global_hotkeys.rs` | Settings data and registered global hotkeys |
 | `src/settings.rs` | Settings struct, defaults, validation, migration, atomic persistence |
 | `src/bus.rs` | Central event bus (`Event`, cached latest state, filtered subscriptions) |
 | `src/types.rs` | Shared state types used across the bus |
 | `src/geometry.rs`, `src/dock_features.rs` | Pure layout geometry and dock behaviour helpers (no global window changes) |
-| `src/win_key_state.rs`, `src/taskbar_visibility_state.rs`, `src/update_state.rs` | Pure state machines, easy to unit test |
-| `src/updater.rs` | Stable release check, verified download |
-| `src/file_search.rs`, `src/changelog_ui.rs` | Search ranking; changelog view (embeds `CHANGELOG.md`) |
-| `src/platform/` | **All** Windows-specific code (Win32, WinRT, shell, DWM, registry, tasks). See `src/platform/AGENTS.md` |
-| `src/bin/setup.rs`, `downloader.rs`, `web_installer.rs`, `release.rs` | Installer and release helper executables |
-| `installer/` | Inno Setup script (`cleandock.iss`), icons, bitmaps, verification script |
+| `src/win_key_state.rs`, `src/taskbar_visibility_state.rs`, `Updates/update_state.rs` | Pure state machines, easy to unit test |
+| `Updates/updater.rs` | Stable release check, verified download |
+| `src/search_ranking.rs`, `Updates/changelog_ui.rs` | Search ranking; changelog view (embeds `CHANGELOG.md`) |
+| `src/platform/` | **All** Windows-specific code (desktop, devices, system, input) (Win32, WinRT, shell, DWM, registry, tasks). See `src/platform/AGENTS.md` |
+| `src/bin/setup.rs`, `Updates/downloader.rs`, `Updates/web_installer.rs`, `src/bin/release.rs` | Installer and release helper executables |
+| `installer/` | Inno Setup script (`cleandock.iss`); icons/bitmaps in `Icons/`, verification in `Updates/` |
 | `build.rs` | Embeds installer icons into the build and the Windows exe icon |
 | `build.ps1`, `release.ps1` | Local build/package and automated release scripts (PowerShell) |
 | `.github/workflows/check.yml` | CI: fmt check, `cargo check`, `cargo test` on `windows-latest` |
@@ -206,7 +209,7 @@ Before finishing any code change, run (or ask the maintainer to run) the three C
     range constants (`ICON_SIZE`, `OPACITY`, …) so UI and validation cannot disagree.
   - If a change needs migration, bump `SCHEMA_VERSION` and add a migration plus a test. Never reuse or
     reinterpret an existing key silently.
-- `CHANGELOG.md` is embedded with `include_str!` (`src/changelog_ui.rs`) **and** used as the GitHub
+- `CHANGELOG.md` is embedded with `include_str!` (`Updates/changelog_ui.rs`) **and** used as the GitHub
   release description. For a release, README says to replace its contents with that version's
   notes. Write only changes that really exist in the code. Do not invent features.
 - Do not hand-edit the version in `Cargo.toml` or `Cargo.lock` for a release; `release.ps1` does it.
@@ -223,15 +226,15 @@ Before finishing any code change, run (or ask the maintainer to run) the three C
 - Do **not** replace the Windows shell, kill or restart `explorer.exe` as a feature, install drivers or
   services, require administrator rights, or use undocumented/permanent taskbar changes. The README
   states the app does none of these; keep that true.
-- Do **not** log or record typed text. The Windows-key hook only handles Windows-key events. Never add
+- Do **not** log or record typed text. The Windows-key hook only handles Windows-key events; registered shortcuts use Windows hotkey messages. Never add
   a general keyboard logger.
 - Do **not** store Wi-Fi passwords or other credentials. Passwords entered for Wi-Fi are passed to Windows
   and not saved by CleanDock.
 - Do **not** add telemetry, analytics, crash uploaders, ads or new network destinations. The only
   documented network use is the GitHub public release feed / downloads (and the installer
-  downloading from GitHub). See `Privacy Policy.md`. If a change would alter data handling, flag it so
+  downloading from GitHub). See `Privacy-Policy.md`. If a change would alter data handling, flag it so
   the maintainer can update the privacy policy.
-- Do **not** loosen update verification in `src/updater.rs` / `src/update_state.rs` (exact installer
+- Do **not** loosen update verification in `Updates/updater.rs` / `Updates/update_state.rs` (exact installer
   filename, declared size, SHA-256, GitHub asset digest, restricted GitHub HTTPS endpoints, stable
   non-draft non-prerelease releases only). Keep release asset names exactly as the scripts and updater
   expect them; the README documents the names.
@@ -246,7 +249,7 @@ Before finishing any code change, run (or ask the maintainer to run) the three C
 
 ## 9. Safe areas vs. careful areas
 
-**Usually low risk:** pure helpers (`geometry.rs`, `dock_features.rs`, `*_state.rs`, `file_search.rs`),
+**Usually low risk:** pure helpers (`geometry.rs`, `dock_features.rs`, `*_state.rs`, `search_ranking.rs`),
 UI layout and wording in `controls.rs`, docs, tests.
 
 **Careful, explain your reasoning and test on Windows:** anything in `src/platform/` (see its own

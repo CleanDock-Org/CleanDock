@@ -271,6 +271,11 @@ extern "system" {
 static EMERGENCY_ENABLED: AtomicBool = AtomicBool::new(true);
 static RESUME_PENDING: AtomicBool = AtomicBool::new(false);
 static SHELL_CHANGED: AtomicBool = AtomicBool::new(false);
+static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn take_display_changed() -> bool {
+    DISPLAY_CHANGED.swap(false, Ordering::AcqRel)
+}
 
 pub(crate) fn take_shell_changed() -> bool {
     SHELL_CHANGED.swap(false, Ordering::AcqRel)
@@ -282,7 +287,8 @@ pub(crate) fn take_resume() -> bool {
 pub fn set_emergency_enabled(enabled: bool) {
     EMERGENCY_ENABLED.store(enabled, Ordering::Relaxed);
 }
-const RESTORE_HOTKEY: i32 = 0xCD01;
+// Application-owned IDs must be below 0xC000 (Winuser.h).
+const RESTORE_HOTKEY: i32 = 0x43F0;
 #[link(name = "user32")]
 extern "system" {
     #[link_name = "RegisterHotKey"]
@@ -305,6 +311,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut ShellState;
     if !ptr.is_null() {
         let state = &*ptr;
+        if m == WM_DISPLAYCHANGE {
+            DISPLAY_CHANGED.store(true, Ordering::Release);
+            state.ctx.request_repaint();
+        }
         // WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC (0x12, WinUser.h).
         // Keep a separate atomic latch so a full notification queue cannot lose resume.
         if m == WM_POWERBROADCAST && w.0 == 0x12 {

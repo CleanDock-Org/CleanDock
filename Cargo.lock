@@ -616,7 +616,7 @@ dependencies = [
 
 [[package]]
 name = "cleandock"
-version = "0.5.22"
+version = "0.5.26"
 dependencies = [
  "anyhow",
  "dirs",

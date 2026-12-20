@@ -16,7 +16,6 @@ use windows::{
     },
 };
 
-const HOVER_DELAY: Duration = Duration::from_millis(280);
 const LEAVE_DELAY: Duration = Duration::from_millis(300);
 
 fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
@@ -49,6 +48,7 @@ struct Layout {
     images: Vec<RECT>,
     titles: Vec<RECT>,
     close_buttons: Vec<RECT>,
+    minimize_buttons: Vec<RECT>,
     previous: RECT,
     next: RECT,
     page_label: RECT,
@@ -89,7 +89,7 @@ impl Layout {
             return None;
         }
         let pad = px(10.);
-        let card_w = px(260.).min(usable_w - 2 * pad);
+        let card_w = px(236.).min(usable_w - 2 * pad);
         let per_page = (((usable_w - 2 * pad + gap) / (card_w + gap)).max(1) as usize)
             .min(count)
             .min(5);
@@ -137,6 +137,7 @@ impl Layout {
         let mut images = Vec::with_capacity(per_page);
         let mut titles = Vec::with_capacity(per_page);
         let mut close_buttons = Vec::with_capacity(per_page);
+        let mut minimize_buttons = Vec::with_capacity(per_page);
         for n in 0..per_page {
             let left = pad + n as i32 * (card_w + gap);
             let card = rect(left, pad, left + card_w, pad + card_h);
@@ -150,10 +151,12 @@ impl Layout {
                 pad + title_h,
             );
             close_buttons.push(close);
+            let minimize = rect(close.left - px(28.), pad, close.left, pad + title_h);
+            minimize_buttons.push(minimize);
             titles.push(rect(
                 left + px(10.),
                 pad,
-                close.left - px(3.),
+                minimize.left - px(3.),
                 pad + title_h,
             ));
             images.push(rect(
@@ -173,6 +176,7 @@ impl Layout {
             images,
             titles,
             close_buttons,
+            minimize_buttons,
             previous: rect(pad, fy, pad + button, h - pad),
             next: rect(w - pad - button, fy, w - pad, h - pad),
             page_label: rect(pad + button, fy, w - pad - button, h - pad),
@@ -237,6 +241,7 @@ impl Drop for Thumbnail {
 enum Hit {
     Window(isize),
     Close(isize),
+    Minimize(isize),
     Previous,
     Next,
 }
@@ -271,6 +276,9 @@ impl Content {
             // Closing takes precedence over activating the containing card.
             if contains(self.layout.close_buttons[i], point) {
                 return Some(Hit::Close(window.hwnd));
+            }
+            if contains(self.layout.minimize_buttons[i], point) {
+                return Some(Hit::Minimize(window.hwnd));
             }
             if contains(self.layout.cards[i], point) {
                 return Some(Hit::Window(window.hwnd));
@@ -338,30 +346,6 @@ unsafe fn text(dc: HDC, label: &str, mut r: RECT, fg: COLORREF, align: DRAW_TEXT
 
 /// A macOS-inspired red window close control. Its clickable header slot
 /// is larger than the visible circle, so it remains easy to hit at any DPI.
-unsafe fn close_dot(dc: HDC, slot: RECT, scale: f32, hovered: bool, pressed: bool) {
-    let diameter = (16.0 * scale).round().max(1.0) as i32;
-    let diameter = diameter.min(width(slot)).min(height(slot));
-    let x = slot.left + (width(slot) - diameter) / 2;
-    let y = slot.top + (height(slot) - diameter) / 2;
-    let circle = rect(x, y, x + diameter, y + diameter);
-    let red = if pressed {
-        color(224, 64, 58)
-    } else if hovered {
-        color(255, 113, 104)
-    } else {
-        color(255, 95, 87)
-    };
-    let brush = CreateSolidBrush(red);
-    if !brush.0.is_null() {
-        let old_brush = SelectObject(dc, HGDIOBJ(brush.0));
-        let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
-        let _ = Ellipse(dc, circle.left, circle.top, circle.right, circle.bottom);
-        SelectObject(dc, old_pen);
-        SelectObject(dc, old_brush);
-        let _ = DeleteObject(HGDIOBJ(brush.0));
-    }
-}
-
 unsafe fn paint(hwnd: HWND, state: &State) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut ps);
@@ -409,7 +393,11 @@ unsafe fn paint(hwnd: HWND, state: &State) {
                 let r = c.layout.cards[i];
                 let close_hit = Hit::Close(window.hwnd);
                 let close_hot = state.hovered.get() == Some(close_hit);
-                let hot = state.hovered.get() == Some(Hit::Window(window.hwnd)) || close_hot;
+                let minimize_hit = Hit::Minimize(window.hwnd);
+                let minimize_hot = state.hovered.get() == Some(minimize_hit);
+                let hot = state.hovered.get() == Some(Hit::Window(window.hwnd))
+                    || close_hot
+                    || minimize_hot;
                 rounded_card(
                     dc,
                     r,
@@ -424,17 +412,28 @@ unsafe fn paint(hwnd: HWND, state: &State) {
                     window.title.clone()
                 };
                 text(dc, &title, c.layout.titles[i], fg, DT_LEFT);
-                close_dot(
+                if close_hot {
+                    fill(dc, inset(c.layout.close_buttons[i], 4), color(190, 53, 62));
+                }
+                text(
                     dc,
+                    "×",
                     c.layout.close_buttons[i],
-                    c.layout.scale,
-                    close_hot,
-                    close_hot && state.pressed.get() == Some(close_hit),
+                    if close_hot { color(255, 255, 255) } else { fg },
+                    DT_CENTER,
                 );
+                if minimize_hot {
+                    fill(dc, inset(c.layout.minimize_buttons[i], 4), hover);
+                }
+                text(dc, "−", c.layout.minimize_buttons[i], fg, DT_CENTER);
                 if !c.available.get(i).copied().unwrap_or(false) {
                     text(
                         dc,
-                        "Preview unavailable",
+                        if window.current_desktop {
+                            "Preview unavailable"
+                        } else {
+                            "On another virtual desktop"
+                        },
                         inset(c.layout.images[i], 4),
                         subtle,
                         DT_CENTER,
@@ -517,24 +516,39 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WM_LBUTTONUP => {
                 let selected = state.pressed.take();
                 if selected.is_some() && selected == hit() {
+                    let window = match selected {
+                        Some(Hit::Close(target) | Hit::Minimize(target) | Hit::Window(target)) => {
+                            state.content.try_borrow().ok().and_then(|content| {
+                                content.as_ref().and_then(|c| {
+                                    c.visible().iter().find(|w| w.hwnd == target).cloned()
+                                })
+                            })
+                        }
+                        _ => None,
+                    };
                     match selected {
-                        Some(Hit::Close(target)) => {
+                        Some(Hit::Close(_)) => {
                             // Normal WM_CLOSE: the application can prompt to
                             // save changes. Never kill the process or activate
                             // the window as a side effect of the close click.
-                            if IsWindow(HWND(target as *mut c_void)).as_bool() {
-                                super::shell::close(target);
+                            if let Some(window) = window.as_ref() {
+                                super::shell::close_window(window);
                             }
                             // Keep the other previews open; the existing
                             // window snapshot refresh removes the closed card.
                         }
-                        Some(Hit::Window(target)) => {
+                        Some(Hit::Minimize(_)) => {
+                            if let Some(window) = window.as_ref() {
+                                super::shell::minimize_window(window);
+                            }
+                        }
+                        Some(Hit::Window(_)) => {
                             state.event.set(selected);
                             // Activate on the actual click, retaining foreground
                             // activation permission from Windows.
                             let _ = ShowWindow(hwnd, SW_HIDE);
-                            if IsWindow(HWND(target as *mut c_void)).as_bool() {
-                                super::shell::activate(target);
+                            if let Some(window) = window.as_ref() {
+                                super::shell::activate_window(window);
                             }
                         }
                         Some(Hit::Previous | Hit::Next) => state.event.set(selected),
@@ -718,7 +732,11 @@ impl Preview {
         }
         let mut available = Vec::with_capacity(count);
         for (i, window) in windows[start..start + count].iter().enumerate() {
-            let thumb = Thumbnail::new(self.hwnd, window.hwnd, layout.images[i]);
+            let thumb = if window.current_desktop && super::shell::window_matches(window) {
+                Thumbnail::new(self.hwnd, window.hwnd, layout.images[i])
+            } else {
+                None
+            };
             available.push(thumb.is_some());
             if let Some(thumb) = thumb {
                 self.thumbnails.push(thumb);
@@ -749,6 +767,7 @@ impl Preview {
         bounds: RECT,
         scale: f32,
         light: bool,
+        hover_delay_ms: u32,
     ) -> bool {
         let now = Instant::now();
         let mut cursor = POINT::default();
@@ -794,10 +813,10 @@ impl Preview {
                     let entries: Vec<_> = target
                         .windows
                         .iter()
-                        .map(|w| (w.title.clone(), w.hwnd))
+                        .map(|w| (w.title.clone(), w.clone()))
                         .collect();
-                    if let Some(hwnd) = super::menu::popup(dock, &entries) {
-                        super::shell::activate(hwnd);
+                    if let Some(window) = super::menu::popup(dock, &entries) {
+                        super::shell::activate_window(&window);
                     }
                     self.blocked = Some(key);
                 }
@@ -858,7 +877,7 @@ impl Preview {
                                 && c.windows
                                     .iter()
                                     .zip(&windows)
-                                    .all(|(old, new)| old.hwnd == new.hwnd),
+                                    .all(|(old, new)| old.same_native_window(new)),
                         )
                     };
                     if reflow {
@@ -887,6 +906,7 @@ impl Preview {
                         }
                     } else if changed || light != previous_light {
                         // Title/focus changes do not require re-registering live DWM sources.
+                        self.state.pressed.set(None);
                         if let Some(c) = self.state.content.borrow_mut().as_mut() {
                             c.windows = windows;
                             c.light = light;
@@ -924,11 +944,9 @@ impl Preview {
         {
             self.pending = Some((target.key.to_owned(), now));
         }
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|(_, started)| now.duration_since(*started) >= HOVER_DELAY)
-        {
+        if self.pending.as_ref().is_some_and(|(_, started)| {
+            now.duration_since(*started) >= Duration::from_millis(u64::from(hover_delay_ms))
+        }) {
             let opened = Layout::for_edge(
                 bounds,
                 target.anchor,
@@ -1002,6 +1020,10 @@ mod tests {
         let windows = (1..=11)
             .map(|n| AppWindow {
                 hwnd: n,
+                owner_pid: 1,
+                owner_thread: 1,
+                monitor_handle: 0,
+                current_desktop: true,
                 title: format!("Window {n}"),
                 exe: "test.exe".into(),
                 app_id: None,
@@ -1042,6 +1064,10 @@ mod tests {
             .into_iter()
             .map(|hwnd| AppWindow {
                 hwnd,
+                owner_pid: 1,
+                owner_thread: 1,
+                monitor_handle: 0,
+                current_desktop: true,
                 title: format!("Window {hwnd}"),
                 exe: "test.exe".into(),
                 app_id: None,
@@ -1075,6 +1101,10 @@ mod tests {
             .into_iter()
             .map(|hwnd| AppWindow {
                 hwnd,
+                owner_pid: 1,
+                owner_thread: 1,
+                monitor_handle: 0,
+                current_desktop: true,
                 title: format!("Window {hwnd}"),
                 exe: "test.exe".into(),
                 app_id: None,
@@ -1116,6 +1146,10 @@ mod tests {
             let windows = (1..=12)
                 .map(|hwnd| AppWindow {
                     hwnd,
+                    owner_pid: 1,
+                    owner_thread: 1,
+                    monitor_handle: 0,
+                    current_desktop: true,
                     title: format!("Window {hwnd}"),
                     exe: "test.exe".into(),
                     app_id: None,
@@ -1143,6 +1177,10 @@ mod tests {
                     assert!(close.bottom <= image.top);
                     assert!(close.right <= card.right);
                     assert_eq!(content.hit(center(close)), Some(Hit::Close(window.hwnd)));
+                    assert_eq!(
+                        content.hit(center(content.layout.minimize_buttons[i])),
+                        Some(Hit::Minimize(window.hwnd))
+                    );
                     assert_eq!(content.hit(center(title)), Some(Hit::Window(window.hwnd)));
                     assert_eq!(content.hit(center(image)), Some(Hit::Window(window.hwnd)));
                 }
