@@ -567,7 +567,10 @@ fn launcher_refresh_glyph(p: &Painter, center: Pos2, color: Color32, rotation: f
     let tangent = vec2(-end.sin(), end.cos());
     let normal = vec2(-tangent.y, tangent.x);
     let base = tip - tangent * 5.0;
-    p.add(Shape::line(vec![base + normal * 3.0, tip, base - normal * 3.0], stroke));
+    p.add(Shape::line(
+        vec![base + normal * 3.0, tip, base - normal * 3.0],
+        stroke,
+    ));
 }
 
 fn glyph(p: &Painter, c: Pos2, icon: Icon, color: Color32) {
@@ -2224,20 +2227,20 @@ where
             .expect("Missing settings page");
         // The update-check card contains its own title and icon.
         if tab != SettingsTab::Updates || entry.icon != NavIcon::UpdateCheck {
-        ui.label(
-            RichText::new(entry.label)
-                .size(if ui.available_width() < 340.0 {
-                    23.0
-                } else {
-                    27.0
-                })
-                .strong()
-                .color(p.text),
-        );
-        if !entry.detail.is_empty() {
-            ui.label(RichText::new(entry.detail).size(14.0).color(p.muted));
-        }
-        ui.add_space(8.0);
+            ui.label(
+                RichText::new(entry.label)
+                    .size(if ui.available_width() < 340.0 {
+                        23.0
+                    } else {
+                        27.0
+                    })
+                    .strong()
+                    .color(p.text),
+            );
+            if !entry.detail.is_empty() {
+                ui.label(RichText::new(entry.detail).size(14.0).color(p.muted));
+            }
+            ui.add_space(8.0);
         }
     }
     if previous != page {
@@ -2325,18 +2328,24 @@ struct DisplayInfo {
 }
 
 pub(crate) fn set_display_info(ctx: &Context, monitors: &[crate::platform::monitors::Mon]) {
-    let displays: Vec<_> = monitors.iter().map(|m| DisplayInfo {
-        device: m.identity(),
-        label: m.label(),
-        width: m.full.right - m.full.left,
-        height: m.full.bottom - m.full.top,
-        scale: (m.scale() * 100.0).round() as u32,
-        primary: m.primary,
-    }).collect();
+    let displays: Vec<_> = monitors
+        .iter()
+        .map(|m| DisplayInfo {
+            device: m.identity(),
+            label: m.label(),
+            width: m.full.right - m.full.left,
+            height: m.full.bottom - m.full.top,
+            scale: (m.scale() * 100.0).round() as u32,
+            primary: m.primary,
+        })
+        .collect();
     ctx.data_mut(|d| d.insert_temp(Id::new("cleandock-display-info"), displays));
 }
 fn display_info(ctx: &Context) -> Vec<DisplayInfo> {
-    ctx.data_mut(|d| d.get_temp::<Vec<DisplayInfo>>(Id::new("cleandock-display-info")).unwrap_or_default())
+    ctx.data_mut(|d| {
+        d.get_temp::<Vec<DisplayInfo>>(Id::new("cleandock-display-info"))
+            .unwrap_or_default()
+    })
 }
 
 static DIAGNOSTIC_LOGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -5434,12 +5443,10 @@ pub fn launcher(
 /// Reserve the entire header row and place the refresh action at its right
 /// edge, using the same distinct-hit-target layout as the launcher footer.
 fn launcher_header(ui: &mut Ui, p: Palette, loading: bool, animate: bool) -> Response {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width().max(1.0), 32.0), Sense::hover());
+    let (row, _) =
+        ui.allocate_exact_size(vec2(ui.available_width().max(1.0), 32.0), Sense::hover());
     let button_width = 34.0_f32.min(row.width());
-    let button = Rect::from_min_max(
-        pos2(row.right() - button_width, row.top()),
-        row.max,
-    );
+    let button = Rect::from_min_max(pos2(row.right() - button_width, row.top()), row.max);
     let title = Rect::from_min_max(
         row.min,
         pos2((button.left() - 8.0).max(row.left()), row.bottom()),
@@ -5486,7 +5493,8 @@ fn launcher_icon_button(
     if icon == Icon::LauncherRefresh && spinning && ui.is_enabled() {
         let rotation = ui.input(|i| (i.time.fract() as f32) * TAU);
         launcher_refresh_glyph(painter, r.center(), icon_color, rotation);
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(40));
     } else {
         glyph(painter, r.center(), icon, icon_color);
     }
@@ -5783,18 +5791,39 @@ pub fn tray_panel(
 ) {
     let (mut ui, p) = panel(ui, rect, light);
     p.apply_settings(&mut ui, light);
-    ui.label(RichText::new("System tray").size(21.0).strong().color(p.text));
+    ui.label(
+        RichText::new("System tray")
+            .size(21.0)
+            .strong()
+            .color(p.text),
+    );
     let bounds = rect.shrink(PANEL_PAD);
     let _ = scroll_body(&mut ui, bounds, 0.0, "dedicated-system-tray", |ui| {
         settings_card(ui, p, "System controls", |ui| {
-            let network = if state.net.internet { "Connected" } else { "No internet reported" };
-            let volume = if state.audio.available { format!("{}%", (state.audio.level * 100.0).round() as u8) } else { "Unavailable".into() };
+            let network = if state.net.internet {
+                "Connected"
+            } else {
+                "No internet reported"
+            };
+            let volume = if state.audio.available {
+                format!("{}%", (state.audio.level * 100.0).round() as u8)
+            } else {
+                "Unavailable".into()
+            };
             let (battery, _) = battery_label(state.power);
             for (name, detail, page) in [
                 ("Network", network.to_owned(), Page::Wifi),
                 ("Audio", volume, Page::Sound),
                 ("Battery and quick controls", battery, Page::Quick),
-                ("Bluetooth", if state.radios.bluetooth == Some(true) { "On".into() } else { "Off / unavailable".into() }, Page::Bluetooth),
+                (
+                    "Bluetooth",
+                    if state.radios.bluetooth == Some(true) {
+                        "On".into()
+                    } else {
+                        "Off / unavailable".into()
+                    },
+                    Page::Bluetooth,
+                ),
             ] {
                 if settings_nav_row(ui, p, &format!("{name} · {detail}"), NavIcon::Sliders) {
                     out.push(Command::View(page));
@@ -5808,22 +5837,60 @@ pub fn tray_panel(
             }
         });
         settings_card(ui, p, "App shortcuts", |ui| {
-            for rule in settings.app_rules.iter().filter(|r| r.tray_shortcut).take(24) {
-                let pin = settings.pinned.iter().find(|p| key_of(&p.path) == key_of(&rule.app));
-                let name = pin.map(|p| p.name.clone()).unwrap_or_else(|| display_name(&rule.app));
+            for rule in settings
+                .app_rules
+                .iter()
+                .filter(|r| r.tray_shortcut)
+                .take(24)
+            {
+                let pin = settings
+                    .pinned
+                    .iter()
+                    .find(|p| key_of(&p.path) == key_of(&rule.app));
+                let name = pin
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| display_name(&rule.app));
                 let args = pin.map(|p| p.args.clone()).unwrap_or_default();
-                let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name.as_str()));
-                if response.hovered() { ui.painter().rect_filled(r, 7.0, p.border); }
-                if response.has_focus() { focus_ring(ui.painter(), r, 7.0, p); }
-                app_icon(ui, p, Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(24.0, 24.0)), &name, &rule.app, icons, settings.icon_shape, out);
-                fitted(ui.painter(), Rect::from_min_max(pos2(r.left() + 35.0, r.top()), r.max - vec2(4.0, 0.0)), &name, 13.0, p.text);
+                let (r, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                response
+                    .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name.as_str()));
+                if response.hovered() {
+                    ui.painter().rect_filled(r, 7.0, p.border);
+                }
+                if response.has_focus() {
+                    focus_ring(ui.painter(), r, 7.0, p);
+                }
+                app_icon(
+                    ui,
+                    p,
+                    Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(24.0, 24.0)),
+                    &name,
+                    &rule.app,
+                    icons,
+                    settings.icon_shape,
+                    out,
+                );
+                fitted(
+                    ui.painter(),
+                    Rect::from_min_max(pos2(r.left() + 35.0, r.top()), r.max - vec2(4.0, 0.0)),
+                    &name,
+                    13.0,
+                    p.text,
+                );
                 if response.clicked() {
-                    out.push(Command::Launch { target: rule.app.clone(), args });
+                    out.push(Command::Launch {
+                        target: rule.app.clone(),
+                        args,
+                    });
                 }
             }
             if !settings.app_rules.iter().any(|r| r.tray_shortcut) {
-                msg(ui, p, "Choose app shortcuts in Desktop & Dock → Dock Items.");
+                msg(
+                    ui,
+                    p,
+                    "Choose app shortcuts in Desktop & Dock → Dock Items.",
+                );
             }
             if ui.button("Manage tray shortcuts").clicked() {
                 out.push(Command::Settings);
@@ -7576,9 +7643,12 @@ pub fn folder_stack(
     out: &mut Vec<Command>,
 ) {
     let (mut ui, p) = panel(ui, rect, light);
-    let title = destination_title.map(str::to_owned).or_else(|| path
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned()))
+    let title = destination_title
+        .map(str::to_owned)
+        .or_else(|| {
+            path.and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| "Folder".into());
     let list = list || destination_title.is_some();
     let fan = fan && !list;
@@ -7620,7 +7690,11 @@ pub fn folder_stack(
                 ui.set_opacity(0.15 + 0.85 * reveal);
                 let prefix = if entry.folder { "Folder" } else { "File" };
                 let name: String = entry.name.chars().take(26).collect();
-                let label = if list || fan { format!("{prefix}  {name}") } else { format!("{prefix}\n{name}") };
+                let label = if list || fan {
+                    format!("{prefix}  {name}")
+                } else {
+                    format!("{prefix}\n{name}")
+                };
                 let clicked = if fan {
                     // Staggered stack cards create a fan while preserving
                     // non-overlapping, keyboard-reachable targets.
@@ -7629,18 +7703,26 @@ pub fn folder_stack(
                         ui.add_space(indent);
                         ui.add_enabled_ui(reveal >= 0.8, |ui| {
                             ui.add_sized([ui.available_width().max(1.0), 40.0], Button::new(label))
-                                .on_hover_text(&entry.name).clicked()
-                        }).inner
-                    }).inner
+                                .on_hover_text(&entry.name)
+                                .clicked()
+                        })
+                        .inner
+                    })
+                    .inner
                 } else {
-                    let button_size = if list { [ui.available_width().max(1.0), 34.0] }
-                        else { [112.0_f32.min(ui.available_width().max(1.0)), 60.0] };
+                    let button_size = if list {
+                        [ui.available_width().max(1.0), 34.0]
+                    } else {
+                        [112.0_f32.min(ui.available_width().max(1.0)), 60.0]
+                    };
                     ui.add_enabled_ui(reveal >= 0.8, |ui| {
-                        ui.add_sized(button_size, Button::new(label)).on_hover_text(&entry.name).clicked()
-                    }).inner
+                        ui.add_sized(button_size, Button::new(label))
+                            .on_hover_text(&entry.name)
+                            .clicked()
+                    })
+                    .inner
                 };
-                if clicked
-                {
+                if clicked {
                     if entry.folder {
                         out.push(Command::OpenStack(entry.path.clone()));
                     } else {
