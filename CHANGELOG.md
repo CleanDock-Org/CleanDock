@@ -1,3 +1,28 @@
+## Release polish and App Updates redesign
+
+- Reworked Check for Updates into a single, compact theme-aware card: status values aligned on the right, full-width check action, green preference switches, and simple navigation to advanced preferences and release notes. Update progress, failures and retry controls appear only when needed.
+- Retry failed checks or downloads through the existing release-selection, settings-backup and verified installer pipeline. Persist completed check times without showing a misleading Settings saved alert for background checks.
+- Show connected display names, resolutions and scaling in Position & Display; add a manual refresh and temporary display-identification overlays. Remember additional dock placement using the Windows monitor interface identity when available, with a GDI display-name fallback.
+- Detect display changes through a native notification and periodic fallback. Rebuild secondary dock state on topology/DPI changes, dismiss stale previews and reposition secondary panels. Keep the main dock as the only work-area and taskbar recovery owner.
+- Revalidate the top-level HWND owner and title before activating, minimizing or closing a captured window. Refresh stale previews rather than knowingly acting on an outdated window. Handle reuse detection is best effort; a recycled handle with the same owner and title is not distinguishable by these checks.
+- Throttle fullscreen-bound queries, share the foreground query between secondary docks, refresh controls and icons when leaving gaming optimization, and update native hit regions when dock roundness changes. Animate the launcher refresh icon only while loading and motion is enabled.
+- Validate taskbar state before journaling, retry incomplete restoration on startup/exit/panic and report watchdog/rollback failures without discarding recovery journals. Existing installer preparation and rollback safeguards remain in place.
+- Added monitor-placement persistence and window-identity regression cases and expanded the manual Windows checklist. No new dependencies, version changes or release publishing.
+- Known limitations: monitor names and physical identities depend on Windows/driver information; additional docks remain overlays, and preview revalidation may require a second click if an application's title changes. Mixed-DPI, Explorer, sleep/wake, installer, and three-monitor resource usage need live Windows validation.
+
+## Multi-monitor docks, window previews and customization
+
+- Refined the launcher refresh button with a proper circular arrow, rounded hit target, and theme-aware hover feedback. Existing refresh behavior is unchanged.
+
+- Added optional individual docks on up to three connected displays. Additional docks have independent edge, alignment, scroll position, visibility, grouped window previews, launcher and control panels; pinned applications and appearance are shared. Running window groups can follow their own display.
+- Added a dedicated system tray flyout with battery, network, audio, Bluetooth, notification center, Windows Quick Settings and opt-in app shortcuts. It does not intercept or enumerate Explorer's private third-party notification icons.
+- Added per-application visibility, separator, tray shortcut, file-drop and custom artwork rules. Custom ICO/PNG files are read by the existing icon worker with bounded decoding and original-icon fallback. File opening is opt-in for compatible local desktop executables without custom launch arguments.
+- Added custom running indicator colors, current virtual desktop filtering, default launcher search filter, recent document limit, fullscreen performance optimization and window preview hover timing.
+- Refined grouped native live window previews, with individually targeted activate, minimize and close controls, pagination and a native window chooser when previews are disabled. Shared the window model and icon cache across displays instead of starting duplicate background workers.
+- The main dock alone owns Windows work-area reservation and taskbar recovery. Additional docks are overlay windows; native Snap Groups and third-party notification-area icon mirroring are not implemented. Display identity, mixed DPI, hot-plug, virtual desktop detection and Explorer/resume behavior require real Windows validation.
+- Updated App Updates with the installed version, persisted last completed check (including failed checks), selected release channel, explicit Check for Updates button, automatic checking and notification preferences, and direct release-note links. Existing download verification and installer behavior are unchanged.
+- Added preference normalization/round-trip, display-selection and preview hit-test regression cases. No new dependencies or version bump.
+
 ## Launcher redesign
 
 - Redesigned the launcher with rounded search and filter controls, a shortcut hint that follows the current binding, a responsive pinned-app grid, and recent document rows with file/folder artwork.

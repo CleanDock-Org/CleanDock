@@ -149,12 +149,12 @@ pub(crate) const GENERAL: &[Section<GeneralPage>] = &[
 ];
 
 pub(crate) const DESKTOP: &[Section<DesktopPage>] = &[
-    Section::new(DesktopPage::Personalization, "Appearance", NavIcon::Sun, "appearance theme dark light glass tint opacity classic settings layout appearance preview live dock preview").with_detail("Choose a theme, dock style and visual effects."),
-    Section::new(DesktopPage::DockIcons, "Dock & Icons", NavIcon::Sliders, "dock icons icon size shape magnification spacing height").with_detail("Fine-tune the shape, size and spacing of your dock."),
-    Section::new(DesktopPage::Motion, "Animations & Performance", NavIcon::Refresh, "motion animation performance low-resource preview rendering battery saver reduced motion").with_detail("Balance smooth movement with system resource usage."),
-    Section::new(DesktopPage::Contents, "Dock Items", NavIcon::Gear, "contents folders recycle clock media widgets running indicators").with_detail("Choose the apps, shortcuts and status indicators on your dock."),
-    Section::new(DesktopPage::Launcher, "App Launcher", NavIcon::Chevron, "launcher calculator documents quick commands").with_detail("Customize search, recent documents and quick actions."),
-    Section::new(DesktopPage::Display, "Position & Display", NavIcon::Sliders, "display position auto-hide fullscreen reserve dock visibility monitor screen edge").with_detail("Manage dock placement, visibility and screen space."),
+    Section::new(DesktopPage::Personalization, "Appearance", NavIcon::Sun, "appearance theme dark light adaptive glass opacity classic settings layout appearance preview live dock preview").with_detail("Choose a theme, dock style and visual effects."),
+    Section::new(DesktopPage::DockIcons, "Dock & Icons", NavIcon::Sliders, "dock icons icon size shape magnification spacing height custom icon color tint indicator").with_detail("Fine-tune the shape, size and spacing of your dock."),
+    Section::new(DesktopPage::Motion, "Animations & Performance", NavIcon::Refresh, "motion animation performance low-resource preview rendering battery saver reduced motion gaming hover delay").with_detail("Balance smooth movement with system resource usage."),
+    Section::new(DesktopPage::Contents, "Dock Items", NavIcon::Gear, "contents folders recycle clock media widgets running indicators separators application rules file drop tray virtual desktops").with_detail("Choose the apps, shortcuts and status indicators on your dock."),
+    Section::new(DesktopPage::Launcher, "App Launcher", NavIcon::Chevron, "launcher calculator documents quick commands search filter recent limit").with_detail("Customize search, recent documents and quick actions."),
+    Section::new(DesktopPage::Display, "Position & Display", NavIcon::Sliders, "display position auto-hide fullscreen reserve dock visibility monitor screen edge multi monitor multiple displays second third identify displays refresh displays monitor name resolution scaling dpi").with_detail("Manage dock placement, visibility and screen space."),
 ];
 
 pub(crate) const UPDATES: &[Section<InfoPage>] = &[
@@ -162,7 +162,7 @@ pub(crate) const UPDATES: &[Section<InfoPage>] = &[
         InfoPage::First,
         "Check for Updates",
         NavIcon::UpdateCheck,
-        "check for updates update now download install latest version",
+        "check for updates update now download install latest version last checked installed version update notifications auto check retry check retry download",
     )
     .with_detail("See your installed version and check for a newer release."),
     Section::new(

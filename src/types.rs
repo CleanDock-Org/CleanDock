@@ -19,6 +19,13 @@ use std::path::{Path, PathBuf};
 pub struct AppWindow {
     /// Native Windows window handle.
     pub hwnd: isize,
+    /// Actual owner of the top-level HWND, including packaged-app frame hosts.
+    pub owner_pid: u32,
+    pub owner_thread: u32,
+    /// Monitor handle as an opaque identity, never dereferenced by the UI.
+    pub monitor_handle: isize,
+    /// False only when the public virtual desktop manager confirms another desktop.
+    pub current_desktop: bool,
 
     /// Window title.
     pub title: String,
@@ -30,6 +37,13 @@ pub struct AppWindow {
 
     /// Whether the window is minimized.
     pub minimized: bool,
+}
+
+impl AppWindow {
+    pub fn same_native_window(&self, other: &Self) -> bool {
+        self.hwnd == other.hwnd && self.owner_pid == other.owner_pid
+            && self.owner_thread == other.owner_thread
+    }
 }
 
 // ============================================================
@@ -294,5 +308,26 @@ mod tests {
             key_of(Path::new("C:/Windows/Explorer.EXE")),
             key_of(Path::new(r"c:\windows\explorer.exe"))
         );
+    }
+}
+
+#[cfg(test)]
+mod window_identity_tests {
+    use super::*;
+
+    #[test]
+    fn reused_handle_with_different_owner_is_not_the_same_window() {
+        let window = AppWindow {
+            hwnd: 100, owner_pid: 1, owner_thread: 2, monitor_handle: 0,
+            current_desktop: true, title: "Window".into(), exe: PathBuf::new(),
+            app_id: None, minimized: false,
+        };
+        let mut replacement = window.clone();
+        assert!(window.same_native_window(&replacement));
+        replacement.owner_pid = 3;
+        assert!(!window.same_native_window(&replacement));
+        replacement.owner_pid = 1;
+        replacement.owner_thread = 4;
+        assert!(!window.same_native_window(&replacement));
     }
 }

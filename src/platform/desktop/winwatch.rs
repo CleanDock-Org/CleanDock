@@ -27,9 +27,13 @@ use windows::{
     core::PWSTR,
     Win32::{
         Foundation::*,
-        Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
+        Graphics::{
+            Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
+            Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST},
+        },
+        System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED},
         System::Threading::*,
-        UI::{Accessibility::*, WindowsAndMessaging::*},
+        UI::{Accessibility::*, Shell::{IVirtualDesktopManager, VirtualDesktopManager}, WindowsAndMessaging::*},
     },
 };
 
@@ -77,6 +81,8 @@ pub fn spawn(bus: Sender<Event>) {
         .name("cleandock-window-worker".into())
         .spawn(move || {
             let own_pid = std::process::id();
+            // COM stays on the read-only enumeration worker, never the UI thread.
+            let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
 
             let mut previous: Option<Snapshot> = None;
             loop {
@@ -97,11 +103,17 @@ pub fn spawn(bus: Sender<Event>) {
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
-                let snapshot = enumerate(own_pid);
+                let desktops: Option<IVirtualDesktopManager> = if com {
+                    unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER) }.ok()
+                } else { None };
+                let snapshot = enumerate(own_pid, desktops);
                 if previous.as_ref() != Some(&snapshot) {
                     previous = Some(snapshot.clone());
                     let _ = bus.send(Event::Windows(Arc::new(snapshot)));
                 }
+            }
+            if com {
+                unsafe { CoUninitialize() };
             }
         })
         .expect("Failed to start CleanDock window worker");
@@ -137,6 +149,7 @@ unsafe fn run_event_monitor() {
         EVENT_OBJECT_NAMECHANGE,
         EVENT_OBJECT_CLOAKED,
         EVENT_OBJECT_UNCLOAKED,
+        EVENT_SYSTEM_MOVESIZEEND,
     ];
 
     let mut hooks: Vec<HWINEVENTHOOK> = Vec::with_capacity(events.len());
@@ -235,6 +248,7 @@ unsafe extern "system" fn win_event_callback(
 
 struct EnumContext {
     own_pid: u32,
+    desktops: Option<IVirtualDesktopManager>,
     windows: Vec<AppWindow>,
     handles: HashSet<isize>,
     process_paths: HashMap<u32, Option<PathBuf>>,
@@ -245,9 +259,10 @@ struct EnumContext {
 // WINDOW ENUMERATION
 // ============================================================
 
-fn enumerate(own_pid: u32) -> Snapshot {
+fn enumerate(own_pid: u32, desktops: Option<IVirtualDesktopManager>) -> Snapshot {
     let mut context = EnumContext {
         own_pid,
+        desktops,
         windows: Vec::new(),
         handles: HashSet::new(),
         process_paths: HashMap::new(),
@@ -423,7 +438,7 @@ pub(super) fn attention_key(hwnd: HWND) -> Option<String> {
 // CLOAKED WINDOW DETECTION
 // ============================================================
 
-unsafe fn is_cloaked(hwnd: HWND) -> bool {
+unsafe fn cloak_flags(hwnd: HWND) -> u32 {
     let mut cloaked = 0u32;
 
     let result = DwmGetWindowAttribute(
@@ -434,7 +449,7 @@ unsafe fn is_cloaked(hwnd: HWND) -> bool {
     );
 
     // Do not reject a window solely because DWM querying failed.
-    result.is_ok() && cloaked != 0
+    if result.is_ok() { cloaked } else { 0 }
 }
 
 // ============================================================
@@ -458,7 +473,7 @@ fn is_shell_class(class: &str) -> bool {
 // WINDOW TITLE
 // ============================================================
 
-unsafe fn window_title(hwnd: HWND) -> Option<String> {
+pub(super) unsafe fn window_title(hwnd: HWND) -> Option<String> {
     let length = GetWindowTextLengthW(hwnd);
 
     if length <= 0 {
@@ -488,7 +503,7 @@ unsafe fn window_title(hwnd: HWND) -> Option<String> {
 // ALT-TAB WINDOW FILTERING
 // ============================================================
 
-unsafe fn should_include_window(hwnd: HWND) -> bool {
+unsafe fn should_include_window(hwnd: HWND, other_desktop: bool) -> bool {
     if hwnd.0.is_null() {
         return false;
     }
@@ -501,8 +516,10 @@ unsafe fn should_include_window(hwnd: HWND) -> bool {
         return false;
     }
 
-    // Exclude DWM-cloaked windows.
-    if is_cloaked(hwnd) {
+    // DWM_CLOAKED_SHELL (2) is expected when another virtual desktop is active.
+    // Retain only confirmed off-desktop entries, not app/inherited cloaking.
+    let flags = cloak_flags(hwnd);
+    if flags != 0 && !(other_desktop && flags == 2) {
         return false;
     }
 
@@ -534,7 +551,11 @@ unsafe fn should_include_window(hwnd: HWND) -> bool {
 unsafe extern "system" fn enum_window_callback(hwnd: HWND, parameter: LPARAM) -> BOOL {
     let context = &mut *(parameter.0 as *mut EnumContext);
 
-    if !should_include_window(hwnd) {
+    // Query only shell-cloaked candidates, avoiding a COM call for ordinary windows.
+    let other_desktop = cloak_flags(hwnd) == 2
+        && context.desktops.as_ref().and_then(|manager| manager.IsWindowOnCurrentVirtualDesktop(hwnd).ok())
+            .is_some_and(|current| !current.as_bool());
+    if !should_include_window(hwnd, other_desktop) {
         return BOOL(1);
     }
 
@@ -545,9 +566,11 @@ unsafe extern "system" fn enum_window_callback(hwnd: HWND, parameter: LPARAM) ->
         return BOOL(1);
     }
 
-    let mut pid = process_id(hwnd);
+    let mut owner_pid = 0;
+    let owner_thread = GetWindowThreadProcessId(hwnd, Some(&mut owner_pid));
+    let mut pid = owner_pid;
 
-    if pid == 0 || pid == context.own_pid {
+    if owner_thread == 0 || pid == 0 || pid == context.own_pid {
         return BOOL(1);
     }
 
@@ -587,6 +610,10 @@ unsafe extern "system" fn enum_window_callback(hwnd: HWND, parameter: LPARAM) ->
         .clone();
     context.windows.push(AppWindow {
         hwnd: handle,
+        owner_pid,
+        owner_thread,
+        monitor_handle: MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST).0 as isize,
+        current_desktop: !other_desktop,
         title,
         exe,
         app_id,

@@ -421,3 +421,29 @@ impl Drop for AcrylicBackdrop {
         }
     }
 }
+
+/// Locate only a viewport belonging to this process. Titles are private to
+/// CleanDock; never move a similarly titled window belonging to another app.
+pub fn owned_viewport(title: &str) -> Option<HWND> {
+    use windows::core::PCWSTR;
+    let title = crate::platform::wide(title);
+    unsafe {
+        let hwnd = FindWindowW(None, PCWSTR(title.as_ptr())).ok()?;
+        let mut pid = 0;
+        if hwnd.0.is_null() || GetWindowThreadProcessId(hwnd, Some(&mut pid)) == 0
+            || pid != std::process::id()
+        {
+            return None;
+        }
+        Some(hwnd)
+    }
+}
+
+pub fn place_if_changed(hwnd: HWND, desired: RECT) {
+    let mut current = RECT::default();
+    // The caller has checked the current-process identity.
+    if unsafe { GetWindowRect(hwnd, &mut current) }.is_ok() && current == desired {
+        return;
+    }
+    let _ = place(hwnd, desired.left, desired.top, desired.right - desired.left, desired.bottom - desired.top);
+}

@@ -50,6 +50,19 @@ pub(super) fn reset_appearance(next: &mut Settings) {
     next.quick_calculator = d.quick_calculator;
     next.quick_commands = d.quick_commands;
     next.recent_documents = d.recent_documents;
+    next.dock_display_count = d.dock_display_count;
+    next.extra_displays = d.extra_displays;
+    next.extra_display_profiles = d.extra_display_profiles;
+    next.per_display_windows = d.per_display_windows;
+    next.app_rules = d.app_rules;
+    next.custom_indicator_color = d.custom_indicator_color;
+    next.indicator_color = d.indicator_color;
+    next.dedicated_tray = d.dedicated_tray;
+    next.current_desktop_only = d.current_desktop_only;
+    next.gaming_optimization = d.gaming_optimization;
+    next.preview_delay_ms = d.preview_delay_ms;
+    next.launcher_default_filter = d.launcher_default_filter;
+    next.recent_document_limit = d.recent_document_limit;
     next.ensure_dock_fit();
 }
 
@@ -200,6 +213,10 @@ pub(super) fn dock_appearance_preview(ui: &mut Ui, p: Palette, settings: &Settin
                 DockEdge::Right => pos2(dock.right() - 3.0, c.y),
             };
             use crate::settings::IndicatorStyle;
+            let indicator = if settings.custom_indicator_color {
+                let [r, g, b] = settings.indicator_color;
+                Color32::from_rgb(r, g, b)
+            } else { palette.accent };
             match settings.indicator_style {
                 IndicatorStyle::Bars => {
                     let size = if vertical {
@@ -207,14 +224,14 @@ pub(super) fn dock_appearance_preview(ui: &mut Ui, p: Palette, settings: &Settin
                     } else {
                         vec2(12.0, 3.0)
                     };
-                    painter.rect_filled(Rect::from_center_size(dot, size), 1.5, palette.accent);
+                    painter.rect_filled(Rect::from_center_size(dot, size), 1.5, indicator);
                 }
                 IndicatorStyle::Glow => {
-                    painter.circle_filled(dot, 6.0, palette.accent.gamma_multiply(0.3));
-                    painter.circle_filled(dot, 2.5, palette.accent);
+                    painter.circle_filled(dot, 6.0, indicator.gamma_multiply(0.3));
+                    painter.circle_filled(dot, 2.5, indicator);
                 }
                 _ => {
-                    painter.circle_filled(dot, 2.0, palette.accent);
+                    painter.circle_filled(dot, 2.0, indicator);
                 }
             }
         }
@@ -226,7 +243,7 @@ pub(super) fn dock_appearance_preview(ui: &mut Ui, p: Palette, settings: &Settin
     );
 }
 
-pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize) {
+pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize, out: &mut Vec<Command>) {
     let page = section_navigation(
         ui,
         p,
@@ -331,23 +348,6 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                             );
                         },
                     );
-                    resettable_switch(
-                        ui,
-                        p,
-                        &mut next.custom_tint,
-                        factory_settings().custom_tint,
-                        "Custom dock tint",
-                    );
-                    ui.add_enabled_ui(next.custom_tint, |ui| {
-                        setting_heading(
-                            ui,
-                            p,
-                            &mut next.tint,
-                            factory_settings().tint,
-                            "Tint color",
-                        );
-                        ui.color_edit_button_srgb(&mut next.tint);
-                    });
                     setting_heading(
                         ui,
                         p,
@@ -436,6 +436,50 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                         .suffix("×"),
                 );
             });
+            settings_card(ui, p, "Colors and indicators", |ui| {
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut next.custom_tint,
+                        factory_settings().custom_tint,
+                        "Custom dock tint",
+                    );
+                    ui.add_enabled_ui(next.custom_tint, |ui| {
+                        setting_heading(
+                            ui,
+                            p,
+                            &mut next.tint,
+                            factory_settings().tint,
+                            "Tint color",
+                        );
+                        ui.color_edit_button_srgb(&mut next.tint);
+                    });
+                setting_heading(
+                    ui,
+                    p,
+                    &mut next.indicator_style,
+                    factory_settings().indicator_style,
+                    "Running indicator",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    use crate::settings::IndicatorStyle::*;
+                    for (style, label) in [
+                        (Automatic, "Auto"),
+                        (Dots, "Dots"),
+                        (Bars, "Bars"),
+                        (Glow, "Glow"),
+                        (None, "None"),
+                    ] {
+                        settings_chip_value(ui, p, &mut next.indicator_style, style, label);
+                    }
+                });
+                resettable_switch(ui, p, &mut next.custom_indicator_color, factory_settings().custom_indicator_color, "Custom running indicator color");
+                ui.add_enabled_ui(next.custom_indicator_color, |ui| {
+                    setting_heading(ui, p, &mut next.indicator_color, factory_settings().indicator_color, "Indicator color");
+                    ui.color_edit_button_srgb(&mut next.indicator_color);
+                });
+            });
+            settings_card(ui, p, "Custom app icons", |ui| app_rules(ui, p, next, true));
             settings_card(ui, p, "", |ui| dock_appearance_preview(ui, p, next));
         }
         DesktopPage::Motion => {
@@ -509,6 +553,11 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                     factory_settings().live_previews,
                     "Live window previews",
                 );
+                ui.separator();
+                resettable_detail_switch(ui, p, &mut next.gaming_optimization, factory_settings().gaming_optimization,
+                    "Gaming optimization", "Reduce animation and preview work while a fullscreen application is active.", Some(Icon::Power));
+                setting_heading(ui, p, &mut next.preview_delay_ms, factory_settings().preview_delay_ms, "Window preview hover delay");
+                ui.add(Slider::new(&mut next.preview_delay_ms, crate::settings::PREVIEW_DELAY_MS).suffix(" ms"));
                 CollapsingHeader::new("Advanced performance").show(ui, |ui| {
                     resettable_switch(
                         ui,
@@ -634,26 +683,14 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                     "Double-click to minimize all app windows",
                 );
             });
+            settings_card(ui, p, "Application rules", |ui| app_rules(ui, p, next, false));
+            settings_card(ui, p, "Virtual desktops and tray", |ui| {
+                resettable_detail_switch(ui, p, &mut next.current_desktop_only, factory_settings().current_desktop_only,
+                    "Only windows on the current virtual desktop", "Pinned apps stay available. Windows on other desktops are hidden when Windows reports their desktop.", Some(Icon::Sliders));
+                resettable_detail_switch(ui, p, &mut next.dedicated_tray, factory_settings().dedicated_tray,
+                    "Dedicated system tray", "Show system status, quick controls and your chosen app shortcuts in a separate panel.", Some(Icon::Sliders));
+            });
             settings_card(ui, p, "Indicators & status", |ui| {
-                setting_heading(
-                    ui,
-                    p,
-                    &mut next.indicator_style,
-                    factory_settings().indicator_style,
-                    "Running indicator",
-                );
-                ui.horizontal_wrapped(|ui| {
-                    use crate::settings::IndicatorStyle::*;
-                    for (style, label) in [
-                        (Automatic, "Auto"),
-                        (Dots, "Dots"),
-                        (Bars, "Bars"),
-                        (Glow, "Glow"),
-                        (None, "None"),
-                    ] {
-                        settings_chip_value(ui, p, &mut next.indicator_style, style, label);
-                    }
-                });
                 resettable_switch(
                     ui,
                     p,
@@ -729,6 +766,18 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                     Some(Icon::Refresh),
                 );
             });
+            settings_card(ui, p, "Search preferences", |ui| {
+                setting_heading(ui, p, &mut next.launcher_default_filter, factory_settings().launcher_default_filter, "Default search filter");
+                ui.horizontal_wrapped(|ui| {
+                    for (value, label) in [(0, "All"), (1, "Apps"), (2, "Files")] {
+                        settings_chip_value(ui, p, &mut next.launcher_default_filter, value, label);
+                    }
+                });
+                ui.add_enabled_ui(next.recent_documents, |ui| {
+                    setting_heading(ui, p, &mut next.recent_document_limit, factory_settings().recent_document_limit, "Maximum recent documents");
+                    ui.add(Slider::new(&mut next.recent_document_limit, crate::settings::RECENT_LIMIT));
+                });
+            });
             if settings_nav_row(
                 ui,
                 p,
@@ -739,6 +788,59 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
             }
         }
         DesktopPage::Display => {
+            let displays = display_info(ui.ctx());
+            settings_card(ui, p, "Connected displays", |ui| {
+                if displays.is_empty() {
+                    msg(ui, p, &format!("{} display(s) detected. Refresh to update display details.", monitors));
+                }
+                for (index, display) in displays.iter().enumerate() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("{}", index + 1)).strong().size(19.0).color(p.accent));
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(format!("{}{}", display.label, if display.primary { " (primary)" } else { "" })).strong().color(p.text));
+                            msg(ui, p, &format!("{} × {} · {}% scaling", display.width, display.height, display.scale));
+                        });
+                    });
+                    ui.separator();
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Identify displays").clicked() { out.push(Command::IdentifyDisplays); }
+                    if ui.button("Refresh displays").clicked() { out.push(Command::RefreshDisplays); }
+                });
+            });
+            settings_card(ui, p, "Multiple displays", |ui| {
+                msg(ui, p, &format!("{} connected display(s). CleanDock supports up to three.", monitors));
+                setting_heading(ui, p, &mut next.dock_display_count, factory_settings().dock_display_count, "Number of docks");
+                ui.horizontal_wrapped(|ui| {
+                    for (count, label) in [(1, "One"), (2, "Two"), (3, "Three")] {
+                        settings_chip_value(ui, p, &mut next.dock_display_count, count, label);
+                    }
+                });
+                ui.add_enabled_ui(next.dock_display_count > 1, |ui| {
+                    resettable_detail_switch(ui, p, &mut next.per_display_windows, factory_settings().per_display_windows,
+                        "Show running windows on their own display", "Pinned apps are shared; running window groups follow their display.", Some(Icon::Sliders));
+                    let extras: Vec<_> = displays.iter().enumerate().filter(|(index,_)| *index != next.monitor)
+                        .take(usize::from(next.dock_display_count.saturating_sub(1))).collect();
+                    for slot in 0..usize::from(next.dock_display_count.saturating_sub(1)) {
+                        let device = extras.get(slot).map(|(_,d)| d.device.as_str()).unwrap_or("");
+                        let mut placement = next.extra_placement(device, slot);
+                        let before = placement;
+                        ui.separator();
+                        let title = extras.get(slot).map(|(index,d)| format!("Display {} · {}", index + 1, d.label))
+                            .unwrap_or_else(|| format!("Additional dock {} (not connected)", slot + 1));
+                        ui.label(RichText::new(title).strong().color(p.text));
+                        ui.horizontal_wrapped(|ui| {
+                            for edge in DockEdge::ALL {
+                                settings_chip_value(ui, p, &mut placement.edge, edge, edge.label());
+                            }
+                        });
+                        ui.label("Position along edge");
+                        ui.add(Slider::new(&mut placement.alignment, 0.0..=1.0).show_value(false));
+                        if placement != before { next.set_extra_placement(device, slot, placement); }
+                    }
+                });
+                msg(ui, p, "Extra docks follow connected displays and overlay the desktop. Only the main dock reserves Windows work area.");
+            });
             settings_card(ui, p, "Visibility and screen space", |ui| {
                 let previous = if next.intelligent_hide {
                     1u8
@@ -832,7 +934,7 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                                 ui.selectable_value(
                                     &mut next.monitor,
                                     n,
-                                    format!("Display {}{suffix}", n + 1),
+                                    displays.get(n).map(|d| format!("{} · {}{suffix}", n + 1, d.label)).unwrap_or_else(|| format!("Display {}{suffix}", n + 1)),
                                 );
                             }
                         });
@@ -865,4 +967,60 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
             settings_card(ui, p, "", |ui| dock_appearance_preview(ui, p, next));
         }
     }
+}
+
+
+// Both pages edit the same rule list, keyed by executable rather than label.
+fn app_rules(ui: &mut Ui, p: Palette, next: &mut Settings, icons: bool) {
+    use crate::settings::AppRule;
+    let id = ui.id().with(("app-rule-path", icons));
+    let mut path = ui.ctx().data_mut(|data| data.get_temp::<String>(id).unwrap_or_default());
+    ui.horizontal_wrapped(|ui| {
+        ComboBox::from_id_salt(("rule-add-pinned", icons)).selected_text("Add pinned app").show_ui(ui, |ui| {
+            for pin in &next.pinned {
+                if next.app_rule(&pin.path).is_none() && ui.button(display_name(&pin.path)).clicked() {
+                    path = pin.path.to_string_lossy().into_owned();
+                    ui.close_menu();
+                }
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        ui.add(TextEdit::singleline(&mut path).hint_text("Application executable path").desired_width((ui.available_width() - 64.0).max(80.0)));
+        let candidate = PathBuf::from(path.trim().trim_matches('"'));
+        if ui.add_enabled(!candidate.as_os_str().is_empty() && (candidate.is_absolute() || next.pinned.iter().any(|pin| pin.path == candidate)) && next.app_rule(&candidate).is_none() && next.app_rules.len() < 128, Button::new("Add")).clicked() {
+            next.app_rules.push(AppRule { app: candidate, ..AppRule::default() });
+            path.clear();
+        }
+    });
+    ui.ctx().data_mut(|data| data.insert_temp(id, path));
+    if icons {
+        msg(ui, p, "Choose a local .ico or .png file. If it is missing or unreadable, the normal app icon is used.");
+    } else {
+        msg(ui, p, "Rules affect every dock. Hidden apps are not unpinned. Only opt in to file drops for applications that support opening files.");
+    }
+    let mut remove = None;
+    for (index, rule) in next.app_rules.iter_mut().enumerate() {
+        ui.push_id(("application-rule", key_of(&rule.app)), |ui| {
+            CollapsingHeader::new(display_name(&rule.app)).show(ui, |ui| {
+                msg(ui, p, &rule.app.to_string_lossy());
+                if icons {
+                    let mut icon = rule.icon.to_string_lossy().into_owned();
+                    if ui.add(TextEdit::singleline(&mut icon).hint_text("C:\\Icons\\app.ico")).changed() {
+                        rule.icon = PathBuf::from(icon.trim_matches('"'));
+                    }
+                    if ui.button("Use original icon").clicked() {
+                        rule.icon.clear();
+                    }
+                } else {
+                    resettable_switch(ui, p, &mut rule.hidden, false, "Hide this application from the dock");
+                    resettable_switch(ui, p, &mut rule.separator_before, false, "Separator before app");
+                    resettable_switch(ui, p, &mut rule.tray_shortcut, false, "Show shortcut in system tray");
+                    resettable_switch(ui, p, &mut rule.accept_files, false, "Open dropped files with this app");
+                    if ui.button("Remove rule").clicked() { remove = Some(index); }
+                }
+            });
+        });
+    }
+    if let Some(index) = remove { next.app_rules.remove(index); }
 }

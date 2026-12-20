@@ -4,9 +4,10 @@ use crate::updater;
 
 impl DockApp {
     pub(super) fn check_updates(&mut self) {
-        if self.update.busy() || self.safe_mode {
+        if self.update.busy() || self.safe_mode || REPO.is_empty() {
             return;
         }
+        self.retry_release = None;
         self.update = UpdateStatus::Checking;
         self.update_at = Instant::now();
         let tx = self.bus_tx.clone();
@@ -35,6 +36,7 @@ impl DockApp {
             self.notify("Failed · Release is not on the selected update channel.".into());
             return;
         }
+        self.retry_release = Some(release.clone());
         self.update = UpdateStatus::Downloading {
             release: release.clone(),
             received: 0,
@@ -56,6 +58,17 @@ impl DockApp {
             })
         });
     }
+    pub(super) fn retry_update(&mut self) {
+        if self.safe_mode || !matches!(self.update, UpdateStatus::Failed(_)) { return; }
+        if let Some(release) = self.retry_release.clone() {
+            // Reuse the same verified-download pipeline. No cached executable
+            // is launched and the release/channel checks still run.
+            self.update = UpdateStatus::Available(release);
+            self.install_update();
+        } else {
+            self.check_updates();
+        }
+    }
     pub(super) fn open_updates(&mut self, _ctx: &Context) {
         self.settings_tab = controls::SettingsTab::Updates;
         self.open_panel(true);
@@ -68,7 +81,7 @@ impl DockApp {
             return;
         }
         if self.update_at.elapsed() >= Duration::from_secs(2 * 60) {
-            if !self.update.busy() && !matches!(self.update, UpdateStatus::Available(_)) {
+            if !self.update.busy() && !matches!(self.update, UpdateStatus::Available(_)) && self.retry_release.is_none() {
                 self.check_updates();
             }
             self.update_at = Instant::now();

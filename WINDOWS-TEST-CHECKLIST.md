@@ -1,3 +1,15 @@
+## Release polish and App Updates
+
+- [ ] Open App Updates → Check for Updates in light/dark and classic/modern Settings at 100%, 150% and 200% DPI. Confirm status labels, values, the full-width check action, toggles, keyboard focus, retry, advanced preferences and release notes remain readable/clickable without clipping.
+- [ ] On a clean profile verify Last Checked is initially empty; complete a background check (success/failure), restart and check persistence. No Settings saved notification should appear solely because a background check completed. Verify explicit settings changes still save, and channel changes clear stale status.
+- [ ] On a test release, simulate a failed API request, then click Retry. Simulate a failed download, then Retry. Confirm cancellation, backup failure, bad checksum and wrong release channel never launch setup; retry uses the existing verified pipeline.
+- [ ] Compare connected display labels, resolutions and DPI values with Windows display settings. Click Identify displays; check the numbers correspond to CleanDock's display list, overlays dismiss automatically, and the Settings window retains focus. Reconnect a differently ordered display with remembered positions enabled, and verify the placement persists by identity where the driver supplies one.
+- [ ] Swap, rearrange and disconnect displays without changing the monitor count where possible. Change mixed DPI and dock corner roundness while secondary docks and panels are open. Check geometry, hit regions, panel anchors, stale-preview dismissal and preferred-display reconnect. Repeat with remember positions disabled.
+- [ ] With grouped windows open, close one externally between hover/press and release, then open another. Confirm stale activate/minimize/close requests refresh rather than acting on a different owner. A document-title change may require selecting again after refresh; ordinary close requests allow save prompts.
+- [ ] Launch an app scan via the launcher refresh button: spinner only while loading, static glyph in reduced-motion/low-resource mode, no duplicate requests. Enter/exit fullscreen on each display; verify previews, icons and controls recover without sustained high CPU/GPU.
+- [ ] On a disposable Windows test desktop with saved work, test normal quit, dock crash, watchdog exit, Explorer restart, sleep/resume, and update/rollback while using Replacement. Verify all original taskbar preferences and visible shell windows restore; incomplete recovery should retain journals, avoid unsafe takeover and report errors.
+- [ ] Run cargo fmt --all, cargo check --locked --all-targets, cargo test --locked, and .\build.ps1 -Package before publishing. Test the installed build and verify the updater from the previous public release. Compare idle/active CPU, GPU and memory for 1/2/3 docks using Task Manager; record observations rather than assuming a performance gain.
+
 # Windows runtime checklist
 
 These checks require a genuine Windows 11 desktop and connected hardware. Run the build and test commands for the current source revision; do not mark them passed until tested.
@@ -157,3 +169,17 @@ Save your previous Windows taskbar auto-hide preference before testing.
 - [ ] In a test branch, map the application icon to a differently named file and verify packaged setup, installed shortcut and application artwork. Keep the installed filename stable.
 - [ ] Change a preference, wait for auto-save, quit and reopen. Verify it persists; repeated unchanged saves must not affect preferences or recovery.
 - [ ] Run CI formatting, checks and tests. Verify the normal release commands still work on a real Windows installation before publishing.
+## Multi-display, tray and application-rule regression checklist
+
+- [ ] Under Desktop & Dock → Position & Display, choose One, Two, Three with one, two and three connected monitors. Verify one dock per available selected display, no duplicate native windows, shared pins, and monitor-specific running groups.
+- [ ] Test different edges, alignments and scales, negative monitor origins, primary-display change, display order change, unplug/replug, sleep/resume and Explorer restart. Extra docks must close on disconnect and safe mode; verify no extra work-area reservation or taskbar preference changes.
+- [ ] Toggle per-display window groups; drag a normal app window between displays, then minimize/restore it. Verify apps on displays without a configured dock remain reachable from the main dock.
+- [ ] Test the current-virtual-desktop preference and switching desktops with ordinary desktop and packaged apps. Verify unavailable desktop status is handled conservatively.
+- [ ] Open the launcher, file search, Control Center and system tray on each display; verify local clicks and Escape/dismissal, recent limits, default search filters, audio/media controls, single shared settings window and notification grouping.
+- [ ] Set a local custom ICO and PNG for an app. Check both themes, missing/corrupt/oversized images, original icon reset, shared app rule changes and indicator colors. Verify no unexpected Shell launch or remote icon request.
+- [ ] Add/remove an app rule, hide/unhide an app, toggle its tray shortcut and separator, and ensure pins survive restart.
+- [ ] Enable file drops for a compatible local desktop executable with no launch arguments. Drop a disposable file whose path has spaces and Unicode on each dock; ensure it opens only in the target app. Confirm disabled/incompatible drops do not execute anything, and a drop on empty dock space still pins normally.
+- [ ] Open 2, 3, and 12 windows of an app. On each display and DPI, verify grouped previews, separate thumbnail/title clicks, minimize and close buttons, pagination, minimized/off-desktop fallback and the native picker with live previews disabled. Save work before closing test windows.
+- [ ] Test configurable preview hover delay, the auto-hide policy, fullscreen gaming optimization and recovery after leaving fullscreen. Compare Task Manager CPU/GPU and memory with one, two and three docks; verify no duplicate service workers, no constant window movement, and no persistent preview windows.
+- [ ] Run the existing taskbar integration and update/installer checklists before releasing. Confirm all Rust checks and tests pass on Windows.
+- [ ] App Updates: verify Last checked starts empty on a clean profile, records completed successful and failed checks, persists across restart, resets on channel change, and is not overwritten by download progress. Check the version, manual button, notification and automatic check switches, available-release install and changelog navigation.

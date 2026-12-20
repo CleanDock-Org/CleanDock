@@ -93,7 +93,9 @@ pub fn watch_parent(pid: u32) {
     }
     for _ in 0..5 {
         if crate::platform::single_instance() {
-            let _ = restore_with_retry(30);
+            if let Err(error) = restore_with_retry(30) {
+                tracing::warn!("Taskbar watchdog could not restore preferences; recovery journal retained: {error}");
+            }
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -106,6 +108,7 @@ pub fn hide() -> Result<()> {
         recover()?;
     }
     let orig = get_state()?;
+    ensure!(orig & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP) == 0, "Unexpected Windows taskbar state; replacement was not enabled");
     fs::create_dir_all(crate::settings::dir())?;
     let mut f = fs::OpenOptions::new()
         .write(true)
@@ -131,7 +134,9 @@ pub fn hide() -> Result<()> {
             Ok(())
         })
     {
-        let _ = restore();
+        if let Err(rollback) = restore_with_retry(3) {
+            tracing::warn!("Taskbar rollback incomplete; recovery journal retained: {rollback}");
+        }
         return Err(e);
     }
     Ok(())
