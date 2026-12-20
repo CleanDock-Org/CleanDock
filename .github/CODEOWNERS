@@ -1,0 +1,15 @@
+# Code owners are asked to review pull requests that touch these paths.
+# The last matching pattern wins.
+
+# Default owners for everything
+*                      @Aidenthebest6789 @1chenyip
+
+# Release and CI automation
+/.github/workflows/    @Aidenthebest6789 @1chenyip
+/release.ps1           @Aidenthebest6789 @1chenyip
+/build.ps1             @Aidenthebest6789 @1chenyip
+
+# Legal and license files
+/LICENSE               @Aidenthebest6789 @1chenyip
+/Privacy*Policy.md     @Aidenthebest6789 @1chenyip
+/Terms*of*Service.md   @Aidenthebest6789 @1chenyip
