@@ -51,7 +51,7 @@ Visit **[CleanDock Website](https://cleandock.1chenyip.dev)**, the official Clea
 - **Searchable app launcher:** find installed applications, Windows system items such as Recycle Bin and This PC, files and folders. Pin or unpin applications directly from search.
 - **Control center:** access Wi-Fi, Bluetooth, audio, brightness, battery information, clock and media playback controls. Open Windows notifications from the status area.
 - **Now playing:** see the current song or video's title, artist, playback artwork when provided by the player, and previous, play/pause and next controls.
-- **Integrated settings:** a separate settings window with System, Appearance and Updates in a sidebar, animated transitions and macOS-inspired window controls.
+- **Integrated settings:** a separate settings window with System, Appearance, Updates and About in a sidebar, animated transitions and macOS-inspired window controls.
 - **Startup and replacement:** launch at user sign-in, restore the selected dock mode and use Ctrl + Windows to toggle CleanDock's launcher in Replacement mode.
 - **Automatic update checks:** check the public GitHub release feed at launch and every two minutes when enabled.
 - **Performance-conscious rendering:** compact native rendering surfaces, event-driven system updates, cached icons and artwork, and native DWM thumbnails rather than continuous screen capture.

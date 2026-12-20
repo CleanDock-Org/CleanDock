@@ -53,7 +53,7 @@ Features that exist in the code or README (verify in source before relying on an
 - In-app updates from public GitHub releases, with verified downloads.
 - Custom installers (offline setup, downloader, web installer) built from this repo.
 
-Official website: <https://cleandock-web.web.app>. Repository: `Aidenthebest6789/CleanDock`.
+Official website: <https://cleandock.1chenyip.dev>. Repository: `Aidenthebest6789/CleanDock`.
 Current crate version: see `Cargo.toml` (do not hard-code a version in new text).
 
 ---
@@ -79,7 +79,7 @@ Rules for AI agents:
 - **Never** add SPDX identifiers (`MIT`, `Apache-2.0`, `GPL`, …), a `license =` field in `Cargo.toml`,
   per-file license headers, or text calling CleanDock "MIT", "public domain" or "free to fork". If a tool
   wants a license field, ask the maintainer.
-- **Never** edit `LICENSE`, `Privacy-Policy.md` or `TermsofService.md` unless the maintainer explicitly
+- **Never** edit `LICENSE`, `Privacy Policy.md` or `Terms of Service.md` unless the maintainer explicitly
   asks. Re-read `LICENSE` before answering any licensing question; it may have changed.
 - **Never** copy, trace, regenerate, restyle or redistribute the project's UI designs, icons, images or
   branding outside this repository, and never publish mirrors or forks on the maintainer's behalf.
@@ -229,7 +229,7 @@ Before finishing any code change, run (or ask the maintainer to run) the three C
   and not saved by CleanDock.
 - Do **not** add telemetry, analytics, crash uploaders, ads or new network destinations. The only
   documented network use is the GitHub public release feed / downloads (and the installer
-  downloading from GitHub). See `Privacy-Policy.md`. If a change would alter data handling, flag it so
+  downloading from GitHub). See `Privacy Policy.md`. If a change would alter data handling, flag it so
   the maintainer can update the privacy policy.
 - Do **not** loosen update verification in `src/updater.rs` / `src/update_state.rs` (exact installer
   filename, declared size, SHA-256, GitHub asset digest, restricted GitHub HTTPS endpoints, stable
