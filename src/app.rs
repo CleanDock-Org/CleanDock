@@ -3371,6 +3371,7 @@ impl DockApp {
             }
             Control::LauncherRefresh => self.refresh_launcher(),
             Control::PowerMenu => self.show_power_menu(ctx),
+            Control::PowerAction(action) => self.execute_power_action(ctx, action),
             Control::SearchFiles { query, refresh } => {
                 let query = query.trim().to_owned();
                 if !refresh
@@ -3802,6 +3803,10 @@ impl DockApp {
             platform::clickaway::set_active(self.quick_open);
             return;
         };
+        self.execute_power_action(ctx, action);
+    }
+
+    fn execute_power_action(&mut self, ctx: &Context, action: platform::power::PowerAction) {
         self.save_preferences();
         self.close_panel();
         // Power transitions may block (sleep can return only after resume).
@@ -4679,7 +4684,13 @@ impl eframe::App for DockApp {
             }
         }
         if self.quick_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.close_panel();
+            if self.page == Page::Launcher && self.panel_input.power_menu_open {
+                self.panel_input.power_menu_open = false;
+                self.panel_input.autofocus = true;
+                ctx.request_repaint();
+            } else {
+                self.close_panel();
+            }
         }
         let ppp = ctx.pixels_per_point();
         let viewport = ctx.screen_rect();

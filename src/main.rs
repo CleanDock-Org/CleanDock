@@ -10,6 +10,8 @@ mod geometry;
 mod platform;
 mod search_ranking;
 mod settings;
+#[path = "ui/settings_catalog.rs"]
+mod settings_catalog;
 mod shortcuts;
 mod startup_health;
 mod taskbar_visibility_state;

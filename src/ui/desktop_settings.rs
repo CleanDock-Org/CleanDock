@@ -53,18 +53,6 @@ pub(super) fn reset_appearance(next: &mut Settings) {
     next.ensure_dock_fit();
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(super) enum DesktopPage {
-    #[default]
-    Home,
-    Personalization,
-    DockIcons,
-    Motion,
-    Contents,
-    Launcher,
-    Display,
-}
-
 /// A lightweight, local illustration rather than a desktop capture. Use the
 /// draft values so it updates during slider drags, without creating windows.
 pub(super) fn dock_appearance_preview(ui: &mut Ui, p: Palette, settings: &Settings) {
@@ -239,72 +227,17 @@ pub(super) fn dock_appearance_preview(ui: &mut Ui, p: Palette, settings: &Settin
 }
 
 pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize) {
-    let id = Id::new("desktop-subpage");
-    let mut page = ui
-        .ctx()
-        .data_mut(|d| d.get_temp::<DesktopPage>(id).unwrap_or_default());
-    if page != DesktopPage::Home && ui.button("‹ Desktop & Dock").clicked() {
-        page = DesktopPage::Home;
-    }
-    let previous = ui
-        .ctx()
-        .data_mut(|d| d.get_temp::<DesktopPage>(id).unwrap_or_default());
-    let now = ui.ctx().input(|i| i.time);
-    let transition = id.with("transition");
-    let started = ui.ctx().data_mut(|d| {
-        let started = if previous != page {
-            now
-        } else {
-            d.get_temp::<f64>(transition).unwrap_or(now)
-        };
-        d.insert_temp(transition, started);
-        started
-    });
-    if next.animations && !next.reduced_motion && !next.low_resource_mode {
-        let progress = ((now - started) / 0.16).clamp(0.0, 1.0) as f32;
-        ui.set_opacity(0.75 + 0.25 * progress);
-        if progress < 1.0 {
-            ui.ctx().request_repaint();
-        }
-    }
+    let page = section_navigation(
+        ui,
+        p,
+        SettingsTab::Appearance,
+        catalog::DESKTOP,
+        settings_motion_enabled(next),
+    );
     match page {
-        DesktopPage::Home => {
-            ui.vertical_centered(|ui| {
-                ui.add_space(12.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(82.0, 82.0), Sense::hover());
-                if !paint_themed_settings_icon(ui.painter(), rect, p, true) {
-                    ui.painter().rect_filled(rect, 18.0, p.tile);
-                    glyph(ui.painter(), rect.center(), Icon::Gear, p.text);
-                }
-                ui.label(
-                    RichText::new("Desktop & Dock")
-                        .size(28.0)
-                        .strong()
-                        .color(p.text),
-                );
-                ui.label(
-                    RichText::new("Customize your desktop, dock, and application experience.")
-                        .size(13.0)
-                        .color(p.muted),
-                );
-                ui.add_space(12.0);
-            });
-            for (target, label, icon) in [
-                (DesktopPage::Personalization, "Personalization", Icon::Sun),
-                (DesktopPage::DockIcons, "Dock & Icons", Icon::Sliders),
-                (DesktopPage::Motion, "Motion & Performance", Icon::Refresh),
-                (DesktopPage::Contents, "Dock Contents", Icon::Gear),
-                (DesktopPage::Launcher, "Launcher", Icon::Chevron),
-                (DesktopPage::Display, "Display & Position", Icon::Sliders),
-            ] {
-                if settings_nav_row(ui, p, label, icon) {
-                    page = target;
-                    ui.ctx().request_repaint();
-                }
-            }
-        }
+        DesktopPage::Home => {}
         DesktopPage::Personalization => {
-            settings_card(ui, p, "Personalization", |ui| {
+            settings_card(ui, p, "Appearance", |ui| {
                 setting_heading(
                     ui,
                     p,
@@ -313,9 +246,9 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                     "Color theme",
                 );
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut next.theme, Theme::System, "System");
-                    ui.selectable_value(&mut next.theme, Theme::Light, "Light");
-                    ui.selectable_value(&mut next.theme, Theme::Dark, "Dark");
+                    settings_chip_value(ui, p, &mut next.theme, Theme::System, "System");
+                    settings_chip_value(ui, p, &mut next.theme, Theme::Light, "Light");
+                    settings_chip_value(ui, p, &mut next.theme, Theme::Dark, "Dark");
                 });
                 ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
                 setting_heading(
@@ -326,10 +259,16 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                     "Dock style",
                 );
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut next.dock_style, DockStyle::Classic, "Classic shelf");
-                    ui.selectable_value(&mut next.dock_style, DockStyle::Modern, "Modern");
-                    ui.selectable_value(&mut next.dock_style, DockStyle::Retro, "Retro");
-                    ui.selectable_value(&mut next.dock_style, DockStyle::Glass, "Glass");
+                    settings_chip_value(
+                        ui,
+                        p,
+                        &mut next.dock_style,
+                        DockStyle::Classic,
+                        "Classic shelf",
+                    );
+                    settings_chip_value(ui, p, &mut next.dock_style, DockStyle::Modern, "Modern");
+                    settings_chip_value(ui, p, &mut next.dock_style, DockStyle::Retro, "Retro");
+                    settings_chip_value(ui, p, &mut next.dock_style, DockStyle::Glass, "Glass");
                 });
                 let modern = next.dock_style == DockStyle::Modern;
                 resettable_switch(
@@ -359,8 +298,8 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                         "Settings layout",
                     );
                     ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(&mut next.classic_settings_ui, false, "Modern");
-                        ui.selectable_value(&mut next.classic_settings_ui, true, "Classic");
+                        settings_chip_value(ui, p, &mut next.classic_settings_ui, false, "Modern");
+                        settings_chip_value(ui, p, &mut next.classic_settings_ui, true, "Classic");
                     });
                     ui.add_enabled_ui(modern, |ui| {
                         resettable_switch(
@@ -422,11 +361,11 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                             .suffix("%"),
                     );
                 });
-                dock_appearance_preview(ui, p, next);
             });
+            settings_card(ui, p, "", |ui| dock_appearance_preview(ui, p, next));
         }
         DesktopPage::DockIcons => {
-            settings_card(ui, p, "Dock & Icons", |ui| {
+            settings_card(ui, p, "Icon shape and proportions", |ui| {
                 ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
                 setting_heading(
                     ui,
@@ -437,7 +376,7 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                 );
                 ui.horizontal_wrapped(|ui| {
                     for shape in IconShape::ALL {
-                        ui.selectable_value(&mut next.icon_shape, shape, shape.label());
+                        settings_chip_value(ui, p, &mut next.icon_shape, shape, shape.label());
                     }
                 });
                 ui.separator();
@@ -496,19 +435,18 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                         .max_decimals(2)
                         .suffix("×"),
                 );
-                dock_appearance_preview(ui, p, next);
             });
+            settings_card(ui, p, "", |ui| dock_appearance_preview(ui, p, next));
         }
         DesktopPage::Motion => {
-            settings_card(ui, p, "Motion & Performance", |ui| {
-                resettable_switch(
-                    ui,
-                    p,
-                    &mut next.low_resource_mode,
-                    factory_settings().low_resource_mode,
+            settings_card(ui, p, "Performance and animation", |ui| {
+                resettable_detail_switch(
+                    ui, p, &mut next.low_resource_mode, factory_settings().low_resource_mode,
                     "Low-resource mode",
+                    "Pause decorative motion, live previews and native acrylic; poll background services less often. Taskbar protection stays enabled.",
+                    Some(Icon::Power),
                 );
-                msg(ui, p, "Pause decorative motion, live previews and native acrylic; poll background audio, radio and power state less often. Taskbar protection stays enabled.");
+                ui.separator();
                 let current = if !next.animations {
                     0u8
                 } else if next.reduced_motion {
@@ -527,9 +465,9 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                 };
                 setting_heading(ui, p, &mut choice, default_choice, "Animation level");
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut choice, 0, "Off");
-                    ui.selectable_value(&mut choice, 1, "Reduced");
-                    ui.selectable_value(&mut choice, 2, "Full");
+                    settings_chip_value(ui, p, &mut choice, 0, "Off");
+                    settings_chip_value(ui, p, &mut choice, 1, "Reduced");
+                    settings_chip_value(ui, p, &mut choice, 2, "Full");
                 });
                 if choice != current {
                     next.animations = choice != 0;
@@ -553,7 +491,13 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                                 (Playful, "Playful"),
                                 (Minimal, "Minimal"),
                             ] {
-                                ui.selectable_value(&mut next.animation_profile, profile, name);
+                                settings_chip_value(
+                                    ui,
+                                    p,
+                                    &mut next.animation_profile,
+                                    profile,
+                                    name,
+                                );
                             }
                         });
                     },
@@ -609,7 +553,7 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
             });
         }
         DesktopPage::Contents => {
-            settings_card(ui, p, "Dock Contents", |ui| {
+            settings_card(ui, p, "Applications and dock items", |ui| {
                 resettable_switch(
                     ui,
                     p,
@@ -707,7 +651,7 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                         (Glow, "Glow"),
                         (None, "None"),
                     ] {
-                        ui.selectable_value(&mut next.indicator_style, style, label);
+                        settings_chip_value(ui, p, &mut next.indicator_style, style, label);
                     }
                 });
                 resettable_switch(
@@ -754,32 +698,48 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
             });
         }
         DesktopPage::Launcher => {
-            settings_card(ui, p, "Launcher", |ui| {
-                resettable_switch(
+            settings_card(ui, p, "Search and quick actions", |ui| {
+                resettable_detail_switch(
                     ui,
                     p,
                     &mut next.quick_calculator,
                     factory_settings().quick_calculator,
                     "Calculator and unit conversions",
+                    "Calculate expressions directly in the launcher.",
+                    Some(Icon::Sliders),
                 );
-                resettable_switch(
+                ui.separator();
+                resettable_detail_switch(
                     ui,
                     p,
                     &mut next.quick_commands,
                     factory_settings().quick_commands,
                     "Quick system commands",
+                    "Find supported system actions in launcher search.",
+                    Some(Icon::Chevron),
                 );
-                resettable_switch(
+                ui.separator();
+                resettable_detail_switch(
                     ui,
                     p,
                     &mut next.recent_documents,
                     factory_settings().recent_documents,
                     "Recent documents from Windows",
+                    "Include your recent files in launcher results.",
+                    Some(Icon::Refresh),
                 );
             });
+            if settings_nav_row(
+                ui,
+                p,
+                catalog::label(catalog::GENERAL, GeneralPage::Shortcuts),
+                NavIcon::Sliders,
+            ) {
+                open_settings_link(ui.ctx(), SettingsTab::System, GeneralPage::Shortcuts);
+            }
         }
         DesktopPage::Display => {
-            settings_card(ui, p, "Display & Position", |ui| {
+            settings_card(ui, p, "Visibility and screen space", |ui| {
                 let previous = if next.intelligent_hide {
                     1u8
                 } else if next.avoid_window_overlap {
@@ -797,9 +757,31 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                     0
                 };
                 setting_heading(ui, p, &mut policy, default_policy, "Dock visibility");
-                ui.radio_value(&mut policy, 0, "Keep dock visible");
-                ui.radio_value(&mut policy, 1, "Auto-hide when overlapped");
-                ui.radio_value(&mut policy, 2, "Reserve entire screen edge");
+                settings_choice(
+                    ui,
+                    p,
+                    &mut policy,
+                    0,
+                    "Keep dock visible",
+                    "Keep the dock on screen when you use other apps.",
+                );
+                settings_choice(
+                    ui,
+                    p,
+                    &mut policy,
+                    1,
+                    "Auto-hide when overlapped",
+                    "Hide the dock when windows overlap it, and reveal it at the edge.",
+                );
+                settings_choice(
+                    ui,
+                    p,
+                    &mut policy,
+                    2,
+                    "Reserve entire screen edge",
+                    "Keep maximized windows away from the dock.",
+                );
+
                 if policy != previous {
                     next.intelligent_hide = policy == 1;
                     next.avoid_window_overlap = policy == 2;
@@ -832,7 +814,7 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                     });
                 }
             });
-            settings_card(ui, p, "Display & position", |ui| {
+            settings_card(ui, p, "Screen placement", |ui| {
                 resettable_switch(
                     ui,
                     p,
@@ -858,10 +840,7 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                 ui.label("Screen edge");
                 ui.horizontal_wrapped(|ui| {
                     for edge in DockEdge::ALL {
-                        if ui
-                            .selectable_label(next.dock_edge == edge, edge.label())
-                            .clicked()
-                        {
+                        if settings_chip(ui, p, next.dock_edge == edge, edge.label()) {
                             next.dock_edge = edge;
                             (next.dock_x, next.dock_y) = edge.anchor(0.5);
                         }
@@ -872,16 +851,18 @@ pub(super) fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monit
                         next.dock_edge = DockEdge::Bottom;
                         (next.dock_x, next.dock_y) = DockEdge::Bottom.anchor(0.5);
                     }
-                    if ui.button("Reset Desktop & Dock preferences").clicked() {
+                    if ui
+                        .button(format!(
+                            "Reset {} preferences",
+                            SettingsTab::Appearance.label()
+                        ))
+                        .clicked()
+                    {
                         reset_appearance(next);
                     }
                 });
-                dock_appearance_preview(ui, p, next);
             });
+            settings_card(ui, p, "", |ui| dock_appearance_preview(ui, p, next));
         }
     }
-    if page != previous {
-        ui.ctx().data_mut(|d| d.insert_temp(transition, now));
-    }
-    ui.ctx().data_mut(|d| d.insert_temp(id, page));
 }

@@ -2,6 +2,14 @@
 
 These checks require a genuine Windows 11 desktop and connected hardware. Run the build and test commands for the current source revision; do not mark them passed until tested.
 
+## Settings redesign
+- [ ] In both light and dark themes, open every Settings subpage at compact and full window widths; verify text wraps, focus is visible, scrollbars work and no controls overlap at 100–200% DPI.
+- [ ] Select Floating and Replacement using the illustrated cards and keyboard. Verify the appropriate native taskbar behavior, per-setting reset, and edge-reveal toggle. Confirm the Restore taskbar action still restores Windows.
+- [ ] Follow the Display & Position link and Launcher-to-Shortcuts link. Confirm that navigation, Back, search, and centralized page labels remain correct.
+- [ ] Toggle launch at sign-in and welcome-screen preferences; open the welcome screen, expand diagnostics and backup actions, verify the Ctrl+Alt+Shift+D recovery shortcut and refresh/quit behavior.
+- [ ] Test every selector, slider, toggle and reset, including Classic Settings layout, live previews, notification access, shortcuts and update channels; restart CleanDock to confirm preference persistence.
+- [ ] Check Software Updates and About in both themes, including update checks, release notes, legal links and the What's New window. Verify actual download/installer actions with a release test.
+
 ## Build and launch
 - [ ] Run `cargo fmt --all -- --check`.
 - [ ] Run `cargo check --locked --all-targets --target x86_64-pc-windows-msvc`.
@@ -12,6 +20,9 @@ These checks require a genuine Windows 11 desktop and connected hardware. Run th
 - [ ] Check light and dark themes, all three preference tabs, persisted values, several DPI scales and monitor selection. Scroll through an overflow of app icons.
 - [ ] Keep Appearance open and drag icon size, hover zoom, and opacity continuously in both directions; check the preferences panel and mouse target remain stationary, the shelf stays anchored at its saved position, and work-area reservation updates after the drag settles. Repeat at 100%, 125%, 150%, and 200% DPI.
 - [ ] Click the four-dot dock button in Floating and Replacement modes; verify the custom launcher appears without revealing native Start/taskbar. Search for a Win32 app and a packaged app, launch each, and check pinned-app launches. Test keyboard entry, Enter, Escape, refresh and click-away.
+
+- [ ] Check the redesigned launcher in both themes, at 100–200% DPI and on a smaller display: pinned icons appear before recents, long names truncate without overlap, filters and the scrollable app list still work, and the footer stays visible. Change/disable the launcher shortcut and confirm the hint follows the binding.
+- [ ] Open the power menu and hover each row without activating it. Test arrow keys, Tab, Escape, clicking the power button again, clicking outside the menu and repeating the open/close cycle; covered launcher rows must not launch or pin anything. Test explicit Lock first and other power operations only on a test machine with saved work. Check the native fallback on a very short flyout.
 
 - [ ] Search for files and folders in Desktop, Documents and Downloads; test an exact local path, multiword name, no results, rapid typing and switching tabs. Open a result and its Location. Verify the launcher is responsive during indexing.
 - [ ] Pin/unpin an app directly from search; verify the icon updates immediately, launches correctly and survives restart. Try both Win32 and packaged apps.
@@ -101,6 +112,10 @@ Save your previous Windows taskbar auto-hide preference before testing.
 - [ ] Verify notification cards, empty/quiet states, dismiss and Clear all, Update now and cancellation, scroll/footer access, and Windows notification center shortcut at different DPI scales.
 - [ ] Verify low-resource/reduced motion and classic layout retain their saved values after changing theme and restarting.
 - [ ] With user-approved taskbar customization software running in the background, check the compatibility warning after a worker scan; exit that program normally and check whether the warning clears.
+- [ ] Only in a disposable Windows test environment, run a trusted copy of a known customizer under a renamed filename; verify a matching installation directory or version-resource identity produces an advisory warning. Use an unrelated renamed executable and an ordinary Explorer extension to verify they do not produce a known-product warning.
+- [ ] When the shell is restarting or a process cannot be inspected, verify General's Taskbar Integration and the diagnostics report show limited coverage rather than a clean verdict. Verify no filenames, paths, user identifiers or metadata are printed in diagnostics. Confirm no forced shell actions or preference changes occur.
+- [ ] Confirm that process/module version-resource inspection runs off the window watcher and that the dock still responds while a scan is active. Check normal warning refresh and dismissal, including after suspend/resume.
+- [ ] Verify the polished grouped Settings pages, long renamed labels and all existing buttons in both appearance modes, at narrow widths and multiple DPI settings; confirm only explicit interactions save preferences.
 - [ ] Sleep briefly and resume in Floating and Replacement mode; check monitor/work-area refresh, power state, dock visibility, and the diagnostic entry for Windows resume.
 - [ ] With replacement enabled, verify recovery after Explorer recreates its taskbar, then quit normally and confirm original Windows taskbar preferences are restored.
 
@@ -131,3 +146,14 @@ Save your previous Windows taskbar auto-hide preference before testing.
 - [ ] Change each shortcut, disable one, and restart CleanDock. Confirm exact persistence. Test duplicates, registration conflicts, safe mode, and native Windows key chords.
 - [ ] Enable Launch when I sign in. Confirm the task has LogonTrigger and SessionUnlock, interactive token, least privilege, no delay, and IgnoreNew. Sign out/in; lock/unlock while running; quit then lock/unlock to exercise recovery; disable startup and verify it no longer relaunches. Test on battery and after installing an update.
 - [ ] Verify both installation frontends reject bad SHA-256, wrong size, duplicate/missing assets, untrusted redirects and drafts. Cancel a download; ensure setup never opens.
+
+
+## Centralized Settings metadata and artwork
+
+- [ ] In a test branch, rename the label in one `GENERAL` catalog row and reorder it. Rebuild; verify the menu label, opened page heading, search result and contextual link reflect the new name.
+- [ ] Search for existing aliases (keyboard shortcuts, auto-hide, update channel) and newly renamed labels. Verify the intended subpage opens in both Settings layouts and at narrow width.
+- [ ] Rename the Update-check section; verify its themed icon is still present in light and dark mode.
+- [ ] Rename one optional source artwork file, update only its mapping in `config/artwork.ini`, and verify `cargo run` and `.\build.ps1 -Package` use it. Missing optional artwork should fall back in development and fail packaging.
+- [ ] In a test branch, map the application icon to a differently named file and verify packaged setup, installed shortcut and application artwork. Keep the installed filename stable.
+- [ ] Change a preference, wait for auto-save, quit and reopen. Verify it persists; repeated unchanged saves must not affect preferences or recovery.
+- [ ] Run CI formatting, checks and tests. Verify the normal release commands still work on a real Windows installation before publishing.

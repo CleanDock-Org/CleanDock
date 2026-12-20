@@ -70,7 +70,7 @@ pub enum Event {
     Shortcut(crate::shortcuts::ShortcutAction),
     WindowsKeyError(String),
     UpdateStatus(crate::update_state::Status),
-    TaskbarConflicts(Vec<&'static str>),
+    TaskbarConflicts(crate::platform::compatibility::Report),
 }
 
 // ───────────────────────────── event classification ─────────────────────────────

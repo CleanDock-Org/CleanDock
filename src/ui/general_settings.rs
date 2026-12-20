@@ -1,16 +1,6 @@
 //! General settings, taskbar integration, notifications and startup.
 use super::*;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(super) enum GeneralPage {
-    #[default]
-    Home,
-    Taskbar,
-    Notifications,
-    Startup,
-    Shortcuts,
-}
-
 pub(super) fn system_tab(
     ui: &mut Ui,
     p: Palette,
@@ -18,74 +8,17 @@ pub(super) fn system_tab(
     startup: bool,
     out: &mut Vec<Command>,
 ) {
-    let id = Id::new("general-subpage");
-    let mut page = ui
-        .ctx()
-        .data_mut(|d| d.get_temp::<GeneralPage>(id).unwrap_or_default());
-    if page != GeneralPage::Home && ui.button("‹ General").clicked() {
-        page = GeneralPage::Home;
-    }
-    let previous = ui
-        .ctx()
-        .data_mut(|d| d.get_temp::<GeneralPage>(id).unwrap_or_default());
-    let now = ui.ctx().input(|i| i.time);
-    let transition = id.with("transition");
-    let started = ui.ctx().data_mut(|d| {
-        let started = if previous != page {
-            now
-        } else {
-            d.get_temp::<f64>(transition).unwrap_or(now)
-        };
-        d.insert_temp(transition, started);
-        started
-    });
-    if next.animations && !next.reduced_motion && !next.low_resource_mode {
-        let progress = ((now - started) / 0.16).clamp(0.0, 1.0) as f32;
-        ui.set_opacity(0.75 + 0.25 * progress);
-        if progress < 1.0 {
-            ui.ctx().request_repaint();
-        }
-    }
+    let page = section_navigation(
+        ui,
+        p,
+        SettingsTab::System,
+        catalog::GENERAL,
+        settings_motion_enabled(next),
+    );
     match page {
-        GeneralPage::Home => {
-            ui.vertical_centered(|ui| {
-                ui.add_space(12.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(82.0, 82.0), Sense::hover());
-                if !paint_embedded_icon(
-                    ui.painter(),
-                    rect,
-                    "General",
-                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Icon.ico")),
-                ) {
-                    ui.painter().rect_filled(rect, 18.0, p.tile);
-                    glyph(ui.painter(), rect.center(), Icon::Gear, p.text);
-                }
-                ui.label(RichText::new("General").size(28.0).strong().color(p.text));
-                ui.label(
-                    RichText::new("Broad system-wide preferences")
-                        .size(13.0)
-                        .color(p.muted),
-                );
-                ui.add_space(12.0);
-            });
-            for (target, label, icon) in [
-                (GeneralPage::Startup, "Startup & Maintenance", Icon::Refresh),
-                (GeneralPage::Taskbar, "Taskbar Integration", Icon::Sliders),
-                (GeneralPage::Shortcuts, "Keyboard Shortcuts", Icon::Sliders),
-                (GeneralPage::Notifications, "Notifications", Icon::Gear),
-            ] {
-                if settings_nav_row(ui, p, label, icon) {
-                    page = target;
-                    ui.ctx().request_repaint();
-                }
-            }
-        }
+        GeneralPage::Home => {}
         GeneralPage::Taskbar => {
-            settings_card(ui, p, "Taskbar integration", |ui| {
-                if let Some(warning) = conflict_warning() {
-                    ui.label(RichText::new(warning).color(p.danger));
-                }
-                msg(ui, p, "Compatibility checks known apps and Explorer modules. Unknown or inaccessible customizations may still be missed.");
+            settings_card(ui, p, "", |ui| {
                 setting_heading(
                     ui,
                     p,
@@ -93,47 +26,85 @@ pub(super) fn system_tab(
                     factory_settings().mode,
                     "Taskbar mode",
                 );
-                ui.radio_value(&mut next.mode, Mode::Floating, "Floating");
-                msg(ui, p, "Keep the Windows taskbar alongside CleanDock.");
-                ui.radio_value(&mut next.mode, Mode::Replacement, "Replacement");
-                msg(ui, p, "Use CleanDock instead of the Windows taskbar.");
+                let mut choice = next.mode;
+                if ui.available_width() >= 460.0 {
+                    ui.columns(2, |columns| {
+                        if taskbar_choice(&mut columns[0], p, choice, Mode::Floating) {
+                            choice = Mode::Floating;
+                        }
+                        if taskbar_choice(&mut columns[1], p, choice, Mode::Replacement) {
+                            choice = Mode::Replacement;
+                        }
+                    });
+                } else {
+                    for mode in [Mode::Floating, Mode::Replacement] {
+                        if taskbar_choice(ui, p, choice, mode) {
+                            choice = mode;
+                        }
+                    }
+                }
+                next.mode = choice;
+            });
+            settings_card(ui, p, "", |ui| {
+                ui.label(
+                    RichText::new("Taskbar behavior")
+                        .size(18.0)
+                        .strong()
+                        .color(p.text),
+                );
                 ui.separator();
                 ui.add_enabled_ui(next.mode == Mode::Replacement, |ui| {
-                    resettable_switch(
-                        ui,
-                        p,
-                        &mut next.hide_native_taskbar,
+                    resettable_detail_switch(
+                        ui, p, &mut next.hide_native_taskbar,
                         factory_settings().hide_native_taskbar,
                         "Prevent native taskbar edge reveal",
+                        "Available in Replacement mode.",
+                        None,
                     );
-                    msg(
-                        ui,
-                        p,
-                        "The Windows key alone is suppressed in Replacement mode. Change the launcher shortcut in General → Keyboard Shortcuts.",
-                    );
-                });
-                msg(ui, p, "Dock visibility and screen space are under Desktop & Dock → Display & Position.");
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Windows taskbar settings").clicked() {
-                        out.push(Command::Uri(uri::TASKBAR));
-                    }
-                    if ui.button("Restore taskbar").clicked() {
-                        out.push(Command::Restore);
+                    if next.mode == Mode::Replacement {
+                        msg(ui, p, &format!("The Windows key alone is suppressed in Replacement mode. Change the launcher shortcut in {}.",
+                            catalog::location(SettingsTab::System, catalog::GENERAL, GeneralPage::Shortcuts)));
                     }
                 });
             });
+            if let Some(warning) = conflict_warning() {
+                ui.label(RichText::new(warning).color(p.danger));
+            }
+            msg(ui, p, compatibility_scan_status());
+            msg(ui, p, "Detection is advisory. If taskbar behavior is unexpected, use Floating mode or Restore taskbar.");
+            if settings_nav_detail_row(
+                ui,
+                p,
+                "Dock visibility and screen space",
+                &catalog::location(
+                    SettingsTab::Appearance,
+                    catalog::DESKTOP,
+                    DesktopPage::Display,
+                ),
+                Icon::Sliders,
+                false,
+            ) {
+                open_settings_link(ui.ctx(), SettingsTab::Appearance, DesktopPage::Display);
+            }
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Windows taskbar settings").clicked() {
+                    out.push(Command::Uri(uri::TASKBAR));
+                }
+                if ui.button("Restore taskbar").clicked() {
+                    out.push(Command::Restore);
+                }
+            });
         }
         GeneralPage::Notifications => {
-            settings_card(ui, p, "Notifications", |ui| {
-                resettable_switch(
-                    ui,
-                    p,
-                    &mut next.show_notification_badges,
+            settings_card(ui, p, "App notifications", |ui| {
+                resettable_detail_switch(
+                    ui, p, &mut next.show_notification_badges,
                     factory_settings().show_notification_badges,
                     "App notification badges",
+                    "Attention indicators clear when the app is opened. Exact counts require Windows notification access.",
+                    Some(Icon::Gear),
                 );
-                msg(ui, p, "Red attention indicators clear when you open the app. Exact counts require Windows notification access.");
                 if ui
                     .add_enabled(
                         next.show_notification_badges,
@@ -143,6 +114,7 @@ pub(super) fn system_tab(
                 {
                     out.push(Command::NotificationAccess);
                 }
+                ui.separator();
                 resettable_switch(
                     ui,
                     p,
@@ -164,7 +136,9 @@ pub(super) fn system_tab(
                     factory_settings().custom_notification_center,
                     "CleanDock notification center",
                 );
-                CollapsingHeader::new("Activity and attention effects").show(ui, |ui| {
+            });
+            settings_card(ui, p, "Activity and attention", |ui| {
+                CollapsingHeader::new("History and attention effects").show(ui, |ui| {
                     resettable_switch(
                         ui,
                         p,
@@ -210,75 +184,330 @@ pub(super) fn system_tab(
         GeneralPage::Startup => {
             settings_card(ui, p, "Startup", |ui| {
                 let mut startup = startup;
-                if settings_switch(ui, p, &mut startup, "Launch when I sign in").changed() {
+                if settings_detail_switch(ui, p, &mut startup, "Launch when I sign in",
+                    "Start CleanDock when Windows creates your desktop, and restart it on unlock if needed.",
+                    Some(Icon::Power)).changed() {
                     out.push(Command::Startup(startup));
                 }
-                msg(
-                    ui,
-                    p,
-                    "Start CleanDock when Windows creates your interactive desktop, and restart it on unlock if it is not already running.",
-                );
-                resettable_switch(
+                ui.separator();
+                resettable_detail_switch(
                     ui,
                     p,
                     &mut next.show_welcome,
                     factory_settings().show_welcome,
                     "Show welcome screen on manual launch",
+                    "The welcome screen never delays automatic sign-in startup.",
+                    Some(Icon::Window),
                 );
-                if ui.button("Show welcome screen").clicked() {
+                if ui.button("Show welcome screen  ›").clicked() {
                     out.push(Command::ShowWelcome);
                 }
-                msg(
-                    ui,
-                    p,
-                    "The welcome screen never delays automatic sign-in startup.",
-                );
             });
             settings_card(ui, p, "Maintenance", |ui| {
-                resettable_switch(
+                resettable_detail_switch(
                     ui,
                     p,
                     &mut next.emergency_restore,
                     factory_settings().emergency_restore,
                     "Emergency restore shortcut",
+                    "Quickly restore the Windows taskbar if you need to recover it.",
+                    Some(Icon::Refresh),
                 );
-                msg(
+                shortcut_keycaps(ui, p, &["Ctrl", "Alt", "Shift", "D"]);
+                ui.separator();
+                let diagnostics_id = ui.id().with("diagnostics-and-backups");
+                let mut expanded = ui
+                    .ctx()
+                    .data_mut(|d| d.get_temp::<bool>(diagnostics_id).unwrap_or(false));
+                if settings_nav_detail_row(
                     ui,
                     p,
-                    "Ctrl + Alt + Shift + D restores the Windows taskbar.",
-                );
-                CollapsingHeader::new("Diagnostics and backups").show(ui, |ui| {
-                    resettable_switch(ui, p, &mut next.diagnostic_logging, factory_settings().diagnostic_logging, "Keep session diagnostic log");
-                    msg(ui, p, "Recent errors and recovery events stay in memory; nothing is uploaded.");
+                    "Diagnostics and backups",
+                    "Manage local backups and troubleshoot issues.",
+                    Icon::Clipboard,
+                    expanded,
+                ) {
+                    expanded = !expanded;
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(diagnostics_id, expanded));
+                }
+                if expanded {
+                    resettable_detail_switch(
+                        ui,
+                        p,
+                        &mut next.diagnostic_logging,
+                        factory_settings().diagnostic_logging,
+                        "Keep session diagnostic log",
+                        "Recent errors and recovery events stay in memory; nothing is uploaded.",
+                        None,
+                    );
                     ui.label(startup_summary());
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("Export preferences").clicked() { out.push(Command::ExportProfile); }
-                        if ui.button("Import preferences").clicked() { out.push(Command::ImportProfile); }
-                        if ui.button("Create backup").clicked() { out.push(Command::BackupPreferences); }
-                        if ui.button("Restore update backup").clicked() { out.push(Command::RestoreBackup); }
-                        if ui.button("Previous releases").clicked() { out.push(Command::Uri("https://github.com/CleanDock-Org/CleanDock/releases")); }
+                        if ui.button("Export preferences").clicked() {
+                            out.push(Command::ExportProfile);
+                        }
+                        if ui.button("Import preferences").clicked() {
+                            out.push(Command::ImportProfile);
+                        }
+                        if ui.button("Create backup").clicked() {
+                            out.push(Command::BackupPreferences);
+                        }
+                        if ui.button("Restore update backup").clicked() {
+                            out.push(Command::RestoreBackup);
+                        }
+                        if !REPO.is_empty() {
+                            ui.hyperlink_to(
+                                "Previous releases",
+                                format!("https://github.com/{REPO}/releases"),
+                            );
+                        }
                     });
-                    if ui.button("Reset General preferences").clicked() { reset_general(next); }
-                    msg(ui, p, "Reset preserves taskbar mode, startup registration, pins and update channel.");
-                });
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Refresh system status").clicked() {
-                        out.push(Command::Refresh);
-                    }
                     if ui
-                        .button(RichText::new("Quit CleanDock").color(p.danger))
+                        .button(format!("Reset {} preferences", SettingsTab::System.label()))
                         .clicked()
                     {
-                        out.push(Command::Quit);
+                        reset_general(next);
                     }
-                });
+                    msg(ui, p, "Reset preserves taskbar mode, startup registration, pins and update channel.");
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Refresh system status").clicked() {
+                    out.push(Command::Refresh);
+                }
+                if ui
+                    .add(
+                        Button::new(RichText::new("Quit CleanDock").color(p.danger))
+                            .fill(p.panel)
+                            .stroke(Stroke::new(1.0_f32, p.danger)),
+                    )
+                    .clicked()
+                {
+                    out.push(Command::Quit);
+                }
             });
         }
     }
-    if page != previous {
-        ui.ctx().data_mut(|d| d.insert_temp(transition, now));
+}
+
+/// Self-contained vector preview: no screenshots, external files or live windows.
+fn taskbar_preview(painter: &Painter, rect: Rect, mode: Mode, light: bool) {
+    let painter = painter.with_clip_rect(rect);
+    let base = if light {
+        Color32::from_rgb(220, 225, 233)
+    } else {
+        Color32::from_rgb(43, 48, 58)
+    };
+    let ridge = if light {
+        Color32::from_rgb(180, 190, 206)
+    } else {
+        Color32::from_rgb(64, 72, 87)
+    };
+    let foreground = if light {
+        Color32::from_rgb(143, 157, 180)
+    } else {
+        Color32::from_rgb(35, 40, 50)
+    };
+    painter.rect_filled(rect, 8.0, base);
+    let at = |x: f32, y: f32| {
+        pos2(
+            rect.left() + x * rect.width(),
+            rect.top() + y * rect.height(),
+        )
+    };
+    painter.add(Shape::convex_polygon(
+        vec![
+            at(0.0, 0.68),
+            at(0.44, 0.04),
+            at(1.0, 0.63),
+            at(1.0, 1.0),
+            at(0.0, 1.0),
+        ],
+        ridge,
+        Stroke::NONE,
+    ));
+    painter.add(Shape::convex_polygon(
+        vec![at(0.0, 0.8), at(0.36, 0.4), at(0.84, 1.0), at(0.0, 1.0)],
+        foreground,
+        Stroke::NONE,
+    ));
+    painter.add(Shape::convex_polygon(
+        vec![at(0.50, 1.0), at(1.0, 0.47), at(1.0, 1.0)],
+        foreground,
+        Stroke::NONE,
+    ));
+    let screen_y = if mode == Mode::Floating { 0.72 } else { 0.86 };
+    let window = Rect::from_min_max(at(0.22, 0.13), at(0.78, 0.59));
+    let glass = if light {
+        Color32::from_rgb(248, 249, 251)
+    } else {
+        Color32::from_rgb(28, 32, 40)
+    };
+    painter.rect_filled(window, 5.0, glass);
+    painter.rect_stroke(
+        window,
+        5.0,
+        Stroke::new(0.8_f32, Color32::from_white_alpha(90)),
+    );
+    for i in 0..3 {
+        painter.circle_filled(
+            pos2(window.left() + 7.0 + i as f32 * 5.0, window.top() + 6.0),
+            1.5,
+            [
+                Color32::from_rgb(242, 122, 126),
+                Color32::from_rgb(242, 196, 109),
+                Color32::from_rgb(107, 206, 170),
+            ][i],
+        );
     }
-    ui.ctx().data_mut(|d| d.insert_temp(id, page));
+    for i in 0..3 {
+        let y = window.top() + window.height() * (0.38 + i as f32 * 0.16);
+        painter.line_segment(
+            [
+                pos2(window.left() + window.width() * 0.10, y),
+                pos2(window.left() + window.width() * (0.62 - i as f32 * 0.1), y),
+            ],
+            Stroke::new(2.0_f32, ridge),
+        );
+    }
+    let dock = Rect::from_center_size(
+        at(0.50, screen_y),
+        vec2(rect.width() * 0.64, (rect.height() * 0.22).min(24.0)),
+    );
+    painter.rect_filled(dock, 7.0, Color32::from_rgba_unmultiplied(16, 25, 42, 225));
+    painter.rect_stroke(
+        dock,
+        7.0,
+        Stroke::new(0.7_f32, Color32::from_white_alpha(95)),
+    );
+    let colors = [
+        Color32::from_rgb(111, 162, 246),
+        Color32::from_rgb(126, 205, 221),
+        Color32::from_rgb(129, 205, 174),
+        Color32::from_rgb(230, 153, 192),
+        Color32::from_rgb(241, 193, 117),
+        Color32::from_rgb(178, 163, 237),
+    ];
+    let size = (dock.width() / 10.0).min(dock.height() - 6.0).max(1.0);
+    let step = dock.width() / 7.0;
+    for (i, color) in colors.into_iter().enumerate() {
+        let app = Rect::from_center_size(
+            pos2(dock.left() + step * (i as f32 + 1.0), dock.center().y),
+            vec2(size, size),
+        );
+        painter.rect_filled(app, 3.0, color);
+        painter.circle_filled(app.center(), size * 0.22, Color32::from_white_alpha(150));
+    }
+    if mode == Mode::Floating {
+        let bar = Rect::from_min_max(at(0.0, 0.89), at(1.0, 1.0));
+        painter.rect_filled(bar, 0.0, Color32::from_rgb(22, 29, 44));
+        for i in 0..5 {
+            let tile = Rect::from_center_size(at(0.40 + i as f32 * 0.05, 0.945), vec2(5.0, 5.0));
+            painter.rect_filled(tile, 1.0, colors[i]);
+        }
+        painter.line_segment(
+            [at(0.90, 0.945), at(0.97, 0.945)],
+            Stroke::new(1.5_f32, Color32::LIGHT_GRAY),
+        );
+    }
+}
+
+/// Whole card is accessible by keyboard and clicking; selection does not perform
+/// shell operations directly. It follows the existing validated Apply command.
+fn taskbar_choice(ui: &mut Ui, p: Palette, current: Mode, mode: Mode) -> bool {
+    let (title, detail) = match mode {
+        Mode::Floating => ("Floating", "Keep the Windows taskbar alongside CleanDock."),
+        Mode::Replacement => (
+            "Replacement",
+            "Use CleanDock instead of the Windows taskbar.",
+        ),
+    };
+    let width = ui.available_width().max(1.0);
+    let art_height = (width * 0.44).clamp(78.0, 132.0);
+    let copy = ui.painter().layout(
+        detail.to_owned(),
+        FontId::proportional(12.5),
+        p.muted,
+        (width - 52.0).max(1.0),
+    );
+    let height = 14.0 + 22.0 + copy.size().y + 13.0 + art_height + 14.0;
+    let selected = current == mode;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), selected, title)
+    });
+    let border = if selected || response.hovered() {
+        p.accent
+    } else {
+        p.border
+    };
+    ui.painter().rect_filled(rect, 9.0, p.panel);
+    ui.painter().rect_stroke(
+        rect,
+        9.0,
+        Stroke::new(if selected { 1.4_f32 } else { 1.0_f32 }, border),
+    );
+    let row_y = rect.top() + 24.0;
+    fitted(
+        ui.painter(),
+        Rect::from_min_max(
+            pos2(rect.left() + 40.0, row_y - 10.0),
+            pos2(rect.right() - 12.0, row_y + 10.0),
+        ),
+        title,
+        16.0,
+        p.text,
+    );
+    let center = pos2(rect.left() + 23.0, row_y);
+    if selected {
+        ui.painter().circle_filled(center, 9.5, p.accent);
+        ui.painter().add(Shape::line(
+            vec![
+                center + vec2(-4.0, 0.0),
+                center + vec2(-1.0, 3.0),
+                center + vec2(5.0, -4.0),
+            ],
+            Stroke::new(1.7_f32, p.on_accent),
+        ));
+    } else {
+        ui.painter()
+            .circle_stroke(center, 9.0, Stroke::new(1.2_f32, p.muted));
+    }
+    let art = Rect::from_min_size(
+        pos2(rect.left() + 14.0, rect.bottom() - 14.0 - art_height),
+        vec2((rect.width() - 28.0).max(1.0), art_height),
+    );
+    ui.painter()
+        .galley(pos2(rect.left() + 40.0, row_y + 12.0), copy, p.muted);
+    taskbar_preview(ui.painter(), art, mode, quick_light(p));
+    ui.painter()
+        .rect_stroke(art, 8.0, Stroke::new(0.8_f32, p.border));
+    if response.has_focus() {
+        focus_ring(ui.painter(), rect, 9.0, p);
+    }
+    let clicked = settings_activated(ui, &response);
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(detail);
+    clicked
+}
+
+fn shortcut_keycaps(ui: &mut Ui, p: Palette, keys: &[&str]) {
+    ui.horizontal_wrapped(|ui| {
+        for (i, key) in keys.iter().enumerate() {
+            if i > 0 {
+                ui.label(RichText::new("+").color(p.muted));
+            }
+            Frame::none()
+                .fill(p.panel)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .rounding(6.0_f32)
+                .inner_margin(6.0_f32)
+                .show(ui, |ui| {
+                    ui.label(RichText::new(*key).monospace().color(p.text));
+                });
+        }
+    });
 }
 
 pub(super) fn reset_general(next: &mut Settings) {

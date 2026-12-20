@@ -1,17 +1,19 @@
 //! Keyboard Shortcuts settings subpage, shared by both settings layouts.
-use super::{msg, resettable_switch, settings_card, Palette};
+use super::{msg, resettable_detail_switch, settings_card, Icon, Palette};
 use crate::shortcuts::{Modifier, Shortcut, ShortcutAction, Shortcuts};
 use eframe::egui::{ComboBox, Id, RichText, Ui};
 
 pub(super) fn show(ui: &mut Ui, p: Palette, shortcuts: &mut Shortcuts) {
     let defaults = Shortcuts::default();
     settings_card(ui, p, "Global shortcuts", |ui| {
-        resettable_switch(
+        resettable_detail_switch(
             ui,
             p,
             &mut shortcuts.enabled,
             defaults.enabled,
             "Enable keyboard shortcuts",
+            "Use CleanDock shortcuts even while another app is focused.",
+            Some(Icon::Sliders),
         );
         msg(ui, p, "These work even when another application is focused. Common combinations such as Ctrl + S may intercept that application's own shortcuts. Change or disable any binding below.");
     });
@@ -21,7 +23,12 @@ pub(super) fn show(ui: &mut Ui, p: Palette, shortcuts: &mut Shortcuts) {
                 ui.push_id(action.label(), |ui| {
                     let original = shortcuts.get(action);
                     let mut candidate = original;
-                    ui.label(RichText::new(action.label()).strong().color(p.text));
+                    ui.label(
+                        RichText::new(action.label())
+                            .size(15.0)
+                            .strong()
+                            .color(p.text),
+                    );
                     ui.horizontal_wrapped(|ui| {
                         if let Some(mut binding) = candidate {
                             ComboBox::from_id_salt("modifier")

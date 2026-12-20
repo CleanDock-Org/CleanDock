@@ -17,10 +17,10 @@ pub(super) fn update_status_ui(
             .color(p.muted),
     );
     Frame::none()
-        .fill(p.panel)
+        .fill(p.tile)
         .stroke(Stroke::new(1.0_f32, p.border))
-        .rounding(10.0)
-        .inner_margin(14.0)
+        .rounding(10.0_f32)
+        .inner_margin(15.0_f32)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             match update {
@@ -57,7 +57,7 @@ pub(super) fn update_status_ui(
                 UpdateStatus::Current => {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                        let green = if p.text == Color32::BLACK {
+                        let green = if quick_light(p) {
                             Color32::from_rgb(26, 125, 68)
                         } else {
                             Color32::from_rgb(91, 210, 143)
@@ -93,7 +93,13 @@ pub(super) fn update_status_ui(
                         p,
                         &format!("{:.1} MB · Windows installer", mb(release.setup_size)),
                     );
-                    if ui.button("Update Now…").clicked() {
+                    if ui
+                        .add(
+                            Button::new(RichText::new("Update Now…").strong().color(p.on_accent))
+                                .fill(p.accent),
+                        )
+                        .clicked()
+                    {
                         out.push(Command::InstallUpdate);
                     }
                     msg(
@@ -147,13 +153,20 @@ pub(super) fn update_status_ui(
         });
     ui.add_space(6.0);
     let can_check = !update.busy() && !REPO.is_empty();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let (icon_rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
         if !paint_themed_settings_icon(ui.painter(), icon_rect, p, false) {
             glyph(ui.painter(), icon_rect.center(), Icon::Refresh, p.text);
         }
         if ui
-            .add_enabled(can_check, Button::new("Check for updates"))
+            .add_enabled(
+                can_check,
+                Button::new(
+                    RichText::new(catalog::label(catalog::UPDATES, InfoPage::First))
+                        .color(p.on_accent),
+                )
+                .fill(p.accent),
+            )
             .clicked()
         {
             out.push(Command::CheckUpdates);
@@ -173,46 +186,48 @@ pub(super) fn updates_ui(
     update: &UpdateStatus,
     out: &mut Vec<Command>,
 ) {
-    let page = info_navigation(
+    let page = section_navigation(
         ui,
         p,
-        "updates-subpage",
-        "Software Updates",
-        "Keep CleanDock up to date.",
-        include_bytes!(concat!(env!("OUT_DIR"), "/SettingsSoftware-Icon.ico")),
-        &[
-            (InfoPage::First, "Check for Updates", Icon::Refresh),
-            (InfoPage::Second, "Update preferences", Icon::Sliders),
-            (InfoPage::Fourth, "Release Notes", Icon::Chevron),
-        ],
-        settings.animations && !settings.reduced_motion && !settings.low_resource_mode,
+        SettingsTab::Updates,
+        catalog::UPDATES,
+        settings_motion_enabled(settings),
     );
     match page {
         InfoPage::First => update_status_ui(ui, p, update, out),
         InfoPage::Second => {
             settings_card(ui, p, "Automatic updates", |ui| {
-                resettable_switch(
+                resettable_detail_switch(
                     ui,
                     p,
                     &mut settings.auto_check_updates,
                     factory_settings().auto_check_updates,
                     "Automatically check for updates",
+                    "Let CleanDock look for new releases in the background.",
+                    Some(Icon::Refresh),
                 );
                 msg(
                     ui,
                     p,
-                    "Dock update alerts are managed in General → Notifications.",
+                    &format!(
+                        "Dock update alerts are managed in {}.",
+                        catalog::location(
+                            SettingsTab::System,
+                            catalog::GENERAL,
+                            GeneralPage::Notifications
+                        )
+                    ),
                 );
             });
             settings_card(ui, p, "Update channel", |ui| {
                 ui.add_enabled_ui(!update.busy(), |ui| {
             setting_heading(ui, p, &mut settings.beta_updates, factory_settings().beta_updates, "Release channel");
-            ui.radio_value(&mut settings.beta_updates, false, "Stable (recommended)");
-            ui.radio_value(&mut settings.beta_updates, true, "Preview / beta");
+            settings_choice(ui, p, &mut settings.beta_updates, false, "Stable (recommended)", "Receive regular public releases.");
+            settings_choice(ui, p, &mut settings.beta_updates, true, "Preview / beta", "Try newer prerelease builds; these may contain bugs.");
             if settings.beta_updates {
                 msg(ui, p, "Preview releases may contain bugs. Downloads still require verified installers and checksums.");
             }
-            if ui.button("Reset update preferences").clicked() {
+            if ui.button(format!("Reset {}", catalog::label(catalog::UPDATES, InfoPage::Second))).clicked() {
                 settings.beta_updates = false;
                 settings.auto_check_updates = Settings::default().auto_check_updates;
                 settings.update_notifications = Settings::default().update_notifications;
