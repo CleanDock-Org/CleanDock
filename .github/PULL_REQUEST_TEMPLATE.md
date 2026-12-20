@@ -1,16 +1,16 @@
 <!--
-Thanks for contributing to CleanDock! Please read CONTRIBUTING.md first.
-Open this pull request from your own fork. Write this description in your own words.
-Delete any comment lines (like this one) you do not need.
+CleanDock v2 is an invite-only closed beta. Only invited contributors should open pull requests here.
+Do NOT target `main` from v2: v2 is never merged into main.
+Delete any comment lines you do not need.
 -->
 
 ## Summary
 
-<!-- What does this change, and why is it needed? Keep it focused on one thing. -->
+<!-- What does this change, and why? Keep it focused on one thing. -->
 
-## Related issue
+## Related issue or task
 
-<!-- For example: Fixes #123. If there is no issue, explain why this change is needed. -->
+<!-- For example: Fixes #123, or the task the maintainer gave you. -->
 
 ## Type of change
 
@@ -18,69 +18,30 @@ Delete any comment lines (like this one) you do not need.
 - [ ] New feature or improvement
 - [ ] UI or design change
 - [ ] Documentation only
-- [ ] Installer, build or CI change
-- [ ] Other:
+- [ ] Other: ____
 
-## How was it tested?
+## Confidentiality
 
-<!-- Say exactly what you ran and what you saw. Do not tick a box you did not do. -->
+- [ ] This pull request targets `v2` (not `main`) and I did not copy v2 code, designs or builds anywhere public
+- [ ] Screenshots or recordings below are only for the people reviewing this pull request
+
+## How was this tested?
 
 - [ ] `cargo fmt --all`
 - [ ] `cargo check --locked --all-targets --target x86_64-pc-windows-msvc`
 - [ ] `cargo test --locked --target x86_64-pc-windows-msvc`
 - [ ] Tested by hand on Windows 11 (version/build: ____ )
-- [ ] I could not test on Windows (explain below so a maintainer can)
 
-Manual test notes (see `WINDOWS-TEST-CHECKLIST.md` for areas such as taskbar replacement, startup, keyboard handling, display scaling, media and installation):
+<!-- Say clearly what you could NOT test. -->
 
-## Screenshots or recordings (UI changes)
+## AI assistance and assets
 
-<!-- Only include images of your own work or screenshots of CleanDock itself. -->
+- [ ] No AI tools were used for the code, text or assets
+- [ ] AI tools were used. Tool/model and what for: ____
+- [ ] I read, understood and verified everything I am submitting
+- [ ] Every new or changed asset (file, who made it, where it came from, license): ____
 
-## AI assistance and asset disclosure
+## Safety and privacy
 
-Tools that write code, text or images can be useful, but you stay responsible for everything you submit.
-Please be honest here; using AI is allowed, hiding it is not.
-
-**Code**
-
-- [ ] No AI tool wrote or changed any code in this pull request
-- [ ] AI helped write or change some code
-- [ ] AI wrote most of the code
-
-**Text** (this description, comments, documentation, commit messages)
-
-- [ ] Written by me
-- [ ] AI helped with some text, and I checked and rewrote it
-
-**Images, icons, sounds and other assets**
-
-- [ ] This pull request adds or changes no assets
-- [ ] Made entirely by me
-- [ ] AI generated or edited at least one asset
-- [ ] Taken from another source (list below)
-
-If you ticked anything other than "No AI" or "no assets", fill this in:
-
-- **Tool(s) and model(s) used:**
-- **What they were used for (files, functions or assets):**
-- **For every new or changed asset: file, who made it, where it came from, and its license:**
-
-**Confirmations**
-
-- [ ] I read and understand every change, and I can explain why it is needed and how it works
-- [ ] I verified AI output instead of trusting it (API names, Windows behavior and licenses were checked against real sources)
-- [ ] I did not copy code from another project without a compatible license, and I named the source here if I used any
-- [ ] I did not add logos, icons, screenshots, fonts or artwork that belong to someone else (for example Microsoft or Apple)
-- [ ] I have the right to contribute everything in this pull request
-
-## Safety and privacy checklist
-
-- [ ] The Windows taskbar is still restored on quit, crash and `--restore-taskbar`
-- [ ] No keystrokes, passwords, Wi-Fi keys or other personal data are recorded or stored
-- [ ] No new network connections, telemetry or analytics are added
-- [ ] No secrets, build output, release versions or unrelated changes are included
-
-## Anything reviewers should know?
-
-<!-- Risks, trade-offs, follow-up work, or things you were unsure about. -->
+- [ ] The Windows taskbar still restores on exit, panic and with `--restore-taskbar`
+- [ ] No telemetry, new network destinations or stored credentials were added

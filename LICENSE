@@ -1,36 +1,22 @@
-CleanDock Open Source Code License
+CleanDock v2 - Proprietary License (All Rights Reserved)
 
-Copyright (c) 2026 Aiden Sawyer and CleanDock contributors.
+Copyright (c) 2026 Aiden Sawyer and CleanDock contributors. All rights reserved.
 
-This license applies to the source code of CleanDock.
+This branch (v2) is a closed beta. It is not open source.
 
-Permission is granted to any person to use, copy, modify, and incorporate
-the source code, in whole or in part, for personal or commercial purposes,
-subject to the restrictions below.
+No permission is granted to use, copy, modify, merge, publish, distribute,
+sublicense, sell, mirror or fork this code, its user interface, visual designs,
+images, graphics, branding, trademarks, logos or any other asset, in whole or
+in part, without prior written permission from the copyright holder.
 
-All UI elements, visual designs, images, graphics, branding, trademarks,
-logos, and other assets are excluded from this code license. These assets,
-together with their associated copyrights and other rights, remain the
-property of their respective contributors and the Owner of this repository.
-No rights to copy, reuse, modify, or distribute these assets are granted.
+Access to this branch does not grant any license. Anyone given access
+(for example as an invited tester or contributor) may use it only for the
+purpose they were invited for, and must not share it with others.
 
-Only the following people or entities may fork, duplicate, or redistribute
-this project or its complete distribution:
+Third-party code and components remain subject to their own licenses.
 
-- The Owner of this repository
-- 1chenyip
+The software is provided "as is", without warranty of any kind.
 
-No other person or entity may publish, mirror, sublicense, sell, or otherwise
-redistribute the project or a distribution containing the project's UI or
-assets. This restriction does not limit the rights granted to reuse or
-incorporate CleanDock source code under the first paragraph.
-
-Any third-party code or components included with the project remain subject
-to their own licenses.
-
-THE SOFTWARE AND SOURCE CODE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
-KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN
-NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS BE LIABLE FOR ANY CLAIM,
-DAMAGES, OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR THE USE OF OR OTHER
-DEALINGS WITH THE SOFTWARE.
+NOTE FOR THE MAINTAINER: this is a short placeholder, not legal advice.
+Have it reviewed, or replace it with your own wording, before relying on it.
+The license on the main branch is separate and is not changed by this file.
