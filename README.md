@@ -13,7 +13,7 @@ A customizable desktop dock, searchable application launcher, live window previe
 ![Platform](https://img.shields.io/badge/Platform-Windows%2011-blue)
 ![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange?logo=rust)
 
-[Official website](https://cleandock-web.web.app) · [All releases](https://github.com/CleanDock-Org/CleanDock/releases) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/CleanDock-Org/CleanDock/issues)
+[Official website](https://cleandock.1chenyip.dev) · [All releases](https://github.com/CleanDock-Org/CleanDock/releases) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/CleanDock-Org/CleanDock/issues)
 
 </div>
 
@@ -517,7 +517,7 @@ Use Floating mode, disable the relevant replacement option or restore the origin
 
 ## Privacy and permissions
 
-For the project website, visit [cleandock-web.web.app](https://cleandock-web.web.app).
+For the project website, visit [cleandock.1chenyip.dev](https://cleandock.1chenyip.dev).
 
 CleanDock runs in user space with normal user privileges. It uses native Windows APIs for system integrations, including radio access requested from user actions and best-effort replacement of the visible taskbar. It does not record typed text, passwords or general keyboard input. Windows manages saved Wi-Fi credentials.
 
@@ -556,4 +556,4 @@ git commit -m "Improve CleanDock and update release notes"
 
 **CleanDock — a cleaner Windows desktop.**
 
-[Official website](https://cleandock-web.web.app) · [Download](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/CleanDock-Org/CleanDock)
+[Official website](https://cleandock.1chenyip.dev) · [Download](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/CleanDock-Org/CleanDock)
