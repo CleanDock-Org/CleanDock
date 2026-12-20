@@ -213,7 +213,10 @@ pub struct ExtraDisplay {
 }
 impl Default for ExtraDisplay {
     fn default() -> Self {
-        Self { edge: DockEdge::Bottom, alignment: 0.5 }
+        Self {
+            edge: DockEdge::Bottom,
+            alignment: 0.5,
+        }
     }
 }
 
@@ -662,7 +665,9 @@ fn salvage(user: toml::Table) -> (Settings, Vec<String>) {
 impl Settings {
     pub fn app_rule(&self, path: &Path) -> Option<&AppRule> {
         let key = crate::types::key_of(path);
-        self.app_rules.iter().find(|rule| crate::types::key_of(&rule.app) == key)
+        self.app_rules
+            .iter()
+            .find(|rule| crate::types::key_of(&rule.app) == key)
     }
 
     pub fn app_hidden(&self, path: &Path) -> bool {
@@ -674,15 +679,24 @@ impl Settings {
         // Only local drive paths to explicitly supported image files.
         let text = icon.to_string_lossy();
         let bytes = text.as_bytes();
-        (icon.is_absolute() && bytes.len() >= 3 && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/')
-            && icon.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ico") || ext.eq_ignore_ascii_case("png")))
-            .then_some(icon.as_path())
+        (icon.is_absolute()
+            && bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/')
+            && icon.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("ico") || ext.eq_ignore_ascii_case("png")
+            }))
+        .then_some(icon.as_path())
     }
 
     pub fn extra_placement(&self, device: &str, slot: usize) -> ExtraDisplay {
         if self.remember_display_positions {
-            if let Some(profile) = self.extra_display_profiles.iter().find(|p| p.device.eq_ignore_ascii_case(device)) {
+            if let Some(profile) = self
+                .extra_display_profiles
+                .iter()
+                .find(|p| p.device.eq_ignore_ascii_case(device))
+            {
                 return profile.placement;
             }
         }
@@ -691,8 +705,15 @@ impl Settings {
 
     pub fn set_extra_placement(&mut self, device: &str, slot: usize, placement: ExtraDisplay) {
         if self.remember_display_positions && !device.is_empty() {
-            self.extra_display_profiles.retain(|p| !p.device.eq_ignore_ascii_case(device));
-            self.extra_display_profiles.insert(0, ExtraDisplayProfile { device: device.to_owned(), placement });
+            self.extra_display_profiles
+                .retain(|p| !p.device.eq_ignore_ascii_case(device));
+            self.extra_display_profiles.insert(
+                0,
+                ExtraDisplayProfile {
+                    device: device.to_owned(),
+                    placement,
+                },
+            );
             self.extra_display_profiles.truncate(32);
         } else if let Some(value) = self.extra_displays.get_mut(slot) {
             *value = placement;
@@ -701,21 +722,33 @@ impl Settings {
 
     pub fn normalize_dock_options(&mut self) {
         self.dock_display_count = self.dock_display_count.clamp(1, MAX_DOCK_DISPLAYS);
-        self.preview_delay_ms = self.preview_delay_ms.clamp(*PREVIEW_DELAY_MS.start(), *PREVIEW_DELAY_MS.end());
-        self.recent_document_limit = self.recent_document_limit.clamp(*RECENT_LIMIT.start(), *RECENT_LIMIT.end());
+        self.preview_delay_ms = self
+            .preview_delay_ms
+            .clamp(*PREVIEW_DELAY_MS.start(), *PREVIEW_DELAY_MS.end());
+        self.recent_document_limit = self
+            .recent_document_limit
+            .clamp(*RECENT_LIMIT.start(), *RECENT_LIMIT.end());
         self.launcher_default_filter = self.launcher_default_filter.min(2);
-        self.last_update_check = self.last_update_check.chars().filter(|c| !c.is_control()).take(64).collect();
+        self.last_update_check = self
+            .last_update_check
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect();
         for d in &mut self.extra_displays {
             d.alignment = clamp_finite(d.alignment, &(0.0..=1.0), 0.5);
         }
         let mut displays = std::collections::HashSet::new();
-        self.extra_display_profiles.retain(|p| !p.device.is_empty() && displays.insert(p.device.to_lowercase()));
+        self.extra_display_profiles
+            .retain(|p| !p.device.is_empty() && displays.insert(p.device.to_lowercase()));
         self.extra_display_profiles.truncate(32);
         for profile in &mut self.extra_display_profiles {
-            profile.placement.alignment = clamp_finite(profile.placement.alignment, &(0.0..=1.0), 0.5);
+            profile.placement.alignment =
+                clamp_finite(profile.placement.alignment, &(0.0..=1.0), 0.5);
         }
         let mut seen = std::collections::HashSet::new();
-        self.app_rules.retain(|r| !r.app.as_os_str().is_empty() && seen.insert(crate::types::key_of(&r.app)));
+        self.app_rules
+            .retain(|r| !r.app.as_os_str().is_empty() && seen.insert(crate::types::key_of(&r.app)));
         self.app_rules.truncate(128);
     }
 
@@ -1040,8 +1073,14 @@ mod tests {
     fn extra_display_positions_follow_device_identity() {
         let mut settings = Settings::default();
         settings.remember_display_positions = true;
-        let left = ExtraDisplay { edge: DockEdge::Left, alignment: 0.2 };
-        let right = ExtraDisplay { edge: DockEdge::Right, alignment: 0.8 };
+        let left = ExtraDisplay {
+            edge: DockEdge::Left,
+            alignment: 0.2,
+        };
+        let right = ExtraDisplay {
+            edge: DockEdge::Right,
+            alignment: 0.8,
+        };
         settings.set_extra_placement("display-a", 0, left);
         settings.set_extra_placement("display-b", 1, right);
         assert_eq!(settings.extra_placement("DISPLAY-A", 1), left);
@@ -1053,7 +1092,10 @@ mod tests {
         loaded.set_extra_placement("DISPLAY-A", 0, right);
         assert_eq!(loaded.extra_display_profiles.len(), 2);
         loaded.remember_display_positions = false;
-        assert_eq!(loaded.extra_placement("display-a", 0), loaded.extra_displays[0]);
+        assert_eq!(
+            loaded.extra_placement("display-a", 0),
+            loaded.extra_displays[0]
+        );
     }
 
     #[test]
@@ -1634,8 +1676,15 @@ mod advanced_dock_tests {
         settings.launcher_default_filter = 255;
         settings.extra_displays[0].alignment = f32::NAN;
         settings.app_rules = vec![
-            AppRule { app: PathBuf::from(r"C:\Test.exe"), hidden: true, ..AppRule::default() },
-            AppRule { app: PathBuf::from(r"c:\test.exe"), ..AppRule::default() },
+            AppRule {
+                app: PathBuf::from(r"C:\Test.exe"),
+                hidden: true,
+                ..AppRule::default()
+            },
+            AppRule {
+                app: PathBuf::from(r"c:\test.exe"),
+                ..AppRule::default()
+            },
             AppRule::default(),
         ];
         settings.normalize_dock_options();
@@ -1652,12 +1701,19 @@ mod advanced_dock_tests {
     fn custom_icon_rule_rejects_network_and_non_image_paths() {
         let app = PathBuf::from(r"C:\App.exe");
         let mut settings = Settings::default();
-        settings.app_rules.push(AppRule { app: app.clone(), icon: PathBuf::from(r"\\server\share\app.ico"), ..AppRule::default() });
+        settings.app_rules.push(AppRule {
+            app: app.clone(),
+            icon: PathBuf::from(r"\\server\share\app.ico"),
+            ..AppRule::default()
+        });
         assert!(settings.custom_icon(&app).is_none());
         settings.app_rules[0].icon = PathBuf::from(r"C:\Icons\app.exe");
         assert!(settings.custom_icon(&app).is_none());
         settings.app_rules[0].icon = PathBuf::from(r"C:\Icons\app.png");
-        assert_eq!(settings.custom_icon(&app), Some(settings.app_rules[0].icon.as_path()));
+        assert_eq!(
+            settings.custom_icon(&app),
+            Some(settings.app_rules[0].icon.as_path())
+        );
     }
 
     #[test]
@@ -1666,7 +1722,11 @@ mod advanced_dock_tests {
         settings.dock_display_count = 3;
         settings.extra_displays[1].edge = DockEdge::Left;
         settings.extra_displays[1].alignment = 0.25;
-        settings.app_rules.push(AppRule { app: PathBuf::from(r"C:\App.exe"), accept_files: true, ..AppRule::default() });
+        settings.app_rules.push(AppRule {
+            app: PathBuf::from(r"C:\App.exe"),
+            accept_files: true,
+            ..AppRule::default()
+        });
         let encoded = toml::to_string_pretty(&settings).unwrap();
         let decoded: Settings = toml::from_str(&encoded).unwrap();
         assert_eq!(decoded.extra_displays, settings.extra_displays);

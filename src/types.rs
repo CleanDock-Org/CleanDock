@@ -41,7 +41,8 @@ pub struct AppWindow {
 
 impl AppWindow {
     pub fn same_native_window(&self, other: &Self) -> bool {
-        self.hwnd == other.hwnd && self.owner_pid == other.owner_pid
+        self.hwnd == other.hwnd
+            && self.owner_pid == other.owner_pid
             && self.owner_thread == other.owner_thread
     }
 }
@@ -318,9 +319,15 @@ mod window_identity_tests {
     #[test]
     fn reused_handle_with_different_owner_is_not_the_same_window() {
         let window = AppWindow {
-            hwnd: 100, owner_pid: 1, owner_thread: 2, monitor_handle: 0,
-            current_desktop: true, title: "Window".into(), exe: PathBuf::new(),
-            app_id: None, minimized: false,
+            hwnd: 100,
+            owner_pid: 1,
+            owner_thread: 2,
+            monitor_handle: 0,
+            current_desktop: true,
+            title: "Window".into(),
+            exe: PathBuf::new(),
+            app_id: None,
+            minimized: false,
         };
         let mut replacement = window.clone();
         assert!(window.same_native_window(&replacement));

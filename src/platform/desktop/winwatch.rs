@@ -31,9 +31,16 @@ use windows::{
             Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
             Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST},
         },
-        System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED},
+        System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+            COINIT_MULTITHREADED,
+        },
         System::Threading::*,
-        UI::{Accessibility::*, Shell::{IVirtualDesktopManager, VirtualDesktopManager}, WindowsAndMessaging::*},
+        UI::{
+            Accessibility::*,
+            Shell::{IVirtualDesktopManager, VirtualDesktopManager},
+            WindowsAndMessaging::*,
+        },
     },
 };
 
@@ -104,8 +111,11 @@ pub fn spawn(bus: Sender<Event>) {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
                 let desktops: Option<IVirtualDesktopManager> = if com {
-                    unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER) }.ok()
-                } else { None };
+                    unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER) }
+                        .ok()
+                } else {
+                    None
+                };
                 let snapshot = enumerate(own_pid, desktops);
                 if previous.as_ref() != Some(&snapshot) {
                     previous = Some(snapshot.clone());
@@ -449,7 +459,11 @@ unsafe fn cloak_flags(hwnd: HWND) -> u32 {
     );
 
     // Do not reject a window solely because DWM querying failed.
-    if result.is_ok() { cloaked } else { 0 }
+    if result.is_ok() {
+        cloaked
+    } else {
+        0
+    }
 }
 
 // ============================================================
@@ -553,7 +567,10 @@ unsafe extern "system" fn enum_window_callback(hwnd: HWND, parameter: LPARAM) ->
 
     // Query only shell-cloaked candidates, avoiding a COM call for ordinary windows.
     let other_desktop = cloak_flags(hwnd) == 2
-        && context.desktops.as_ref().and_then(|manager| manager.IsWindowOnCurrentVirtualDesktop(hwnd).ok())
+        && context
+            .desktops
+            .as_ref()
+            .and_then(|manager| manager.IsWindowOnCurrentVirtualDesktop(hwnd).ok())
             .is_some_and(|current| !current.as_bool());
     if !should_include_window(hwnd, other_desktop) {
         return BOOL(1);

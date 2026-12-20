@@ -188,9 +188,9 @@ impl Mon {
         // Windows rearranges displays. A generic or missing ID falls back to GDI.
         let mut display = DISPLAY_DEVICEW::default();
         display.cb = size_of::<DISPLAY_DEVICEW>() as u32;
-        let found = include_identity && unsafe {
-            EnumDisplayDevicesW(PCWSTR(info.szDevice.as_ptr()), 0, &mut display, 1)
-        }.as_bool();
+        let found = include_identity
+            && unsafe { EnumDisplayDevicesW(PCWSTR(info.szDevice.as_ptr()), 0, &mut display, 1) }
+                .as_bool();
         Some(Self {
             work: info.monitorInfo.rcWork,
             full: info.monitorInfo.rcMonitor,
@@ -199,7 +199,11 @@ impl Mon {
             dpi,
             device: info.szDevice,
             interface_id: if found { display.DeviceID } else { [0; 128] },
-            friendly: if found { display.DeviceString } else { [0; 128] },
+            friendly: if found {
+                display.DeviceString
+            } else {
+                [0; 128]
+            },
         })
     }
 
@@ -229,13 +233,15 @@ impl Mon {
     }
 
     pub fn primary_monitor() -> Option<Self> {
-        Self::from_handle(unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTONEAREST) })
-            .filter(|m| m.primary)
-            .or_else(|| {
-                Self::from_handle(unsafe {
-                    MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY)
-                })
+        Self::from_handle(unsafe {
+            MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTONEAREST)
+        })
+        .filter(|m| m.primary)
+        .or_else(|| {
+            Self::from_handle(unsafe {
+                MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY)
             })
+        })
     }
 
     /// GDI device name, e.g. `\\.\DISPLAY1`. Stable across resolution changes.
@@ -250,8 +256,16 @@ impl Mon {
     }
 
     pub fn identity(&self) -> String {
-        let n = self.interface_id.iter().position(|&c| c == 0).unwrap_or(self.interface_id.len());
-        if n == 0 { self.name() } else { String::from_utf16_lossy(&self.interface_id[..n]) }
+        let n = self
+            .interface_id
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(self.interface_id.len());
+        if n == 0 {
+            self.name()
+        } else {
+            String::from_utf16_lossy(&self.interface_id[..n])
+        }
     }
 
     /// Legacy profiles used GDI names rather than monitor interface IDs.
@@ -260,15 +274,26 @@ impl Mon {
     }
 
     pub fn label(&self) -> String {
-        let n = self.friendly.iter().position(|&c| c == 0).unwrap_or(self.friendly.len());
+        let n = self
+            .friendly
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(self.friendly.len());
         let name = String::from_utf16_lossy(&self.friendly[..n]);
-        if name.trim().is_empty() { self.name() } else { format!("{} · {}", name, self.name().trim_start_matches(r"\\.\")) }
+        if name.trim().is_empty() {
+            self.name()
+        } else {
+            format!("{} · {}", name, self.name().trim_start_matches(r"\\.\"))
+        }
     }
 
     /// Work-area changes alone do not invalidate topology (our AppBar can cause them).
     pub fn same_topology(&self, other: &Self) -> bool {
-        self.handle == other.handle && self.full == other.full && self.dpi == other.dpi
-            && self.primary == other.primary && self.identity() == other.identity()
+        self.handle == other.handle
+            && self.full == other.full
+            && self.dpi == other.dpi
+            && self.primary == other.primary
+            && self.identity() == other.identity()
     }
 
     /// DPI scale factor (1.0 = 100 %, 1.5 = 150 %, …).

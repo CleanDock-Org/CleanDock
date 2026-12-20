@@ -108,7 +108,10 @@ pub fn hide() -> Result<()> {
         recover()?;
     }
     let orig = get_state()?;
-    ensure!(orig & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP) == 0, "Unexpected Windows taskbar state; replacement was not enabled");
+    ensure!(
+        orig & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP) == 0,
+        "Unexpected Windows taskbar state; replacement was not enabled"
+    );
     fs::create_dir_all(crate::settings::dir())?;
     let mut f = fs::OpenOptions::new()
         .write(true)

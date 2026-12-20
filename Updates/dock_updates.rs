@@ -59,7 +59,9 @@ impl DockApp {
         });
     }
     pub(super) fn retry_update(&mut self) {
-        if self.safe_mode || !matches!(self.update, UpdateStatus::Failed(_)) { return; }
+        if self.safe_mode || !matches!(self.update, UpdateStatus::Failed(_)) {
+            return;
+        }
         if let Some(release) = self.retry_release.clone() {
             // Reuse the same verified-download pipeline. No cached executable
             // is launched and the release/channel checks still run.
@@ -81,7 +83,10 @@ impl DockApp {
             return;
         }
         if self.update_at.elapsed() >= Duration::from_secs(2 * 60) {
-            if !self.update.busy() && !matches!(self.update, UpdateStatus::Available(_)) && self.retry_release.is_none() {
+            if !self.update.busy()
+                && !matches!(self.update, UpdateStatus::Available(_))
+                && self.retry_release.is_none()
+            {
                 self.check_updates();
             }
             self.update_at = Instant::now();

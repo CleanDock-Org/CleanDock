@@ -62,7 +62,8 @@ pub fn window_matches(window: &crate::types::AppWindow) -> bool {
     unsafe {
         let mut owner = 0;
         IsWindow(hwnd).as_bool()
-            && window.owner_pid != 0 && window.owner_thread != 0
+            && window.owner_pid != 0
+            && window.owner_thread != 0
             && GetWindowThreadProcessId(hwnd, Some(&mut owner)) == window.owner_thread
             && owner == window.owner_pid
             && super::winwatch::window_title(hwnd).as_deref() == Some(window.title.as_str())
@@ -70,13 +71,25 @@ pub fn window_matches(window: &crate::types::AppWindow) -> bool {
 }
 
 pub fn activate_window(window: &crate::types::AppWindow) {
-    if window_matches(window) { activate(window.hwnd); } else { super::winwatch::refresh(); }
+    if window_matches(window) {
+        activate(window.hwnd);
+    } else {
+        super::winwatch::refresh();
+    }
 }
 pub fn minimize_window(window: &crate::types::AppWindow) {
-    if window_matches(window) { minimize(window.hwnd); } else { super::winwatch::refresh(); }
+    if window_matches(window) {
+        minimize(window.hwnd);
+    } else {
+        super::winwatch::refresh();
+    }
 }
 pub fn close_window(window: &crate::types::AppWindow) {
-    if window_matches(window) { close(window.hwnd); } else { super::winwatch::refresh(); }
+    if window_matches(window) {
+        close(window.hwnd);
+    } else {
+        super::winwatch::refresh();
+    }
 }
 
 pub fn activate(hwnd: isize) {

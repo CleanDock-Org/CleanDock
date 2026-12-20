@@ -430,7 +430,8 @@ pub fn owned_viewport(title: &str) -> Option<HWND> {
     unsafe {
         let hwnd = FindWindowW(None, PCWSTR(title.as_ptr())).ok()?;
         let mut pid = 0;
-        if hwnd.0.is_null() || GetWindowThreadProcessId(hwnd, Some(&mut pid)) == 0
+        if hwnd.0.is_null()
+            || GetWindowThreadProcessId(hwnd, Some(&mut pid)) == 0
             || pid != std::process::id()
         {
             return None;
@@ -445,5 +446,11 @@ pub fn place_if_changed(hwnd: HWND, desired: RECT) {
     if unsafe { GetWindowRect(hwnd, &mut current) }.is_ok() && current == desired {
         return;
     }
-    let _ = place(hwnd, desired.left, desired.top, desired.right - desired.left, desired.bottom - desired.top);
+    let _ = place(
+        hwnd,
+        desired.left,
+        desired.top,
+        desired.right - desired.left,
+        desired.bottom - desired.top,
+    );
 }

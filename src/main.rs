@@ -118,7 +118,11 @@ fn main() -> anyhow::Result<()> {
     let recovery = if deferred_recovery {
         Ok(())
     } else {
-        platform::taskbar::restore_with_retry(if platform::taskbar::recovery_pending() { 3 } else { 1 })
+        platform::taskbar::restore_with_retry(if platform::taskbar::recovery_pending() {
+            3
+        } else {
+            1
+        })
     }; // undo previous crash
     if let Err(e) = &recovery {
         tracing::warn!("Taskbar recovery incomplete: {e}");

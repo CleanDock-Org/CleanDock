@@ -395,7 +395,9 @@ unsafe fn paint(hwnd: HWND, state: &State) {
                 let close_hot = state.hovered.get() == Some(close_hit);
                 let minimize_hit = Hit::Minimize(window.hwnd);
                 let minimize_hot = state.hovered.get() == Some(minimize_hit);
-                let hot = state.hovered.get() == Some(Hit::Window(window.hwnd)) || close_hot || minimize_hot;
+                let hot = state.hovered.get() == Some(Hit::Window(window.hwnd))
+                    || close_hot
+                    || minimize_hot;
                 rounded_card(
                     dc,
                     r,
@@ -413,7 +415,13 @@ unsafe fn paint(hwnd: HWND, state: &State) {
                 if close_hot {
                     fill(dc, inset(c.layout.close_buttons[i], 4), color(190, 53, 62));
                 }
-                text(dc, "×", c.layout.close_buttons[i], if close_hot { color(255, 255, 255) } else { fg }, DT_CENTER);
+                text(
+                    dc,
+                    "×",
+                    c.layout.close_buttons[i],
+                    if close_hot { color(255, 255, 255) } else { fg },
+                    DT_CENTER,
+                );
                 if minimize_hot {
                     fill(dc, inset(c.layout.minimize_buttons[i], 4), hover);
                 }
@@ -421,7 +429,11 @@ unsafe fn paint(hwnd: HWND, state: &State) {
                 if !c.available.get(i).copied().unwrap_or(false) {
                     text(
                         dc,
-                        if window.current_desktop { "Preview unavailable" } else { "On another virtual desktop" },
+                        if window.current_desktop {
+                            "Preview unavailable"
+                        } else {
+                            "On another virtual desktop"
+                        },
                         inset(c.layout.images[i], 4),
                         subtle,
                         DT_CENTER,
@@ -507,7 +519,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     let window = match selected {
                         Some(Hit::Close(target) | Hit::Minimize(target) | Hit::Window(target)) => {
                             state.content.try_borrow().ok().and_then(|content| {
-                                content.as_ref().and_then(|c| c.visible().iter().find(|w| w.hwnd == target).cloned())
+                                content.as_ref().and_then(|c| {
+                                    c.visible().iter().find(|w| w.hwnd == target).cloned()
+                                })
                             })
                         }
                         _ => None,
@@ -517,19 +531,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             // Normal WM_CLOSE: the application can prompt to
                             // save changes. Never kill the process or activate
                             // the window as a side effect of the close click.
-                            if let Some(window) = window.as_ref() { super::shell::close_window(window); }
+                            if let Some(window) = window.as_ref() {
+                                super::shell::close_window(window);
+                            }
                             // Keep the other previews open; the existing
                             // window snapshot refresh removes the closed card.
                         }
                         Some(Hit::Minimize(_)) => {
-                            if let Some(window) = window.as_ref() { super::shell::minimize_window(window); }
+                            if let Some(window) = window.as_ref() {
+                                super::shell::minimize_window(window);
+                            }
                         }
                         Some(Hit::Window(_)) => {
                             state.event.set(selected);
                             // Activate on the actual click, retaining foreground
                             // activation permission from Windows.
                             let _ = ShowWindow(hwnd, SW_HIDE);
-                            if let Some(window) = window.as_ref() { super::shell::activate_window(window); }
+                            if let Some(window) = window.as_ref() {
+                                super::shell::activate_window(window);
+                            }
                         }
                         Some(Hit::Previous | Hit::Next) => state.event.set(selected),
                         None => {}
@@ -712,7 +732,11 @@ impl Preview {
         }
         let mut available = Vec::with_capacity(count);
         for (i, window) in windows[start..start + count].iter().enumerate() {
-            let thumb = if window.current_desktop && super::shell::window_matches(window) { Thumbnail::new(self.hwnd, window.hwnd, layout.images[i]) } else { None };
+            let thumb = if window.current_desktop && super::shell::window_matches(window) {
+                Thumbnail::new(self.hwnd, window.hwnd, layout.images[i])
+            } else {
+                None
+            };
             available.push(thumb.is_some());
             if let Some(thumb) = thumb {
                 self.thumbnails.push(thumb);
@@ -920,11 +944,9 @@ impl Preview {
         {
             self.pending = Some((target.key.to_owned(), now));
         }
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|(_, started)| now.duration_since(*started) >= Duration::from_millis(u64::from(hover_delay_ms)))
-        {
+        if self.pending.as_ref().is_some_and(|(_, started)| {
+            now.duration_since(*started) >= Duration::from_millis(u64::from(hover_delay_ms))
+        }) {
             let opened = Layout::for_edge(
                 bounds,
                 target.anchor,
@@ -998,8 +1020,8 @@ mod tests {
         let windows = (1..=11)
             .map(|n| AppWindow {
                 hwnd: n,
-                    owner_pid: 1,
-                    owner_thread: 1,
+                owner_pid: 1,
+                owner_thread: 1,
                 monitor_handle: 0,
                 current_desktop: true,
                 title: format!("Window {n}"),
@@ -1042,8 +1064,8 @@ mod tests {
             .into_iter()
             .map(|hwnd| AppWindow {
                 hwnd,
-                    owner_pid: 1,
-                    owner_thread: 1,
+                owner_pid: 1,
+                owner_thread: 1,
                 monitor_handle: 0,
                 current_desktop: true,
                 title: format!("Window {hwnd}"),
@@ -1079,8 +1101,8 @@ mod tests {
             .into_iter()
             .map(|hwnd| AppWindow {
                 hwnd,
-                    owner_pid: 1,
-                    owner_thread: 1,
+                owner_pid: 1,
+                owner_thread: 1,
                 monitor_handle: 0,
                 current_desktop: true,
                 title: format!("Window {hwnd}"),
@@ -1126,8 +1148,8 @@ mod tests {
                     hwnd,
                     owner_pid: 1,
                     owner_thread: 1,
-                monitor_handle: 0,
-                current_desktop: true,
+                    monitor_handle: 0,
+                    current_desktop: true,
                     title: format!("Window {hwnd}"),
                     exe: "test.exe".into(),
                     app_id: None,
@@ -1155,7 +1177,10 @@ mod tests {
                     assert!(close.bottom <= image.top);
                     assert!(close.right <= card.right);
                     assert_eq!(content.hit(center(close)), Some(Hit::Close(window.hwnd)));
-                    assert_eq!(content.hit(center(content.layout.minimize_buttons[i])), Some(Hit::Minimize(window.hwnd)));
+                    assert_eq!(
+                        content.hit(center(content.layout.minimize_buttons[i])),
+                        Some(Hit::Minimize(window.hwnd))
+                    );
                     assert_eq!(content.hit(center(title)), Some(Hit::Window(window.hwnd)));
                     assert_eq!(content.hit(center(image)), Some(Hit::Window(window.hwnd)));
                 }
