@@ -2,8 +2,8 @@ name: Sync main into v2
 
 # After the "Windows checks" workflow succeeds on a push to main, merge that exact
 # commit into v2 so v2 stays up to date. This only ever changes v2; main is never touched.
-# v2 keeps its own README.md, LICENSE and CONTRIBUTING.md: whatever main does to those
-# three files is ignored. If any other file conflicts, the job fails and v2 is left
+# v2 keeps its own README.md, LICENSE, CONTRIBUTING.md and PR template: whatever main does to those
+# four files is ignored. If any other file conflicts, the job fails and v2 is left
 # unchanged, so resolve it by hand.
 on:
   workflow_run:
@@ -48,11 +48,11 @@ jobs:
             exit 0
           fi
           # Keep v2's own versions of these files, even where main changed them or they conflict.
-          for f in README.md LICENSE CONTRIBUTING.md; do
+          for f in README.md LICENSE CONTRIBUTING.md .github/PULL_REQUEST_TEMPLATE.md; do
             git checkout HEAD -- "$f"
           done
           if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
-            echo "::error::Unresolved merge conflicts in files other than README/LICENSE/CONTRIBUTING:"
+            echo "::error::Unresolved merge conflicts in files other than the v2-owned docs:"
             git diff --name-only --diff-filter=U
             git merge --abort
             exit 1
