@@ -1,0 +1,61 @@
+name: Sync main into v2
+
+# After the "Windows checks" workflow succeeds on a push to main, merge that exact
+# commit into v2 so v2 stays up to date. This only ever changes v2; main is never touched.
+# v2 keeps its own README.md, LICENSE, CONTRIBUTING.md and PR template: whatever main does to those
+# four files is ignored. If any other file conflicts, the job fails and v2 is left
+# unchanged, so resolve it by hand.
+on:
+  workflow_run:
+    workflows: ["Windows checks"]
+    types: [completed]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-v2
+  cancel-in-progress: false
+
+jobs:
+  merge-main-into-v2:
+    # Only for successful runs triggered by a push to main in this repository.
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out v2
+        uses: actions/checkout@v4
+        with:
+          ref: v2
+          fetch-depth: 0
+
+      - name: Merge the tested main commit into v2
+        env:
+          MAIN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          # Merge the commit that passed the checks, not whatever main has become since.
+          git merge --no-commit --no-ff "$MAIN_SHA" || true
+          if [ ! -f .git/MERGE_HEAD ]; then
+            echo "v2 already contains $MAIN_SHA; nothing to merge."
+            exit 0
+          fi
+          # Keep v2's own versions of these files, even where main changed them or they conflict.
+          for f in README.md LICENSE CONTRIBUTING.md .github/PULL_REQUEST_TEMPLATE.md; do
+            git checkout HEAD -- "$f"
+          done
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "::error::Unresolved merge conflicts in files other than the v2-owned docs:"
+            git diff --name-only --diff-filter=U
+            git merge --abort
+            exit 1
+          fi
+          git commit -m "Merge main into v2 (${MAIN_SHA::7})"
+          git push origin HEAD:v2
