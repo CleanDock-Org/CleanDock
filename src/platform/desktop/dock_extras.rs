@@ -156,7 +156,6 @@ pub fn spawn(ctx: eframe::egui::Context) -> (Sender<Command>, Receiver<Update>) 
     (tx, updates)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

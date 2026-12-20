@@ -12,11 +12,7 @@ use std::process::Command;
 
 use windows::{
     core::{w, PCWSTR},
-    Win32::{
-        Foundation::ERROR_SUCCESS,
-        System::Registry::*,
-        UI::Input::KeyboardAndMouse::*,
-    },
+    Win32::{Foundation::ERROR_SUCCESS, System::Registry::*, UI::Input::KeyboardAndMouse::*},
 };
 
 // First Windows 11 build. Widgets (and Win+W opening it) doesn't exist before.
