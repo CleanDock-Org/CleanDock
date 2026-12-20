@@ -1,0 +1,48 @@
+name: Design or UI feedback
+description: Suggest changes to the look, layout, wording or accessibility
+title: "[Design]: "
+labels: [design]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search [existing issues](https://github.com/CleanDock-Team/CleanDock/issues) first.
+        Do not paste passwords, Wi-Fi keys, tokens or personal files. Remove personal paths and
+        network names from logs and screenshots. For security problems, do **not** open a public
+        issue; use the security link on the issue chooser page.
+  - type: textarea
+    id: where
+    attributes:
+      label: Which screen or part of the dock?
+    validations:
+      required: true
+  - type: textarea
+    id: feedback
+    attributes:
+      label: What should change and why?
+      description: Mention theme (light or dark), display scaling and accessibility needs if relevant.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        Please do not attach images, icons or mockups copied from other products or apps.
+        Only share your own work, or work you have the right to share, and say where it comes from.
+  - type: textarea
+    id: assets
+    attributes:
+      label: Source of any images or mockups you attach
+      description: Written by you, or from another source and its license. Write "none" if you attach nothing.
+    validations:
+      required: true
+  - type: dropdown
+    id: ai_used
+    attributes:
+      label: Did you use an AI tool to write this issue?
+      description: It is fine to use tools, but describe the problem in your own words and verify anything a tool told you.
+      options:
+        - "No"
+        - "Yes, for grammar or translation only"
+        - "Yes, for part of the text (I checked it)"
+    validations:
+      required: true

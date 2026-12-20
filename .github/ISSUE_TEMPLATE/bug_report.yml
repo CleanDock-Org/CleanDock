@@ -1,0 +1,82 @@
+name: Bug report
+description: Something in CleanDock does not work as expected
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search [existing issues](https://github.com/CleanDock-Team/CleanDock/issues) first.
+        Do not paste passwords, Wi-Fi keys, tokens or personal files. Remove personal paths and
+        network names from logs and screenshots. For security problems, do **not** open a public
+        issue; use the security link on the issue chooser page.
+  - type: input
+    id: version
+    attributes:
+      label: CleanDock version
+      description: Shown in CleanDock Settings, on the Updates and About pages.
+      placeholder: "e.g. 0.5.22"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      description: "Press Win + R, type `winver` and copy the version and build."
+      placeholder: "e.g. Windows 11 24H2 (build 26100)"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Taskbar mode
+      options:
+        - Floating (alongside the Windows taskbar)
+        - Replacement (Windows taskbar hidden)
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: safe
+    attributes:
+      label: Does it also happen in Floating mode?
+      options:
+        - "Yes"
+        - "No"
+        - "Not tested"
+    validations:
+      required: true
+  - type: textarea
+    id: diag
+    attributes:
+      label: Diagnostics and screenshots
+      description: In CleanDock Settings, About, you can review and copy a diagnostic report. Review it before pasting.
+      render: text
+  - type: dropdown
+    id: ai_used
+    attributes:
+      label: Did you use an AI tool to write this issue?
+      description: It is fine to use tools, but describe the problem in your own words and verify anything a tool told you.
+      options:
+        - "No"
+        - "Yes, for grammar or translation only"
+        - "Yes, for part of the text (I checked it)"
+    validations:
+      required: true
