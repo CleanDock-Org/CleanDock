@@ -112,7 +112,7 @@ const fn valid_repo_part(b: &[u8], start: usize, end: usize) -> bool {
 }
 
 #[allow(dead_code)]
-const fn is_valid_repo(repo: &str) -> bool {
+pub(crate) const fn is_valid_repo(repo: &str) -> bool {
     let b = repo.as_bytes();
     let mut slash = 0;
     let mut slashes = 0;

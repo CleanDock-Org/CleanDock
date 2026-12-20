@@ -6,14 +6,19 @@ mod app;
 mod bus;
 mod controls;
 mod dock_features;
-mod file_search;
 mod geometry;
 mod platform;
+mod search_ranking;
 mod settings;
+#[path = "ui/settings_catalog.rs"]
+mod settings_catalog;
+mod shortcuts;
 mod startup_health;
 mod taskbar_visibility_state;
 mod types;
+#[path = "../Updates/update_state.rs"]
 mod update_state;
+#[path = "../Updates/updater.rs"]
 mod updater;
 mod win_key_state;
 
@@ -211,6 +216,7 @@ fn main() -> anyhow::Result<()> {
     platform::net::spawn(tx.clone());
     let theme_watcher = platform::theme::spawn(tx.clone());
     platform::clickaway::spawn(tx.clone());
+    platform::win_key::set_shortcuts(settings.shortcuts);
     platform::win_key::spawn(tx.clone());
     let audio_tx = platform::audio::spawn(tx.clone());
     let radio_tx = platform::radios::spawn(tx.clone());
@@ -221,8 +227,9 @@ fn main() -> anyhow::Result<()> {
     let launcher_tx = platform::launcher::spawn(tx.clone());
     let file_search_tx = platform::file_search::spawn(tx.clone());
 
+    // Open the dock promptly. Replacement and Floating recovery are retried
+    // by the existing UI recovery paths once Explorer is available.
     if logon_start {
-        platform::autostart::wait_for_explorer();
         if deferred_recovery && platform::taskbar::shell_handle().is_some() {
             if let Err(e) = platform::taskbar::recover() {
                 safe_mode = true;

@@ -295,3 +295,21 @@ mod tests {
         assert_eq!(quick_result("cmd /c dir"), None);
     }
 }
+
+/// Display grouped application windows separately from notification counts.
+pub fn window_group_label(count: usize) -> Option<String> {
+    match count {
+        0 | 1 => None,
+        2..=99 => Some(count.to_string()),
+        _ => Some("99+".into()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn window_group_count_is_bounded_and_only_for_multiple_windows() {
+    assert_eq!(window_group_label(0), None);
+    assert_eq!(window_group_label(1), None);
+    assert_eq!(window_group_label(2).as_deref(), Some("2"));
+    assert_eq!(window_group_label(1000).as_deref(), Some("99+"));
+}

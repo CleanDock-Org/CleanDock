@@ -13,7 +13,7 @@ contradict it here; update `AGENTS.md` instead.
   Only use sources you actually opened; do not cite pages from memory.
 - **Do not fabricate.** No invented APIs, settings, versions, URLs or test results. Read the file first.
 - **No copyrighted assets.** Do not create or import Microsoft/Apple logos, icons, screenshots or
-  third-party artwork. Use only the project's own files in `installer/` and `docs/`.
+  third-party artwork. Use only the project's own files in `Icons/` and `docs/`.
 - **License:** the project uses a custom "CleanDock Open Source Code License" (code reusable, UI/assets excluded, redistribution restricted). It is not MIT/Apache. Re-read `LICENSE` and see `AGENTS.md` section 2; never add other license headers or reuse assets.
 - **Environment:** CleanDock builds and runs only on Windows 11. In a Linux/cloud sandbox you can read,
   edit and review, but you cannot compile or run it. Say so instead of implying it was tested.

@@ -1,8 +1,16 @@
 [package]
 name = "cleandock"
-version = "0.5.22"
+version = "0.5.24"
 edition = "2021"
 default-run = "cleandock"
+
+[[bin]]
+name = "downloader"
+path = "Updates/downloader.rs"
+
+[[bin]]
+name = "web_installer"
+path = "Updates/web_installer.rs"
 
 [dependencies]
 anyhow = "1"

@@ -67,10 +67,10 @@ pub enum Event {
     },
     BatteryHealth(Option<u8>),
     ClickAway,
-    WindowsKeyTap,
+    Shortcut(crate::shortcuts::ShortcutAction),
     WindowsKeyError(String),
     UpdateStatus(crate::update_state::Status),
-    TaskbarConflicts(Vec<&'static str>),
+    TaskbarConflicts(crate::platform::compatibility::Report),
 }
 
 // ───────────────────────────── event classification ─────────────────────────────
@@ -95,7 +95,7 @@ pub enum EventKind {
     Icon,
     BatteryHealth,
     ClickAway,
-    WindowsKeyTap,
+    Shortcut,
     WindowsKeyError,
     UpdateStatus,
     TaskbarConflicts,
@@ -156,7 +156,7 @@ impl Event {
             Event::Icon { .. } => EventKind::Icon,
             Event::BatteryHealth(_) => EventKind::BatteryHealth,
             Event::ClickAway => EventKind::ClickAway,
-            Event::WindowsKeyTap => EventKind::WindowsKeyTap,
+            Event::Shortcut(_) => EventKind::Shortcut,
             Event::WindowsKeyError(_) => EventKind::WindowsKeyError,
             Event::UpdateStatus(_) => EventKind::UpdateStatus,
             Event::TaskbarConflicts(_) => EventKind::TaskbarConflicts,

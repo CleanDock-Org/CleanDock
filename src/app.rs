@@ -1,4 +1,4 @@
-//! The dock UI: model reconciliation, macOS-style magnification, springs, bounce, drag-reorder, Quick Settings.
+//! The dock UI: model reconciliation, macOS-inspired magnification, springs, bounce, drag-reorder, Quick Settings.
 use crate::{
     bus::{Bus, Event},
     controls::{self, Command as Control, Page, PanelInput},
@@ -14,8 +14,10 @@ use crate::{
     settings::{DockEdge, DockStyle, Mode, PinnedApp, Settings, Theme},
     types::*,
     update_state::{Status as UpdateStatus, REPO},
-    updater,
 };
+#[path = "../Updates/dock_updates.rs"]
+mod dock_updates;
+
 use eframe::egui::{epaint::PathShape, *};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
@@ -305,6 +307,7 @@ pub struct DockApp {
     notice: Option<(String, Instant)>,
     brightness_at: Instant,
     startup: bool,
+    startup_change: Option<mpsc::Receiver<Result<(), String>>>,
     save_at: Option<Instant>,
     shell_handle: Option<isize>,
     appbar_monitor: Option<(i32, i32, i32, i32)>,
@@ -333,6 +336,7 @@ pub struct DockApp {
     spring_hover: Option<(String, Instant, bool)>,
     badge_history: Vec<controls::NotificationActivity>,
     last_badges: HashMap<String, (usize, bool)>,
+    frame_badges: HashMap<String, platform::notifications::Badge>,
     monitors: Vec<platform::monitors::Mon>,
     monitors_at: Instant,
     native_widgets: bool,
@@ -504,6 +508,7 @@ impl DockApp {
             notice: None,
             brightness_at: Instant::now(),
             startup: platform::autostart::is_enabled(),
+            startup_change: None,
             save_at: None,
             shell_handle: platform::taskbar::shell_handle(),
             appbar_monitor: None,
@@ -534,6 +539,7 @@ impl DockApp {
             spring_hover: None,
             badge_history: vec![],
             last_badges: HashMap::new(),
+            frame_badges: HashMap::new(),
             monitors: platform::monitors::list(),
             monitors_at: Instant::now(),
             native_widgets: platform::widgets::enabled(),
@@ -541,26 +547,24 @@ impl DockApp {
         this.refresh_monitor_selection();
         this.inspect_pins();
         this.rebuild(); // pinned icons exist even before window enumeration publishes
-        this.refresh_launcher(); // catalogue and icons are loaded off the first menu interaction
+        platform::win_key::set_shortcuts(this.settings.shortcuts);
         this.sync_replacement_controls();
         if this.settings.auto_check_updates && !REPO.is_empty() {
             this.check_updates();
         }
-        this.start_update_timer();
         Ok(this)
     }
 
     // ----- model -----
     fn desired(&mut self) -> Vec<ItemData> {
         let mut groups: HashMap<String, Vec<AppWindow>> = HashMap::new();
+        let mut ordered: HashSet<String> = self.order.iter().cloned().collect();
         for w in &self.snapshot.windows {
-            groups.entry(key_of(&w.exe)).or_default().push(w.clone());
-        }
-        for w in &self.snapshot.windows {
-            let k = key_of(&w.exe);
-            if !self.order.contains(&k) {
-                self.order.push(k);
+            let key = key_of(&w.exe);
+            if ordered.insert(key.clone()) {
+                self.order.push(key.clone());
             }
+            groups.entry(key).or_default().push(w.clone());
         }
         let pinned_keys: HashSet<String> = self
             .settings
@@ -860,8 +864,8 @@ impl DockApp {
                 }
                 Ok(Event::BatteryHealth(h)) => self.battery_health = h,
                 Ok(Event::ClickAway) => self.close_panel(),
-                Ok(Event::WindowsKeyTap) => {
-                    if self.settings.windows_key_enabled() {
+                Ok(Event::Shortcut(crate::shortcuts::ShortcutAction::Launcher)) => {
+                    if self.settings.shortcuts.enabled && !self.safe_mode {
                         let opening = !self.quick_open || self.page != Page::Launcher;
                         if opening {
                             self.launcher_previous_foreground = appearance::foreground_window();
@@ -878,6 +882,11 @@ impl DockApp {
                             }
                             appearance::keep_topmost(self.hwnd);
                         }
+                    }
+                }
+                Ok(Event::Shortcut(action)) => {
+                    if self.settings.shortcuts.enabled && !self.safe_mode {
+                        self.media_shortcut(action);
                     }
                 }
                 Ok(Event::WindowsKeyError(message)) => {
@@ -922,7 +931,9 @@ impl DockApp {
                 Err(_) => break,
             }
         }
-        if let Some(snapshot) = latest_snapshot {
+        if let Some(snapshot) =
+            latest_snapshot.filter(|next| next.as_ref() != self.snapshot.as_ref())
+        {
             let mut changed = self.snapshot.windows != snapshot.windows;
             if self.settings.show_recent_apps && self.snapshot.foreground != snapshot.foreground {
                 if let Some(w) = snapshot
@@ -1407,7 +1418,7 @@ impl DockApp {
             Page::Preferences => controls::SETTINGS_HEIGHT,
             Page::Launcher => controls::LAUNCHER_HEIGHT,
             Page::Notifications => controls::notification_height(
-                self.notification_badges().len(),
+                self.frame_badges.len(),
                 controls::notification_group_count(&self.badge_history),
                 self.settings.update_notifications
                     && !self.safe_mode
@@ -1726,7 +1737,7 @@ impl DockApp {
         }
 
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        let badges = self.notification_badges();
+        let badges = &self.frame_badges;
         let mut tooltip: Option<(Rect, String)> = None;
         for (i, (it, l)) in self.items.iter().zip(&lay.items).enumerate() {
             if l.rect.width() < 2.0 {
@@ -1904,6 +1915,21 @@ impl DockApp {
                     tooltip = Some((l.rect, detail));
                 }
             }
+            if let Some(label) = crate::dock_features::window_group_label(it.windows.len())
+                .filter(|_| it.alive && !dragging_me)
+            {
+                let height = (rect.height() * 0.32).clamp(12.0, 17.0).min(rect.height());
+                let width = (height + label.len().saturating_sub(1) as f32 * 5.0).min(rect.width());
+                let group = Rect::from_min_size(rect.left_top(), vec2(width, height));
+                p.rect_filled(group, height / 2.0, Color32::from_rgb(38, 80, 138));
+                p.text(
+                    group.center(),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional((height * 0.68).min(11.0)),
+                    Color32::WHITE,
+                );
+            }
             if !it.windows.is_empty() && !dragging_me {
                 let fg_win = it
                     .windows
@@ -1960,6 +1986,17 @@ impl DockApp {
                 Id::new(("item", &it.key)),
                 Sense::click_and_drag(),
             );
+            r.widget_info(|| {
+                WidgetInfo::labeled(
+                    WidgetType::Button,
+                    true,
+                    if it.windows.len() > 1 {
+                        format!("{} · {} windows", it.name, it.windows.len())
+                    } else {
+                        it.name.clone()
+                    },
+                )
+            });
             if r.hovered()
                 && self.dragging.is_none()
                 && self.settings.show_tooltips
@@ -2701,7 +2738,7 @@ impl DockApp {
                 &mut commands,
             ),
             Page::Notifications => {
-                let badges = self.notification_badges();
+                let badges = &self.frame_badges;
                 let rows: Vec<_> = self
                     .items
                     .iter()
@@ -3058,6 +3095,29 @@ impl DockApp {
             appearance::restore_foreground(self.hwnd, previous);
         }
     }
+    fn media_shortcut(&mut self, shortcut: crate::shortcuts::ShortcutAction) {
+        use crate::shortcuts::ShortcutAction;
+        use platform::media::{Action, Command};
+        // A media command targets only the session shown in the dock, never
+        // another application if that session disappears.
+        let Some(media) = self.media.as_ref() else {
+            return;
+        };
+        let action = match shortcut {
+            ShortcutAction::PlayPause if media.can_play_pause => Action::Toggle,
+            ShortcutAction::Next if media.can_next => Action::Next,
+            ShortcutAction::Previous if media.can_previous => Action::Previous,
+            _ => return,
+        };
+        let command = Command {
+            source_id: media.source_id.clone(),
+            action,
+        };
+        if self.media_tx.send(command).is_err() {
+            self.notify("Media controls unavailable. Restart CleanDock and try again.".into());
+        }
+    }
+
     fn toggle_launcher(&mut self) {
         if self.quick_open && self.page == Page::Launcher {
             self.close_panel();
@@ -3172,87 +3232,6 @@ impl DockApp {
             appearance::set_interactive(self.hwnd, false);
         }
     }
-    fn check_updates(&mut self) {
-        if self.update.busy() || self.safe_mode {
-            return;
-        }
-        self.update = UpdateStatus::Checking;
-        self.update_at = Instant::now();
-        let tx = self.bus_tx.clone();
-        let beta = self.settings.beta_updates;
-        std::thread::spawn(move || {
-            let started = Instant::now();
-            let result = if beta {
-                updater::check_beta()
-            } else {
-                updater::check()
-            };
-            // Keep the checking transition visible even for a cached response.
-            std::thread::sleep(Duration::from_millis(450).saturating_sub(started.elapsed()));
-            let _ = tx.send(Event::UpdateStatus(result));
-        });
-    }
-    fn install_update(&mut self) {
-        if self.safe_mode {
-            self.notify("Failed · Updates are disabled in safe mode.".into());
-            return;
-        }
-        let UpdateStatus::Available(release) = self.update.clone() else {
-            return;
-        };
-        let valid = semver::Version::parse(&release.version)
-            .ok()
-            .is_some_and(|v| self.settings.beta_updates || v.pre.is_empty());
-        if !valid {
-            self.notify("Failed · Release is not on the selected update channel.".into());
-            return;
-        }
-        self.update = UpdateStatus::Downloading {
-            release: release.clone(),
-            received: 0,
-            total: release.setup_size,
-        };
-        let tx = self.bus_tx.clone();
-        self.cancel_update = Arc::new(AtomicBool::new(false));
-        let cancelled = self.cancel_update.clone();
-        let preferences = self.settings.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = preferences.backup_before_update() {
-                let _ = tx.send(Event::UpdateStatus(UpdateStatus::Failed(format!(
-                    "Settings backup failed; update not started: {e}"
-                ))));
-                return;
-            }
-            updater::install(release, &cancelled, |status| {
-                let _ = tx.send(Event::UpdateStatus(status));
-            })
-        });
-    }
-    fn open_updates(&mut self, _ctx: &Context) {
-        self.settings_tab = controls::SettingsTab::Updates;
-        self.open_panel(true);
-        if matches!(self.update, UpdateStatus::Idle) {
-            self.check_updates();
-        }
-    }
-    fn start_update_timer(&mut self) {
-        if !self.settings.auto_check_updates || REPO.is_empty() {
-            return;
-        }
-        self.update_at = Instant::now();
-    }
-    fn handle_update_timer(&mut self, _ctx: &Context) {
-        if !self.settings.auto_check_updates || REPO.is_empty() {
-            return;
-        }
-        if self.update_at.elapsed() >= Duration::from_secs(2 * 60) {
-            if !self.update.busy() && !matches!(self.update, UpdateStatus::Available(_)) {
-                self.check_updates();
-            }
-            self.update_at = Instant::now();
-        }
-    }
-
     fn control(&mut self, cmd: Control, ctx: &Context) {
         match cmd {
             Control::ShowWelcome => {
@@ -3392,6 +3371,7 @@ impl DockApp {
             }
             Control::LauncherRefresh => self.refresh_launcher(),
             Control::PowerMenu => self.show_power_menu(ctx),
+            Control::PowerAction(action) => self.execute_power_action(ctx, action),
             Control::SearchFiles { query, refresh } => {
                 let query = query.trim().to_owned();
                 if !refresh
@@ -3457,11 +3437,23 @@ impl DockApp {
             Control::DismissPanel => self.close_panel(),
             Control::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
             Control::Startup(v) => {
-                match platform::autostart::set(v) {
-                    Ok(()) => self.notify("Success · Startup preference updated".into()),
-                    Err(e) => self.notify(format!("Failed · Startup registration: {e}")),
+                if self.startup_change.is_some() {
+                    self.notify("Startup preference is being updated. Please wait.".into());
+                    return;
                 }
-                self.startup = platform::autostart::is_enabled();
+                let (tx, rx) = mpsc::channel();
+                let repaint = ctx.clone();
+                match std::thread::Builder::new().name("cleandock-startup-setting".into()).spawn(move || {
+                    let result = platform::autostart::set(v).map_err(|e| e.to_string());
+                    let _ = tx.send(result);
+                    repaint.request_repaint();
+                }) {
+                    Ok(_) => {
+                        self.startup_change = Some(rx);
+                        self.notify("Updating startup preference…".into());
+                    }
+                    Err(e) => self.notify(format!("Failed · Startup worker: {e}")),
+                }
             }
             Control::NotificationAccess => {
                 match platform::notifications::request_permission() {
@@ -3509,7 +3501,7 @@ impl DockApp {
                 let monitor_changed = updated.monitor != self.settings.monitor;
                 if updated.show_notification_badges != self.settings.show_notification_badges {
                     let _ = self.notification_tx.send(platform::notifications::Command::SetEnabled(updated.show_notification_badges));
-                    if !updated.show_notification_badges { self.notification_tracker = Default::default(); self.badge_history.clear(); self.last_badges.clear(); }
+                    if !updated.show_notification_badges { self.notification_tracker = Default::default(); self.badge_history.clear(); self.last_badges.clear(); self.frame_badges.clear(); }
                 }
                 if updated.show_recycle_bin != self.settings.show_recycle_bin {
                     let _=self.extras_tx.send(platform::dock_extras::Command::Recycle(updated.show_recycle_bin));
@@ -3517,6 +3509,10 @@ impl DockApp {
                 if !updated.show_recent_apps {updated.recent_apps.clear();}
                 platform::notifications::set_emergency_enabled(updated.emergency_restore);
                 let inspect=updated.folder_stacks && (!self.settings.folder_stacks || updated.pinned!=self.settings.pinned);
+                updated.shortcuts.validate();
+                if updated.shortcuts != self.settings.shortcuts {
+                    platform::win_key::set_shortcuts(updated.shortcuts);
+                }
                 self.settings = updated;
                 controls::set_diagnostic_logging(self.settings.diagnostic_logging);
                 platform::set_resource_mode(self.settings.low_resource_mode, self.quick_open);
@@ -3807,6 +3803,10 @@ impl DockApp {
             platform::clickaway::set_active(self.quick_open);
             return;
         };
+        self.execute_power_action(ctx, action);
+    }
+
+    fn execute_power_action(&mut self, ctx: &Context, action: platform::power::PowerAction) {
         self.save_preferences();
         self.close_panel();
         // Power transitions may block (sleep can return only after resume).
@@ -4421,6 +4421,32 @@ impl eframe::App for DockApp {
             * self.settings.animation_profile.speed())
         .clamp(0.001, 0.05);
         self.last_frame = now;
+        if let Some(result) = self
+            .startup_change
+            .as_ref()
+            .and_then(|rx| match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("Startup worker stopped unexpectedly".into()))
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            })
+        {
+            self.startup_change = None;
+            self.startup = platform::autostart::is_enabled();
+            match result {
+                Ok(()) => self.notify("Success · Startup preference updated".into()),
+                Err(e) => self.notify(format!("Failed · Startup registration: {e}")),
+            }
+        }
+        if self.startup_change.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            // Do not interrupt a live Task Scheduler transaction on normal exit.
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.notify(
+                "Startup preference is being saved. Try closing again when it finishes.".into(),
+            );
+        }
+        self.receive_media(ctx);
         self.drain(ctx);
         self.drain_notifications(ctx);
         if self.icon_retry_at.elapsed() >= Duration::from_secs(5) {
@@ -4461,9 +4487,10 @@ impl eframe::App for DockApp {
         }
         self.badge_history.truncate(50);
         self.last_badges = badges
-            .into_iter()
-            .map(|(k, b)| (k, (b.count, b.attention)))
+            .iter()
+            .map(|(k, b)| (k.clone(), (b.count, b.attention)))
             .collect();
+        self.frame_badges = badges;
         while let Ok(update) = self.extras_rx.try_recv() {
             use platform::dock_extras::Update::*;
             match update {
@@ -4486,7 +4513,6 @@ impl eframe::App for DockApp {
                 _ => {}
             }
         }
-        self.receive_media(ctx);
         while let Ok(reply) = self.native_switch_rx.try_recv() {
             self.native_switches.pending = None;
             if let Some((which, on)) = reply.other {
@@ -4525,7 +4551,9 @@ impl eframe::App for DockApp {
             self.shell_handle = shell;
             if shell.is_some() {
                 self.launcher_refreshed = None;
-                self.refresh_launcher();
+                if self.quick_open && self.page == Page::Launcher {
+                    self.refresh_launcher();
+                }
                 self.refresh_controls();
                 platform::winwatch::refresh();
                 self.request_missing_dock_icons();
@@ -4656,7 +4684,13 @@ impl eframe::App for DockApp {
             }
         }
         if self.quick_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.close_panel();
+            if self.page == Page::Launcher && self.panel_input.power_menu_open {
+                self.panel_input.power_menu_open = false;
+                self.panel_input.autofocus = true;
+                ctx.request_repaint();
+            } else {
+                self.close_panel();
+            }
         }
         let ppp = ctx.pixels_per_point();
         let viewport = ctx.screen_rect();
@@ -5057,9 +5091,9 @@ impl eframe::App for DockApp {
             ctx.request_repaint_after(Duration::from_secs(5).saturating_sub(created.elapsed()));
         }
         if moving && !self.visibility.hidden {
-            // Vsync governs presentation. A short active-frame budget allows
-            // smoother motion on high refresh displays without busy idle redraws.
-            ctx.request_repaint_after(Duration::from_millis(8));
+            // Avoid scheduling 125+ frames per second on ordinary displays.
+            // Low-resource mode already disables optional movement.
+            ctx.request_repaint_after(Duration::from_millis(16));
         } else {
             ctx.request_repaint_after(Duration::from_millis(if self.save_at.is_some() {
                 450
