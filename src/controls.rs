@@ -29,7 +29,7 @@ pub const LAUNCHER_HEIGHT: f32 = 550.0;
 pub const LAUNCHER_WIDTH: f32 = 500.0;
 
 // Private layout constants shared by every panel.
-pub(crate) const PANEL_RADIUS: f32 = 14.0;
+pub(crate) const PANEL_RADIUS: f32 = 16.0;
 const PANEL_PAD: f32 = 16.0;
 const MAX_LABEL_CHARS: usize = 160;
 
@@ -165,12 +165,14 @@ pub enum Command {
     NotificationAccess,
     ExportProfile,
     ShowWelcome,
+    ShowWhatsNew,
     BackupPreferences,
     RestoreBackup,
     ImportProfile,
     OpenStack(PathBuf),
     ClearBadge(String),
     ClearAllBadges,
+    DismissPanel,
     ActivateBadge(String),
     Apply(Settings),
     Refresh,
@@ -216,7 +218,7 @@ impl Palette {
     fn new(light: bool) -> Self {
         if light {
             Self {
-                panel: Color32::from_rgb(241, 245, 250),
+                panel: Color32::from_rgb(243, 246, 250),
                 tile: Color32::WHITE,
                 border: Color32::from_rgb(218, 219, 222),
                 text: Color32::from_rgb(29, 30, 34),
@@ -227,8 +229,8 @@ impl Palette {
             }
         } else {
             Self {
-                panel: Color32::from_rgb(20, 24, 32),
-                tile: Color32::from_rgb(34, 40, 51),
+                panel: Color32::from_rgb(21, 25, 32),
+                tile: Color32::from_rgb(33, 39, 48),
                 border: Color32::from_rgb(58, 60, 65),
                 text: Color32::from_rgb(238, 239, 241),
                 muted: Color32::from_rgb(165, 167, 174),
@@ -256,7 +258,7 @@ impl Palette {
         ] {
             state.bg_fill = fill;
             state.weak_bg_fill = fill;
-            state.rounding = Rounding::same(6.0);
+            state.rounding = Rounding::same(9.0);
         }
         v.widgets.active.fg_stroke.color = self.on_accent;
         v.window_fill = self.panel;
@@ -268,7 +270,7 @@ impl Palette {
         *ui.visuals_mut() = self.settings_visuals(light);
         ui.spacing_mut().scroll = style::ScrollStyle::solid();
         ui.spacing_mut().item_spacing = vec2(10.0, 9.0);
-        ui.spacing_mut().button_padding = vec2(12.0, 7.0);
+        ui.spacing_mut().button_padding = vec2(13.0, 7.0);
         ui.spacing_mut().interact_size.y = 28.0;
     }
 
@@ -300,7 +302,7 @@ impl Palette {
         v.widgets.hovered.fg_stroke = Stroke::new(1.5_f32, self.text);
         v.widgets.hovered.bg_fill = hover;
         v.widgets.hovered.weak_bg_fill = hover;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, self.accent);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, track);
         v.widgets.active.fg_stroke = Stroke::new(1.5_f32, self.text);
         v.widgets.active.bg_fill = hover;
         v.widgets.active.weak_bg_fill = hover;
@@ -318,7 +320,7 @@ impl Palette {
             &mut v.widgets.active,
             &mut v.widgets.open,
         ] {
-            state.rounding = Rounding::same(7.0);
+            state.rounding = Rounding::same(9.0);
         }
         v.selection.bg_fill = hover;
         v.selection.stroke = Stroke::new(1.0_f32, self.text);
@@ -331,6 +333,11 @@ impl Palette {
     fn paint_shell(self, painter: &Painter, rect: Rect) {
         painter.rect_filled(rect, PANEL_RADIUS, self.panel);
         painter.rect_stroke(rect, PANEL_RADIUS, Stroke::new(1.0_f32, self.border));
+        let inner = rect.shrink(1.0);
+        if inner.is_positive() {
+            painter.rect_stroke(inner, PANEL_RADIUS - 1.0, Stroke::new(0.6_f32,
+                Color32::from_white_alpha(if quick_light(self) { 130 } else { 15 })));
+        }
     }
 }
 
@@ -1413,8 +1420,12 @@ fn quick_content(ui: &mut Ui, l: &QuickLayout, state: &State<'_>, out: &mut Vec<
             p.text
         };
         fitted(ui.painter(), title, notice, 11.5, color);
+        let details = match error_suggestion(notice) {
+            Some(hint) => format!("{notice}\n\nWhat to try: {hint}"),
+            None => notice.to_owned(),
+        };
         ui.interact(title, Id::new("quick-notice"), Sense::hover())
-            .on_hover_text(notice);
+            .on_hover_text(details);
     } else {
         // A single restrained heading; no redundant status chips.
         fitted(ui.painter(), title, "Control Center", 14., p.text);
@@ -1833,18 +1844,12 @@ enum InfoPage {
     Home,
     First,
     Second,
-    Third,
     Fourth,
     Fifth,
 }
 
-#[cfg(test)]
-#[test]
-fn required_release_artwork_decodes() {
-    if option_env!("CLEANDOCK_REQUIRE_ICONS") != Some("1") {
-        return;
-    }
-    for (name, bytes) in [
+fn required_artwork() -> [(&'static str, &'static [u8]); 10] {
+    [
         (
             "Start",
             include_bytes!(concat!(env!("OUT_DIR"), "/cleandock-startmenu.ico")).as_slice(),
@@ -1879,11 +1884,21 @@ fn required_release_artwork_decodes() {
             "Desktop dark",
             include_bytes!(concat!(env!("OUT_DIR"), "/DesktopDockWhite.ico")).as_slice(),
         ),
-    ] {
-        assert!(
-            ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico).is_ok(),
-            "{name}"
-        );
+    ]
+}
+
+pub(crate) fn invalid_embedded_artwork() -> &'static [&'static str] {
+    static INVALID: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    INVALID.get_or_init(|| required_artwork().into_iter().filter_map(|(name, bytes)| {
+        ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico).is_err().then_some(name)
+    }).collect()).as_slice()
+}
+
+#[cfg(test)]
+#[test]
+fn required_release_artwork_decodes() {
+    if option_env!("CLEANDOCK_REQUIRE_ICONS") == Some("1") {
+        assert!(invalid_embedded_artwork().is_empty(), "{:?}", invalid_embedded_artwork());
     }
 }
 
@@ -1948,7 +1963,7 @@ fn info_navigation(
     if page == InfoPage::Home {
         ui.vertical_centered(|ui| {
             ui.add_space(12.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(82.0, 82.0), Sense::hover());
             if !paint_embedded_icon(ui.painter(), rect, title, artwork) {
                 ui.painter().rect_filled(rect, 18.0, p.tile);
                 glyph(ui.painter(), rect.center(), Icon::Gear, p.text);
@@ -1958,54 +1973,10 @@ fn info_navigation(
             ui.add_space(18.0);
         });
         for &(target, label, icon) in entries {
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
-            response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
-            ui.painter().rect_filled(
-                rect,
-                10.0,
-                if response.hovered() {
-                    p.accent.gamma_multiply(0.18)
-                } else {
-                    p.tile
-                },
-            );
-            ui.painter()
-                .rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
-            let center = pos2(rect.left() + 24.0, rect.center().y);
-            if label != "Check for Updates"
-                || !paint_themed_settings_icon(
-                    ui.painter(),
-                    Rect::from_center_size(center, vec2(26.0, 26.0)),
-                    p,
-                    false,
-                )
-            {
-                glyph(ui.painter(), center, icon, p.text);
-            }
-            text(
-                ui.painter(),
-                pos2(rect.left() + 48.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                label,
-                14.0,
-                p.text,
-            );
-            text(
-                ui.painter(),
-                pos2(rect.right() - 18.0, rect.center().y),
-                Align2::CENTER_CENTER,
-                "›",
-                22.0,
-                p.muted,
-            );
-            if response.has_focus() {
-                focus_ring(ui.painter(), rect, 10.0, p);
-            }
-            if response.clicked() {
-                page = target;
-            }
-            response.on_hover_cursor(CursorIcon::PointingHand);
+                if settings_nav_row(ui, p, label, icon) {
+                    page = target;
+                    ui.ctx().request_repaint();
+                }
         }
     }
     let now = ui.ctx().input(|i| i.time);
@@ -2168,6 +2139,7 @@ fn update_status_ui(ui: &mut Ui, p: Palette, update: &UpdateStatus, out: &mut Ve
                             .color(p.danger),
                     );
                     ui.label(message);
+                    show_error_suggestion(ui, p, message);
                 }
             }
         });
@@ -2208,8 +2180,7 @@ fn updates_ui(
         include_bytes!(concat!(env!("OUT_DIR"), "/SettingsSoftware-Icon.ico")),
         &[
             (InfoPage::First, "Check for Updates", Icon::Refresh),
-            (InfoPage::Second, "Automatic Updates", Icon::Power),
-            (InfoPage::Third, "Update Preferences", Icon::Sliders),
+            (InfoPage::Second, "Update preferences", Icon::Sliders),
             (InfoPage::Fourth, "Release Notes", Icon::Chevron),
         ],
         settings.animations && !settings.reduced_motion && !settings.low_resource_mode,
@@ -2217,25 +2188,19 @@ fn updates_ui(
     match page {
         InfoPage::First => update_status_ui(ui, p, update, out),
         InfoPage::Second => {
-            settings_card(ui, p, "Automatic Updates", |ui| {
-                settings_switch(
+            settings_card(ui, p, "Automatic updates", |ui| {
+                resettable_switch(
                     ui,
                     p,
                     &mut settings.auto_check_updates,
+                    factory_settings().auto_check_updates,
                     "Automatically check for updates",
                 );
-                settings_switch(
-                    ui,
-                    p,
-                    &mut settings.update_notifications,
-                    "Show update notifications on the dock",
-                );
-                msg(ui, p, "Shows an update indicator and an Update now button in Notifications. Quiet mode suppresses the indicator.");
+                msg(ui, p, "Dock update alerts are managed in General → Notifications.");
             });
-        }
-        InfoPage::Third => {
             settings_card(ui, p, "Update channel", |ui| {
                 ui.add_enabled_ui(!update.busy(), |ui| {
+            setting_heading(ui, p, &mut settings.beta_updates, factory_settings().beta_updates, "Release channel");
             ui.radio_value(&mut settings.beta_updates, false, "Stable (recommended)");
             ui.radio_value(&mut settings.beta_updates, true, "Preview / beta");
             if settings.beta_updates {
@@ -2356,7 +2321,7 @@ static DIAGNOSTIC_LOGGING: std::sync::atomic::AtomicBool = std::sync::atomic::At
 static STARTED_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 static WORKERS_READY: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
 static FIRST_FRAME: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
-static CONFLICTS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+static CONFLICTS: std::sync::Mutex<ConflictSources> = std::sync::Mutex::new(ConflictSources { windows: Vec::new(), background: Vec::new() });
 
 pub(crate) fn start_measurement() {
     let _ = STARTED_AT.set(std::time::Instant::now());
@@ -2385,49 +2350,54 @@ pub(crate) fn set_diagnostic_logging(enabled: bool) {
 }
 
 fn conflicting_app(exe: &Path) -> Option<&'static str> {
-    let name = exe.file_name()?.to_str()?.to_ascii_lowercase();
-    match name.as_str() {
-        "taskbarx.exe" | "taskbarx configurator.exe" => Some("TaskbarX"),
-        "roundedtb.exe" => Some("RoundedTB"),
-        "translucenttb.exe" => Some("TranslucentTB"),
-        "startallbackcfg.exe" => Some("StartAllBack"),
-        "start11config.exe" | "start11.exe" => Some("Start11"),
-        "ep_gui.exe" => Some("ExplorerPatcher"),
-        "windhawk.exe" => Some("Windhawk (check installed mods)"),
-        _ => None,
+    crate::platform::compatibility::process_name(exe.file_name()?.to_str()?)
+}
+
+#[derive(Default)]
+struct ConflictSources {
+    windows: Vec<&'static str>,
+    background: Vec<&'static str>,
+}
+impl ConflictSources {
+    fn combined(&self) -> Vec<&'static str> {
+        let mut found: Vec<_> = self.windows.iter().chain(&self.background).copied().collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 }
 
-/// Best-effort detection from known application windows, not process injection or
-/// private registry inspection. Do not change or close another app.
-pub(crate) fn update_conflict_warning(windows: &[AppWindow]) -> Option<String> {
-    let mut found: Vec<_> = windows
-        .iter()
-        .filter_map(|w| conflicting_app(&w.exe))
-        .collect();
-    found.sort_unstable();
-    found.dedup();
-    let mut previous = CONFLICTS.lock().unwrap_or_else(|e| e.into_inner());
-    if *previous == found {
-        return None;
+fn set_conflict_source(found: Vec<&'static str>, background: bool) -> Option<String> {
+    let mut state = CONFLICTS.lock().unwrap_or_else(|e| e.into_inner());
+    let previous = state.combined();
+    if background {
+        state.background = found;
+    } else {
+        state.windows = found;
     }
-    *previous = found;
-    if previous.is_empty() {
+    let current = state.combined();
+    if previous == current || current.is_empty() {
         None
     } else {
-        Some(format!("Possible taskbar conflict: {}. Consider Floating mode or disabling overlapping features.", previous.join(", ")))
+        Some(format!("Possible taskbar conflict: {}. Consider Floating mode or disabling overlapping features.", current.join(", ")))
     }
+}
+
+pub(crate) fn update_conflict_warning(windows: &[AppWindow]) -> Option<String> {
+    set_conflict_source(windows.iter().filter_map(|w| conflicting_app(&w.exe)).collect(), false)
+}
+
+pub(crate) fn update_background_conflicts(found: Vec<&'static str>) -> Option<String> {
+    set_conflict_source(found, true)
 }
 
 pub(crate) fn has_conflict_warning() -> bool {
-    !CONFLICTS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_empty()
+    let state = CONFLICTS.lock().unwrap_or_else(|e| e.into_inner());
+    !state.windows.is_empty() || !state.background.is_empty()
 }
 
 fn conflict_warning() -> Option<String> {
-    let found = CONFLICTS.lock().unwrap_or_else(|e| e.into_inner());
+    let found = CONFLICTS.lock().unwrap_or_else(|e| e.into_inner()).combined();
     (!found.is_empty()).then(|| {
         format!(
             "Possible taskbar conflict: {}. Use Floating mode or disable overlapping features.",
@@ -2454,33 +2424,45 @@ fn diagnostics_log() -> &'static std::sync::Mutex<std::collections::VecDeque<Str
         std::sync::OnceLock::new();
     LOG.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
 }
-pub(crate) fn record_diagnostic(message: &str) {
-    // Keep a bounded, local session log of status/error messages. Do not record
-    // notification messages or pin names, and never send logs automatically.
-    if !DIAGNOSTIC_LOGGING.load(std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
+fn diagnostic_category(message: &str) -> Option<&'static str> {
     let lower = message.to_ascii_lowercase();
-    if !(lower.contains("failed")
-        || lower.contains("unavailable")
-        || lower.contains("error")
-        || lower.starts_with("recovery:")
-        || lower.starts_with("possible taskbar conflict:"))
-    {
-        return;
+    if !(lower.contains("failed") || lower.contains("unavailable") || lower.contains("error")
+        || lower.starts_with("recovery:") || lower.starts_with("possible taskbar conflict:")) {
+        return None;
     }
-    let mut log = diagnostics_log().lock().unwrap_or_else(|e| e.into_inner());
-    if log.len() >= 20 {
-        log.pop_front();
-    }
-    log.push_back(
-        message
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(300)
-            .collect(),
-    );
+    // Allowlist categories rather than attempting to strip secrets from free
+    // text (paths, filenames, URLs and usernames can be hard to recognize).
+    Some(if lower.contains("checksum") || lower.contains("digest") {
+        "Update integrity check failed"
+    } else if lower.contains("installer") || lower.contains("update") {
+        "Update or installation issue"
+    } else if lower.contains("watchdog") || lower.contains("taskbar") || lower.contains("explorer") {
+        "Taskbar integration or recovery event"
+    } else if lower.contains("safe mode") {
+        "Safe mode active"
+    } else if lower.contains("settings") || lower.contains("preferences") {
+        "Preferences issue"
+    } else if lower.contains("artwork") || lower.contains("icon") {
+        "Artwork or icon issue"
+    } else if lower.contains("wireless") || lower.contains("wi-fi") || lower.contains("bluetooth") || lower.contains("network") {
+        "Connectivity issue"
+    } else if lower.contains("audio") || lower.contains("brightness") || lower.contains("radio") {
+        "System control issue"
+    } else if lower.contains("notification") {
+        "Notification integration issue"
+    } else {
+        "Other local reliability event"
+    })
 }
+
+pub(crate) fn record_diagnostic(message: &str) {
+    if !DIAGNOSTIC_LOGGING.load(std::sync::atomic::Ordering::Relaxed) { return; }
+    let Some(category) = diagnostic_category(message) else { return; };
+    let mut log = diagnostics_log().lock().unwrap_or_else(|e| e.into_inner());
+    if log.len() >= 20 { log.pop_front(); }
+    log.push_back(category.to_owned());
+}
+
 
 fn compatibility_rows(info: Compatibility) -> [(&'static str, &'static str); 5] {
     let switch = |v: Option<bool>| match v {
@@ -2535,16 +2517,11 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
             info.safe_mode,
             info.monitors
         );
-        if let Some(rows) = device_summary() {
-            for (key, value) in rows {
-                if matches!(
-                    key.as_str(),
-                    "Windows" | "Processor" | "Graphics" | "Memory" | "System type"
-                ) {
-                    report.push_str(&format!("{key}: {value}\n"));
-                }
-            }
-        }
+        report.push_str(&format!("Automatic safe mode: {}\n", crate::startup_health::automatic_safe_mode()));
+        let invalid = invalid_embedded_artwork();
+        report.push_str(&format!("Built-in artwork check: {}\n",
+            if invalid.is_empty() { "OK".to_owned() } else { format!("Fallback active for {}", invalid.join(", ")) }));
+        report.push_str(&format!("Known taskbar conflict detected: {}\n", has_conflict_warning()));
         for (name, status) in compatibility_rows(info) {
             report.push_str(&format!("{name}: {status}\n"));
         }
@@ -2558,9 +2535,6 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
             },
             startup_summary()
         ));
-        if let Some(warning) = conflict_warning() {
-            report.push_str(&format!("{warning}\n"));
-        }
         let log = diagnostics_log().lock().unwrap_or_else(|e| e.into_inner());
         report.push_str("\nRecent session diagnostics:\n");
         if log.is_empty() {
@@ -2572,8 +2546,11 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
             }
         }
         drop(log);
-        ui.add(Label::new(RichText::new("Review the report before sharing. Recent errors may contain local paths. Nothing is uploaded automatically.").small().color(p.muted)).wrap());
+        ui.add(Label::new(RichText::new("Only allowlisted status categories are included; no usernames, file paths, device identifiers, notification messages or raw errors. Review before sharing. Nothing is uploaded automatically.").small().color(p.muted)).wrap());
         ui.label(startup_summary());
+        if info.safe_mode && crate::startup_health::automatic_safe_mode() {
+            msg(ui, p, "Startup recovery is active. If runtime-health.toml is unreadable, close CleanDock and rename that file; do not remove taskbar recovery journals.");
+        }
         if let Some(warning) = conflict_warning() {
             ui.label(RichText::new(warning).color(p.danger));
         }
@@ -2582,7 +2559,15 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
         });
         ui.horizontal_wrapped(|ui| {
             if ui.button("Copy diagnostics").clicked() {
-                ui.output_mut(|o| o.copied_text = report);
+                ui.output_mut(|o| o.copied_text = report.clone());
+            }
+            if ui.button("Export diagnostics").clicked() {
+                let path = crate::settings::dir().join("CleanDock-diagnostics.txt");
+                let status = match crate::settings::write_atomic(&path, report.as_bytes()) {
+                    Ok(()) => "Saved CleanDock-diagnostics.txt in your CleanDock preferences folder.".to_owned(),
+                    Err(_) => "Could not save report. Check available space or use Copy diagnostics.".to_owned(),
+                };
+                ui.ctx().data_mut(|d| d.insert_temp(Id::new("diagnostic-export-status"), status));
             }
             if !REPO.is_empty() {
                 ui.hyperlink_to(
@@ -2591,6 +2576,9 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
                 );
             }
         });
+        if let Some(status) = ui.ctx().data_mut(|d| d.get_temp::<String>(Id::new("diagnostic-export-status"))) {
+            msg(ui, p, &status);
+        }
     });
 }
 
@@ -2630,6 +2618,44 @@ pub(crate) fn welcome_window(
     (done, open_settings)
 }
 
+pub(crate) fn open_release_notes(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("updates-subpage"), InfoPage::Fourth));
+}
+
+pub(crate) fn whats_new_window(ctx: &Context, settings: &Settings, light: bool) -> (bool, bool) {
+    let p = Palette::new(light);
+    ctx.set_visuals(p.settings_visuals(light));
+    let mut done = false;
+    let mut notes = false;
+    TopBottomPanel::bottom("whats-new-actions")
+        .frame(Frame::none().fill(p.tile).inner_margin(14.0))
+        .show(ctx, |ui| {
+            p.apply_settings(ui, light);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Full release notes").clicked() { notes = true; }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(Button::new(RichText::new("Continue to CleanDock").strong().color(p.on_accent)).fill(p.accent)).clicked() {
+                        done = true;
+                    }
+                });
+            });
+        });
+    CentralPanel::default().frame(Frame::none().fill(p.panel).inner_margin(20.0)).show(ctx, |ui| {
+        p.apply_settings(ui, light);
+        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(70.0, 70.0), Sense::hover());
+                settings_app_icon(ui.painter(), rect, light, settings.icon_shape);
+                ui.label(RichText::new("What's new in CleanDock").size(25.0).strong().color(p.text));
+                ui.label(RichText::new(format!("Version {} · Beta", env!("CARGO_PKG_VERSION"))).color(p.muted));
+            });
+            ui.add_space(10.0);
+            changelog_ui::installed_highlights(ui, p);
+        });
+    });
+    (done, notes)
+}
+
 fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command>) {
     let page = info_navigation(
         ui,
@@ -2641,7 +2667,6 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
         &[
             (InfoPage::First, "Application Information", Icon::Gear),
             (InfoPage::Second, "System Information", Icon::Sliders),
-            (InfoPage::Third, "Developer & Credits", Icon::Sun),
             (InfoPage::Fourth, "Help & Support", Icon::Chevron),
             (InfoPage::Fifth, "Legal & Privacy", Icon::Gear),
         ],
@@ -2661,6 +2686,8 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
                     env!("CLEANDOCK_BUILD_REVISION")
                 ));
                 ui.label("Windows desktop enhancement");
+                if ui.button("What's new").clicked() { out.push(Command::ShowWhatsNew); }
+                ui.hyperlink_to("Source code", "https://github.com/CleanDock-Org/CleanDock");
             });
         }
         InfoPage::Second => {
@@ -2694,10 +2721,6 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
                 }
             });
         }
-        InfoPage::Third => settings_card(ui, p, "Developer & Credits", |ui| {
-            ui.label("CleanDock is an independent Windows customization project.");
-            ui.hyperlink_to("Source code", "https://github.com/CleanDock-Org/CleanDock");
-        }),
         InfoPage::Fourth => diagnostics_card(ui, p),
         InfoPage::Fifth => settings_card(ui, p, "Legal & Privacy", |ui| {
             ui.hyperlink_to("Terms of Service", "https://cleandock-web.web.app/Terms");
@@ -2714,64 +2737,114 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
 /// A compact settings group. The old embedded settings view can use the
 /// same groups at its narrower width without maintaining duplicate controls.
 fn settings_card(ui: &mut Ui, p: Palette, title: &str, body: impl FnOnce(&mut Ui)) {
+    ui.label(RichText::new(title).size(17.0).strong().color(p.text));
     Frame::none()
         .fill(p.tile)
-        .stroke(Stroke::new(1.0_f32, p.border))
-        .rounding(12.0)
+        .stroke(Stroke::new(0.8_f32, p.border))
+        .rounding(15.0)
         .inner_margin(16.0)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(title).size(16.0).strong().color(p.text));
-            ui.add_space(4.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             body(ui);
         });
-    ui.add_space(7.0);
+    ui.add_space(12.0);
 }
 
-/// Clickable full-width switch with keyboard/focus behavior and a stable label.
+fn settings_nav_row(ui: &mut Ui, p: Palette, label: &str, icon: Icon) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    ui.painter().rect_filled(rect, 13.0, if response.hovered() { p.panel } else { p.tile });
+    ui.painter().rect_stroke(rect, 13.0, Stroke::new(0.8_f32, if response.hovered() { p.accent } else { p.border }));
+    let center = pos2(rect.left() + 25.0, rect.center().y);
+    let tile = Rect::from_center_size(center, vec2(34.0, 34.0));
+    if label != "Check for Updates" || !paint_themed_settings_icon(ui.painter(), tile.shrink(3.0), p, false) {
+        ui.painter().rect_filled(tile, 10.0, p.accent.gamma_multiply(0.12));
+        glyph(ui.painter(), center, icon, p.accent);
+    }
+    fitted(ui.painter(), Rect::from_min_max(pos2(rect.left() + 51.0, rect.top()), pos2(rect.right() - 30.0, rect.bottom())), label, 14.5, p.text);
+    text(ui.painter(), pos2(rect.right() - 16.0, rect.center().y), Align2::CENTER_CENTER, "›", 20.0, p.muted);
+    if response.has_focus() {
+        focus_ring(ui.painter(), rect, 13.0, p);
+    }
+    let clicked = settings_activated(ui, &response);
+    response.on_hover_cursor(CursorIcon::PointingHand);
+    clicked
+}
+
+fn settings_motion_enabled(settings: &Settings) -> bool {
+    settings.animations && !settings.reduced_motion && !settings.low_resource_mode
+}
+
+fn settings_activated(ui: &Ui, response: &Response) -> bool {
+    ui.is_enabled() && (response.clicked() || (response.has_focus() &&
+        ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Space)
+            || input.consume_key(Modifiers::NONE, Key::Enter))))
+}
+
 fn settings_switch(ui: &mut Ui, p: Palette, value: &mut bool, label: &str) -> Response {
-    let (rect, mut response) =
-        ui.allocate_exact_size(vec2(ui.available_width().max(1.0), 32.0), Sense::click());
-    if response.clicked() && ui.is_enabled() {
+    let width = ui.available_width().max(1.0);
+    let color = if ui.is_enabled() { p.text } else { p.muted };
+    let galley = ui.painter().layout(label.to_owned(), FontId::proportional(13.5), color, (width - 59.0).max(1.0));
+    let height = (galley.size().y + 14.0).max(36.0);
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    if settings_activated(ui, &response) {
         *value = !*value;
         response.mark_changed();
     }
-    response
-        .widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, label));
-    let track =
-        Rect::from_center_size(pos2(rect.right() - 21.0, rect.center().y), vec2(42.0, 24.0));
-    let color = if ui.is_enabled() { p.text } else { p.muted };
-    let labels = Rect::from_min_max(
-        rect.min,
-        pos2((track.left() - 9.0).max(rect.left()), rect.bottom()),
-    );
-    fitted(ui.painter(), labels, label, 13.0, color);
-    let fraction = ui.ctx().animate_bool(response.id, *value);
-    let active = if *value {
-        p.accent
-    } else {
-        p.muted.gamma_multiply(0.55)
-    };
-    ui.painter().rect_filled(
-        track,
-        12.0,
-        if ui.is_enabled() {
-            active
-        } else {
-            active.gamma_multiply(0.45)
-        },
-    );
-    ui.painter().circle_filled(
-        pos2(track.left() + 12.0 + 18.0 * fraction, track.center().y),
-        9.0,
-        Color32::WHITE,
-    );
-    if response.has_focus() {
-        focus_ring(ui.painter(), track.expand(2.0), 12.0, p);
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, label));
+    if response.hovered() && ui.is_enabled() {
+        ui.painter().rect_filled(rect, 9.0, quick_hover(p));
     }
-    response
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(label)
+    let track = Rect::from_center_size(pos2(rect.right() - 23.0, rect.center().y), vec2(44.0, 25.0));
+    ui.painter().galley(pos2(rect.left() + 3.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    let animated = ui.ctx().data_mut(|d| d.get_temp::<bool>(Id::new("settings-motion-enabled")).unwrap_or(true));
+    let fraction = if animated { ui.ctx().animate_bool(response.id, *value) } else if *value { 1.0 } else { 0.0 };
+    let active = if *value { p.accent } else if quick_light(p) { Color32::from_rgb(107, 119, 137) } else { Color32::from_rgb(105, 117, 135) };
+    ui.painter().rect_filled(track, 13.0, if ui.is_enabled() { active } else { active.gamma_multiply(0.45) });
+    ui.painter().circle_filled(pos2(track.left() + 12.5 + 19.0 * fraction, track.center().y), 9.0, if *value { p.on_accent } else { Color32::WHITE });
+    if response.has_focus() { focus_ring(ui.painter(), rect.shrink(1.0), 9.0, p); }
+    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label)
+}
+
+// Defaults are immutable for the session and reset actions affect only the
+// selected preference. The existing Apply path still validates and persists it.
+fn factory_settings() -> &'static Settings {
+    static DEFAULTS: std::sync::OnceLock<Settings> = std::sync::OnceLock::new();
+    DEFAULTS.get_or_init(Settings::default)
+}
+
+fn resettable_switch(ui: &mut Ui, p: Palette, value: &mut bool, default: bool, label: &str) -> Response {
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - 60.0).max(90.0);
+        let mut response = ui.allocate_ui_with_layout(
+            vec2(width, 0.0),
+            Layout::top_down(Align::Min),
+            |ui| settings_switch(ui, p, value, label),
+        ).inner;
+        let reset = ui.add_enabled(*value != default, Button::new("Reset").small())
+            .on_hover_text(format!("Reset {label} only"));
+        reset.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled() && *value != default, format!("Reset {label}")));
+        if reset.clicked() {
+            *value = default;
+            response.mark_changed();
+        }
+        response
+    }).inner
+}
+
+fn setting_heading<T: Copy + PartialEq>(
+    ui: &mut Ui, p: Palette, value: &mut T, default: T, label: &str,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(label).strong().color(p.text));
+        let reset = ui.add_enabled(*value != default, Button::new("Reset").small())
+            .on_hover_text(format!("Reset {label} only"));
+        reset.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled() && *value != default, format!("Reset {label}")));
+        if reset.clicked() {
+            *value = default;
+        }
+    });
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2816,7 +2889,7 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
         GeneralPage::Home => {
             ui.vertical_centered(|ui| {
                 ui.add_space(12.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(vec2(82.0, 82.0), Sense::hover());
                 if !paint_embedded_icon(
                     ui.painter(),
                     rect,
@@ -2832,57 +2905,17 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                         .size(13.0)
                         .color(p.muted),
                 );
-                ui.add_space(18.0);
+                ui.add_space(12.0);
             });
             for (target, label, icon) in [
                 (GeneralPage::Taskbar, "Taskbar Integration", Icon::Sliders),
                 (GeneralPage::Notifications, "Notifications", Icon::Gear),
                 (GeneralPage::Startup, "Startup & Maintenance", Icon::Refresh),
             ] {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
-                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
-                ui.painter().rect_filled(
-                    rect,
-                    10.0,
-                    if response.hovered() {
-                        p.accent.gamma_multiply(0.18)
-                    } else {
-                        p.tile
-                    },
-                );
-                ui.painter()
-                    .rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
-                glyph(
-                    ui.painter(),
-                    pos2(rect.left() + 24.0, rect.center().y),
-                    icon,
-                    p.text,
-                );
-                text(
-                    ui.painter(),
-                    pos2(rect.left() + 48.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    label,
-                    14.0,
-                    p.text,
-                );
-                text(
-                    ui.painter(),
-                    pos2(rect.right() - 18.0, rect.center().y),
-                    Align2::CENTER_CENTER,
-                    "›",
-                    22.0,
-                    p.muted,
-                );
-                if response.has_focus() {
-                    focus_ring(ui.painter(), rect, 10.0, p);
-                }
-                if response.clicked() {
+                if settings_nav_row(ui, p, label, icon) {
                     page = target;
                     ui.ctx().request_repaint();
                 }
-                response.on_hover_cursor(CursorIcon::PointingHand);
             }
         }
         GeneralPage::Taskbar => {
@@ -2890,17 +2923,19 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                 if let Some(warning) = conflict_warning() {
                     ui.label(RichText::new(warning).color(p.danger));
                 }
-                msg(ui, p, "Conflict detection checks known application windows; background-only or injected customizations may not be detected.");
+                msg(ui, p, "Compatibility checks known apps and Explorer modules. Unknown or inaccessible customizations may still be missed.");
+                setting_heading(ui, p, &mut next.mode, factory_settings().mode, "Taskbar mode");
                 ui.radio_value(&mut next.mode, Mode::Floating, "Floating");
                 msg(ui, p, "Keep the Windows taskbar alongside CleanDock.");
                 ui.radio_value(&mut next.mode, Mode::Replacement, "Replacement");
                 msg(ui, p, "Use CleanDock instead of the Windows taskbar.");
                 ui.separator();
                 ui.add_enabled_ui(next.mode == Mode::Replacement, |ui| {
-                    settings_switch(
+                    resettable_switch(
                         ui,
                         p,
                         &mut next.hide_native_taskbar,
+                        factory_settings().hide_native_taskbar,
                         "Prevent native taskbar edge reveal",
                     );
                     msg(
@@ -2909,50 +2944,8 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                         "Ctrl + Windows opens the CleanDock launcher in Replacement mode.",
                     );
                 });
-                if settings_switch(
-                    ui,
-                    p,
-                    &mut next.intelligent_hide,
-                    "Auto-hide when apps overlap the dock",
-                )
-                .changed()
-                    && next.intelligent_hide
-                {
-                    next.avoid_window_overlap = false;
-                }
-                msg(ui,p,"Use the full desktop without leaving a blank strip. Move to the dock's edge to reveal it.");
-                if settings_switch(
-                    ui,
-                    p,
-                    &mut next.avoid_window_overlap,
-                    "Reserve the entire screen edge",
-                )
-                .changed()
-                    && next.avoid_window_overlap
-                {
-                    next.intelligent_hide = false;
-                }
-                msg(
-            ui,
-            p,
-            "Windows work areas are rectangular. This option always reserves the full edge.",
-        );
-                settings_switch(
-                    ui,
-                    p,
-                    &mut next.fullscreen_hide,
-                    "Hide over fullscreen apps",
-                );
-                ui.add(
-                    Slider::new(&mut next.reveal_delay_ms, 0..=1000)
-                        .text("Reveal delay")
-                        .suffix(" ms"),
-                );
-                ui.add(
-                    Slider::new(&mut next.hide_delay_ms, 0..=1500)
-                        .text("Hide delay")
-                        .suffix(" ms"),
-                );
+                msg(ui, p, "Dock visibility and screen space are under Desktop & Dock → Display & Position.");
+                ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Windows taskbar settings").clicked() {
                         out.push(Command::Uri(uri::TASKBAR));
@@ -2965,10 +2958,11 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
         }
         GeneralPage::Notifications => {
             settings_card(ui, p, "Notifications", |ui| {
-                settings_switch(
+                resettable_switch(
                     ui,
                     p,
                     &mut next.show_notification_badges,
+                    factory_settings().show_notification_badges,
                     "App notification badges",
                 );
                 msg(ui, p, "Red attention indicators clear when you open the app. Exact counts require Windows notification access.");
@@ -2981,43 +2975,30 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                 {
                     out.push(Command::NotificationAccess);
                 }
-                settings_switch(ui, p, &mut next.do_not_disturb, "Quiet dock notifications");
-                settings_switch(
+                resettable_switch(ui, p, &mut next.do_not_disturb, factory_settings().do_not_disturb, "Quiet dock notifications");
+                resettable_switch(
                     ui,
                     p,
                     &mut next.update_notifications,
+                    factory_settings().update_notifications,
                     "Show CleanDock update notifications",
                 );
-                settings_switch(
+                resettable_switch(
                     ui,
                     p,
                     &mut next.custom_notification_center,
+                    factory_settings().custom_notification_center,
                     "CleanDock notification center",
                 );
-                settings_switch(
-                    ui,
-                    p,
-                    &mut next.notification_history,
-                    "Keep notification activity for this session",
-                );
-                settings_switch(
-                    ui,
-                    p,
-                    &mut next.notification_bounce,
-                    "Flash attention badges",
-                );
-                settings_switch(
-                    ui,
-                    p,
-                    &mut next.notification_wiggle,
-                    "Wiggle icons requesting attention",
-                );
-                ui.add_enabled(
-                    next.notification_bounce,
-                    Slider::new(&mut next.notification_bounce_secs, 1..=15)
-                        .text("Flash duration")
-                        .suffix(" s"),
-                );
+                CollapsingHeader::new("Activity and attention effects").show(ui, |ui| {
+                    resettable_switch(ui, p, &mut next.notification_history, factory_settings().notification_history, "Keep session activity");
+                    ui.add_enabled_ui(next.show_notification_badges, |ui| {
+                        resettable_switch(ui, p, &mut next.notification_bounce, factory_settings().notification_bounce, "Flash attention badges");
+                        resettable_switch(ui, p, &mut next.notification_wiggle, factory_settings().notification_wiggle, "Wiggle icons requesting attention");
+                        setting_heading(ui, p, &mut next.notification_bounce_secs, factory_settings().notification_bounce_secs, "Flash duration");
+                        ui.add_enabled(next.notification_bounce, Slider::new(&mut next.notification_bounce_secs, 1..=15).suffix(" s"));
+                    });
+                });
                 if !next.muted_apps.is_empty() && ui.button("Unmute all apps").clicked() {
                     next.muted_apps.clear();
                 }
@@ -3035,10 +3016,11 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                     p,
                     "Start CleanDock automatically when you sign in to Windows.",
                 );
-                settings_switch(
+                resettable_switch(
                     ui,
                     p,
                     &mut next.show_welcome,
+                    factory_settings().show_welcome,
                     "Show welcome screen on manual launch",
                 );
                 if ui.button("Show welcome screen").clicked() {
@@ -3051,50 +3033,22 @@ fn system_tab(ui: &mut Ui, p: Palette, next: &mut Settings, startup: bool, out: 
                 );
             });
             settings_card(ui, p, "Maintenance", |ui| {
-                settings_switch(
-                    ui,
-                    p,
-                    &mut next.diagnostic_logging,
-                    "Keep session diagnostic log",
-                );
-                msg(ui, p, "Stores recent errors and recovery events in memory only. Disable to clear it; nothing is uploaded.");
-                ui.label(startup_summary());
-                msg(ui, p, "CleanDock runs without administrator rights. Permissions are requested only when needed.");
-                settings_switch(
-                    ui,
-                    p,
-                    &mut next.emergency_restore,
-                    "Emergency restore shortcut",
-                );
-                msg(ui,p,"Ctrl + Alt + Shift + D restores the Windows taskbar. Restart with --safe-mode to troubleshoot.");
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Export preferences").clicked() {
-                        out.push(Command::ExportProfile);
-                    }
-                    if ui.button("Import preferences").clicked() {
-                        out.push(Command::ImportProfile);
-                    }
-                    if ui.button("Create settings backup").clicked() {
-                        out.push(Command::BackupPreferences);
-                    }
-                    if ui.button("Restore update backup").clicked() {
-                        out.push(Command::RestoreBackup);
-                    }
-                    if ui.button("Previous releases").clicked() {
-                        out.push(Command::Uri(
-                            "https://github.com/CleanDock-Org/CleanDock/releases",
-                        ));
-                    }
+                resettable_switch(ui, p, &mut next.emergency_restore, factory_settings().emergency_restore, "Emergency restore shortcut");
+                msg(ui, p, "Ctrl + Alt + Shift + D restores the Windows taskbar.");
+                CollapsingHeader::new("Diagnostics and backups").show(ui, |ui| {
+                    resettable_switch(ui, p, &mut next.diagnostic_logging, factory_settings().diagnostic_logging, "Keep session diagnostic log");
+                    msg(ui, p, "Recent errors and recovery events stay in memory; nothing is uploaded.");
+                    ui.label(startup_summary());
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Export preferences").clicked() { out.push(Command::ExportProfile); }
+                        if ui.button("Import preferences").clicked() { out.push(Command::ImportProfile); }
+                        if ui.button("Create backup").clicked() { out.push(Command::BackupPreferences); }
+                        if ui.button("Restore update backup").clicked() { out.push(Command::RestoreBackup); }
+                        if ui.button("Previous releases").clicked() { out.push(Command::Uri("https://github.com/CleanDock-Org/CleanDock/releases")); }
+                    });
+                    if ui.button("Reset General preferences").clicked() { reset_general(next); }
+                    msg(ui, p, "Reset preserves taskbar mode, startup registration, pins and update channel.");
                 });
-                msg(ui,p,"Import and export use CleanDock-profile.toml. The latest update backup is settings.pre-update.toml.");
-                if ui.button("Reset General preferences").clicked() {
-                    reset_general(next);
-                }
-                msg(
-            ui,
-            p,
-            "General reset preserves taskbar mode, startup registration, pins, and update channel.",
-        );
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Refresh system status").clicked() {
                         out.push(Command::Refresh);
@@ -3199,6 +3153,100 @@ enum DesktopPage {
     Display,
 }
 
+/// A lightweight, local illustration rather than a desktop capture. Use the
+/// draft values so it updates during slider drags, without creating windows.
+fn dock_appearance_preview(ui: &mut Ui, p: Palette, settings: &Settings) {
+    ui.label(RichText::new("Live dock preview").strong().color(p.text));
+    let light = match settings.theme {
+        Theme::Light => true,
+        Theme::Dark => false,
+        Theme::System => quick_light(p),
+    };
+    let palette = Palette::new(light);
+    let vertical = settings.dock_edge.vertical();
+    let (scene, _) = ui.allocate_exact_size(
+        vec2(ui.available_width().max(1.0), if vertical { 220.0 } else { 138.0 }),
+        Sense::hover(),
+    );
+    let painter = ui.painter().with_clip_rect(scene);
+    let backdrop = if light { Color32::from_rgb(211, 226, 244) } else { Color32::from_rgb(30, 49, 73) };
+    painter.rect_filled(scene, 12.0, backdrop);
+    // Abstract desktop colors behind the translucent dock, not captured wallpaper.
+    painter.circle_filled(scene.left_top() + vec2(scene.width() * 0.23, 18.0), 70.0,
+        if light { Color32::from_rgb(182, 208, 238) } else { Color32::from_rgb(47, 77, 109) });
+    let along = if vertical { scene.height() } else { scene.width() };
+    let across = if vertical { scene.width() } else { scene.height() };
+    let size = settings.icon_size.max(1.0);
+    let magnified = size * settings.magnification;
+    let length = size * 2.0 + magnified + settings.icon_spacing * 2.0 + 18.0;
+    let thickness = settings.dock_size.max(size + 12.0);
+    let envelope = thickness + (magnified - size).max(0.0);
+    let scale = ((along - 16.0) / length).min((across - 16.0) / envelope).min(1.0).max(0.01);
+    let (length, thickness) = (length * scale, thickness * scale);
+    let dock_size = if vertical { vec2(thickness, length) } else { vec2(length, thickness) };
+    let center = match settings.dock_edge {
+        DockEdge::Top => pos2(scene.center().x, scene.top() + thickness / 2.0 + 8.0),
+        DockEdge::Bottom => pos2(scene.center().x, scene.bottom() - thickness / 2.0 - 8.0),
+        DockEdge::Left => pos2(scene.left() + thickness / 2.0 + 8.0, scene.center().y),
+        DockEdge::Right => pos2(scene.right() - thickness / 2.0 - 8.0, scene.center().y),
+    };
+    let dock = Rect::from_center_size(center, dock_size);
+    let radius = crate::geometry::dock_corner_radius(dock, settings.effective_roundness());
+    let base = if settings.custom_tint {
+        Color32::from_rgb(settings.tint[0], settings.tint[1], settings.tint[2])
+    } else if settings.dock_style == DockStyle::Retro {
+        if light { Color32::from_rgb(210, 214, 220) } else { Color32::from_rgb(53, 58, 65) }
+    } else { palette.panel };
+    let alpha = (settings.opacity as f32 * 2.55).round() as u8;
+    painter.rect_filled(dock, radius, Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha));
+    painter.rect_stroke(dock, radius, Stroke::new(1.0_f32, if settings.effective_glass() { Color32::from_white_alpha(170) } else { palette.border }));
+    let gap = settings.icon_spacing * scale;
+    let mut cursor = -length / 2.0 + 9.0 * scale;
+    for (i, icon) in [Icon::Sliders, Icon::Gear, Icon::Sun].into_iter().enumerate() {
+        let side = if i == 1 { magnified * scale } else { size * scale };
+        let at = cursor + side / 2.0;
+        let zoom_offset = (side - size * scale).max(0.0) / 2.0;
+        let inward = match settings.dock_edge {
+            DockEdge::Top => vec2(0.0, zoom_offset),
+            DockEdge::Bottom => vec2(0.0, -zoom_offset),
+            DockEdge::Left => vec2(zoom_offset, 0.0),
+            DockEdge::Right => vec2(-zoom_offset, 0.0),
+        };
+        let c = center + if vertical { vec2(0.0, at) } else { vec2(at, 0.0) } + inward;
+        let tile = Rect::from_center_size(c, vec2(side, side));
+        if i == 1 {
+            let artwork = icon_tile(&painter, tile, settings.icon_shape, light, 1.0);
+            settings_app_icon(&painter, artwork, light, IconShape::Native);
+        } else {
+            let fill = if i == 0 { Color32::from_rgb(56, 117, 194) } else { Color32::from_rgb(38, 139, 122) };
+            painter.rect_filled(tile, settings.icon_shape.radius(side), fill);
+            if side >= 23.0 { glyph(&painter, c, icon, Color32::WHITE); }
+        }
+        cursor += side + gap;
+        if i == 1 && settings.indicator_style != crate::settings::IndicatorStyle::None {
+            let dot = match settings.dock_edge {
+                DockEdge::Top => pos2(c.x, dock.top() + 3.0),
+                DockEdge::Bottom => pos2(c.x, dock.bottom() - 3.0),
+                DockEdge::Left => pos2(dock.left() + 3.0, c.y),
+                DockEdge::Right => pos2(dock.right() - 3.0, c.y),
+            };
+            use crate::settings::IndicatorStyle;
+            match settings.indicator_style {
+                IndicatorStyle::Bars => {
+                    let size = if vertical { vec2(3.0, 12.0) } else { vec2(12.0, 3.0) };
+                    painter.rect_filled(Rect::from_center_size(dot, size), 1.5, palette.accent);
+                }
+                IndicatorStyle::Glow => {
+                    painter.circle_filled(dot, 6.0, palette.accent.gamma_multiply(0.3));
+                    painter.circle_filled(dot, 2.5, palette.accent);
+                }
+                _ => { painter.circle_filled(dot, 2.0, palette.accent); }
+            }
+        }
+    }
+    msg(ui, p, "Illustrative preview · desktop blur and running apps may differ.");
+}
+
 fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize) {
     let id = Id::new("desktop-subpage");
     let mut page = ui
@@ -3232,7 +3280,7 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
         DesktopPage::Home => {
             ui.vertical_centered(|ui| {
                 ui.add_space(12.0);
-                let (rect, _) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(vec2(82.0, 82.0), Sense::hover());
                 if !paint_themed_settings_icon(ui.painter(), rect, p, true) {
                     ui.painter().rect_filled(rect, 18.0, p.tile);
                     glyph(ui.painter(), rect.center(), Icon::Gear, p.text);
@@ -3248,7 +3296,7 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
                         .size(13.0)
                         .color(p.muted),
                 );
-                ui.add_space(18.0);
+                ui.add_space(12.0);
             });
             for (target, label, icon) in [
                 (DesktopPage::Personalization, "Personalization", Icon::Sun),
@@ -3258,68 +3306,22 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
                 (DesktopPage::Launcher, "Launcher", Icon::Chevron),
                 (DesktopPage::Display, "Display & Position", Icon::Sliders),
             ] {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
-                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
-                ui.painter().rect_filled(
-                    rect,
-                    10.0,
-                    if response.hovered() {
-                        p.accent.gamma_multiply(0.18)
-                    } else {
-                        p.tile
-                    },
-                );
-                ui.painter()
-                    .rect_stroke(rect, 10.0, Stroke::new(1.0, p.border));
-                glyph(
-                    ui.painter(),
-                    pos2(rect.left() + 24.0, rect.center().y),
-                    icon,
-                    p.text,
-                );
-                text(
-                    ui.painter(),
-                    pos2(rect.left() + 48.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    label,
-                    14.0,
-                    p.text,
-                );
-                text(
-                    ui.painter(),
-                    pos2(rect.right() - 18.0, rect.center().y),
-                    Align2::CENTER_CENTER,
-                    "›",
-                    22.0,
-                    p.muted,
-                );
-                if response.has_focus() {
-                    focus_ring(ui.painter(), rect, 10.0, p);
-                }
-                if response.clicked() {
+                if settings_nav_row(ui, p, label, icon) {
                     page = target;
                     ui.ctx().request_repaint();
                 }
-                response.on_hover_cursor(CursorIcon::PointingHand);
             }
         }
         DesktopPage::Personalization => {
             settings_card(ui, p, "Personalization", |ui| {
-                ui.label(RichText::new("Color theme").strong().color(p.text));
+                setting_heading(ui, p, &mut next.theme, factory_settings().theme, "Color theme");
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut next.theme, Theme::System, "System");
                     ui.selectable_value(&mut next.theme, Theme::Light, "Light");
                     ui.selectable_value(&mut next.theme, Theme::Dark, "Dark");
                 });
-                ui.label(RichText::new("Settings layout").strong().color(p.text));
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut next.classic_settings_ui, false, "Modern");
-                    ui.selectable_value(&mut next.classic_settings_ui, true, "Classic");
-                });
-                ui.separator();
                 ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
-                ui.label(RichText::new("Dock style").strong().color(p.text));
+                setting_heading(ui, p, &mut next.dock_style, factory_settings().dock_style, "Dock style");
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut next.dock_style, DockStyle::Classic, "Classic shelf");
                     ui.selectable_value(&mut next.dock_style, DockStyle::Modern, "Modern");
@@ -3327,102 +3329,55 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
                     ui.selectable_value(&mut next.dock_style, DockStyle::Glass, "Glass");
                 });
                 let modern = next.dock_style == DockStyle::Modern;
-                ui.add_enabled_ui(modern, |ui| {
-                    settings_switch(
-                        ui,
-                        p,
-                        &mut next.liquid_glass,
-                        "Liquid Glass (translucent highlights)",
-                    );
-                });
-                ui.add_enabled_ui(!modern, |ui| {
-                    settings_switch(
-                        ui,
-                        p,
-                        &mut next.classic_reflections,
-                        "Classic icon reflections",
-                    );
-                });
-                if !modern {
-                    msg(
-                        ui,
-                        p,
-                        "Classic uses a fixed shelf shape. Modern preferences are preserved.",
-                    );
-                }
-                ui.add_enabled_ui(
-                    matches!(next.dock_style, DockStyle::Modern | DockStyle::Glass),
-                    |ui| {
-                        settings_switch(ui, p, &mut next.adaptive_glass, "Adaptive glass tint");
-                    },
-                );
-                settings_switch(
-                    ui,
-                    p,
-                    &mut next.control_center_blur,
-                    "Frosted glass for Control Center and Notifications",
-                );
-                msg(
-                    ui,
-                    p,
-                    "Uses Windows acrylic on supported systems; falls back to a solid tinted surface.",
-                );
-                settings_switch(ui, p, &mut next.custom_tint, "Use custom dock tint");
-                ui.add_enabled_ui(next.custom_tint, |ui| {
-                    ui.color_edit_button_srgb(&mut next.tint);
-                });
-                ui.label("Dock opacity");
+                resettable_switch(ui, p, &mut next.control_center_blur, factory_settings().control_center_blur, "Frosted glass for flyouts")
+                    .on_hover_text("Windows acrylic for Control Center and Notifications, with a tinted fallback.");
+                setting_heading(ui, p, &mut next.opacity, factory_settings().opacity, "Dock opacity");
                 ui.add(Slider::new(&mut next.opacity, crate::settings::OPACITY).suffix("%"));
-                ui.label("Corner roundness");
-                ui.add_enabled(
-                    modern,
-                    Slider::new(&mut next.dock_roundness, crate::settings::DOCK_ROUNDNESS)
-                        .suffix("%"),
-                );
-                // A small live sample illustrates the rounding, independent of icon size.
-                let (sample, _) = ui.allocate_exact_size(
-                    vec2(ui.available_width().min(300.0), 34.0),
-                    Sense::hover(),
-                );
-                let radius =
-                    crate::geometry::dock_corner_radius(sample, next.effective_roundness());
-                ui.painter().rect_filled(sample, radius, p.panel);
-                ui.painter()
-                    .rect_stroke(sample, radius, Stroke::new(1.0_f32, p.border));
-                text(
-                    ui.painter(),
-                    sample.center(),
-                    Align2::CENTER_CENTER,
-                    "Corner preview",
-                    12.0,
-                    p.muted,
-                );
+                CollapsingHeader::new("Advanced appearance").show(ui, |ui| {
+                    setting_heading(ui, p, &mut next.classic_settings_ui, factory_settings().classic_settings_ui, "Settings layout");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.selectable_value(&mut next.classic_settings_ui, false, "Modern");
+                        ui.selectable_value(&mut next.classic_settings_ui, true, "Classic");
+                    });
+                    ui.add_enabled_ui(modern, |ui| {
+                        resettable_switch(ui, p, &mut next.liquid_glass, factory_settings().liquid_glass, "Liquid Glass highlights");
+                    });
+                    ui.add_enabled_ui(!modern, |ui| {
+                        resettable_switch(ui, p, &mut next.classic_reflections, factory_settings().classic_reflections, "Classic icon reflections");
+                    });
+                    ui.add_enabled_ui(matches!(next.dock_style, DockStyle::Modern | DockStyle::Glass), |ui| {
+                        resettable_switch(ui, p, &mut next.adaptive_glass, factory_settings().adaptive_glass, "Adaptive glass tint");
+                    });
+                    resettable_switch(ui, p, &mut next.custom_tint, factory_settings().custom_tint, "Custom dock tint");
+                    ui.add_enabled_ui(next.custom_tint, |ui| {
+                        setting_heading(ui, p, &mut next.tint, factory_settings().tint, "Tint color");
+                        ui.color_edit_button_srgb(&mut next.tint);
+                    });
+                    setting_heading(ui, p, &mut next.dock_roundness, factory_settings().dock_roundness, "Corner roundness");
+                    ui.add_enabled(modern, Slider::new(&mut next.dock_roundness, crate::settings::DOCK_ROUNDNESS).suffix("%"));
+                });
+                dock_appearance_preview(ui, p, next);
             });
         }
         DesktopPage::DockIcons => {
             settings_card(ui, p, "Dock & Icons", |ui| {
                 ui.spacing_mut().slider_width = (ui.available_width() - 85.0).clamp(72.0, 300.0);
-                ui.label(RichText::new("Icon shape").strong().color(p.text));
+                setting_heading(ui, p, &mut next.icon_shape, factory_settings().icon_shape, "Icon shape");
                 ui.horizontal_wrapped(|ui| {
                     for shape in IconShape::ALL {
                         ui.selectable_value(&mut next.icon_shape, shape, shape.label());
                     }
                 });
-                ui.horizontal(|ui| {
-                    let (sample, _) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
-                    settings_app_icon(ui.painter(), sample, p.text.r() < 128, next.icon_shape);
-                    msg(ui, p, "Original app artwork is preserved.");
-                });
                 ui.separator();
-                ui.label("Icon size");
+                setting_heading(ui, p, &mut next.icon_size, factory_settings().icon_size, "Icon size");
                 ui.add(
                     Slider::new(&mut next.icon_size, crate::settings::ICON_SIZE)
                         .integer()
                         .suffix(" px"),
                 );
                 next.ensure_dock_fit();
-                ui.label("Dock height");
                 let minimum_height = next.minimum_dock_height();
+                setting_heading(ui, p, &mut next.dock_size, factory_settings().dock_size.max(minimum_height), "Dock height");
                 ui.add(
                     Slider::new(&mut next.dock_size, minimum_height..=99.0)
                         .integer()
@@ -3432,122 +3387,117 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
                 if ui.button("Fit dock to icons").clicked() {
                     next.dock_size = 40.0_f32.max(minimum_height);
                 }
-                ui.label("Icon spacing");
+                setting_heading(ui, p, &mut next.icon_spacing, factory_settings().icon_spacing, "Icon spacing");
                 ui.add(
                     Slider::new(&mut next.icon_spacing, crate::settings::ICON_SPACING)
                         .integer()
                         .suffix(" px"),
                 );
-                ui.label("Hover magnification");
+                setting_heading(ui, p, &mut next.magnification, factory_settings().magnification, "Hover magnification");
                 ui.add(
                     Slider::new(&mut next.magnification, crate::settings::MAGNIFICATION)
                         .step_by(0.05)
                         .max_decimals(2)
                         .suffix("×"),
                 );
+                dock_appearance_preview(ui, p, next);
             });
         }
         DesktopPage::Motion => {
             settings_card(ui, p, "Motion & Performance", |ui| {
-                settings_switch(ui, p, &mut next.low_resource_mode, "Low-resource mode");
+                resettable_switch(ui, p, &mut next.low_resource_mode, factory_settings().low_resource_mode, "Low-resource mode");
                 msg(ui, p, "Pause decorative motion, live previews and native acrylic; poll background audio, radio and power state less often. Taskbar protection stays enabled.");
-                settings_switch(ui, p, &mut next.animations, "Enable animations");
-                ui.add_enabled_ui(next.animations, |ui| {
+                let current = if !next.animations { 0u8 } else if next.reduced_motion { 1 } else { 2 };
+                let mut choice = current;
+                let defaults = factory_settings();
+                let default_choice = if !defaults.animations { 0 } else if defaults.reduced_motion { 1 } else { 2 };
+                setting_heading(ui, p, &mut choice, default_choice, "Animation level");
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut choice, 0, "Off");
+                    ui.selectable_value(&mut choice, 1, "Reduced");
+                    ui.selectable_value(&mut choice, 2, "Full");
+                });
+                if choice != current {
+                    next.animations = choice != 0;
+                    next.reduced_motion = choice == 1;
+                }
+                ui.add_enabled_ui(next.animations && !next.reduced_motion && !next.low_resource_mode, |ui| {
                     use crate::settings::AnimationProfile::*;
-                    ui.label(RichText::new("Motion profile").strong().color(p.text));
+                    setting_heading(ui, p, &mut next.animation_profile, factory_settings().animation_profile, "Motion profile");
                     ui.horizontal_wrapped(|ui| {
-                        for (profile, name) in [
-                            (Fast, "Fast"),
-                            (Smooth, "Smooth"),
-                            (Playful, "Playful"),
-                            (Minimal, "Minimal"),
-                        ] {
+                        for (profile, name) in [(Fast, "Fast"), (Smooth, "Smooth"), (Playful, "Playful"), (Minimal, "Minimal")] {
                             ui.selectable_value(&mut next.animation_profile, profile, name);
                         }
                     });
-                    msg(
-                        ui,
-                        p,
-                        "Minimal keeps short transitions without expressive icon motion.",
-                    );
                 });
-                settings_switch(ui, p, &mut next.reduced_motion, "Reduce motion");
-                settings_switch(
-                    ui,
-                    p,
-                    &mut next.battery_saver_mode,
-                    "Reduce motion in Windows battery saver",
-                );
-                ui.add(
-                    Slider::new(&mut next.animation_speed, 0.5..=2.0)
-                        .text("Animation speed")
-                        .suffix("×"),
-                );
-                ui.add_enabled_ui(next.animations, |ui| {
-                    settings_switch(ui, p, &mut next.launch_bounce, "Launch bounce");
+                resettable_switch(ui, p, &mut next.live_previews, factory_settings().live_previews, "Live window previews");
+                CollapsingHeader::new("Advanced performance").show(ui, |ui| {
+                    resettable_switch(ui, p, &mut next.battery_saver_mode, factory_settings().battery_saver_mode, "Reduce motion in Windows battery saver");
+                    ui.add_enabled_ui(settings_motion_enabled(next), |ui| {
+                        setting_heading(ui, p, &mut next.animation_speed, factory_settings().animation_speed, "Animation speed");
+                        ui.add(Slider::new(&mut next.animation_speed, 0.5..=2.0).suffix("×"));
+                        resettable_switch(ui, p, &mut next.launch_bounce, factory_settings().launch_bounce, "Launch bounce");
+                        resettable_switch(ui, p, &mut next.minimize_feedback, factory_settings().minimize_feedback, "Minimize feedback animation");
+                    });
+                    resettable_switch(ui, p, &mut next.compact_rendering, factory_settings().compact_rendering, "Compact rendering")
+                        .on_hover_text("Reduces GPU work by rendering only the dock and open panel.");
                 });
-                settings_switch(ui, p, &mut next.live_previews, "Live window previews");
-                settings_switch(ui, p, &mut next.compact_rendering, "Compact rendering")
-                        .on_hover_text("Reduces GPU work by rendering only the dock and open panel. Disable for full-monitor compatibility.");
-                msg(
-                    ui,
-                    p,
-                    "Compact rendering is recommended for lower GPU usage.",
-                );
             });
         }
         DesktopPage::Contents => {
             settings_card(ui, p, "Dock Contents", |ui| {
-                settings_switch(ui, p, &mut next.show_running, "Show unpinned running apps");
-                settings_switch(ui, p, &mut next.show_recent_apps, "Recent applications");
-                settings_switch(ui, p, &mut next.folder_stacks, "Pinned folder stacks");
+                resettable_switch(ui, p, &mut next.show_running, factory_settings().show_running, "Show unpinned running apps");
+                resettable_switch(ui, p, &mut next.show_recent_apps, factory_settings().show_recent_apps, "Recent applications");
+                resettable_switch(ui, p, &mut next.folder_stacks, factory_settings().folder_stacks, "Pinned folder stacks");
                 ui.add_enabled_ui(next.folder_stacks, |ui| {
-                    settings_switch(
+                    resettable_switch(
                         ui,
                         p,
                         &mut next.folder_stack_list,
+                        factory_settings().folder_stack_list,
                         "Folder list instead of grid",
                     );
-                    settings_switch(
+                    resettable_switch(
                         ui,
                         p,
                         &mut next.spring_loaded_folders,
+                        factory_settings().spring_loaded_folders,
                         "Open a folder when dragging files over its icon",
                     );
                 });
-                settings_switch(ui, p, &mut next.show_recycle_bin, "Recycle Bin");
-                settings_switch(
+                resettable_switch(ui, p, &mut next.show_recycle_bin, factory_settings().show_recycle_bin, "Recycle Bin");
+                resettable_switch(
                     ui,
                     p,
                     &mut next.show_minimized_windows,
+                    factory_settings().show_minimized_windows,
                     "Separate minimized windows",
                 );
-                settings_switch(ui, p, &mut next.show_separators, "Section separators");
-                settings_switch(
+                resettable_switch(ui, p, &mut next.show_separators, factory_settings().show_separators, "Section separators");
+                resettable_switch(
                     ui,
                     p,
                     &mut next.task_view_button,
+                    factory_settings().task_view_button,
                     "Windows Task View shortcut",
                 );
-                settings_switch(
+                resettable_switch(
                     ui,
                     p,
                     &mut next.application_overview,
+                    factory_settings().application_overview,
                     "Show window picker for apps with multiple windows",
                 );
-                settings_switch(
+                resettable_switch(
                     ui,
                     p,
                     &mut next.double_click_minimize,
+                    factory_settings().double_click_minimize,
                     "Double-click to minimize all app windows",
                 );
-                settings_switch(
-                    ui,
-                    p,
-                    &mut next.minimize_feedback,
-                    "Minimize feedback animation",
-                );
-                ui.label("Running indicator");
+            });
+            settings_card(ui, p, "Indicators & status", |ui| {
+                setting_heading(ui, p, &mut next.indicator_style, factory_settings().indicator_style, "Running indicator");
                 ui.horizontal_wrapped(|ui| {
                     use crate::settings::IndicatorStyle::*;
                     for (style, label) in [
@@ -3560,70 +3510,74 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
                         ui.selectable_value(&mut next.indicator_style, style, label);
                     }
                 });
-                settings_switch(ui, p, &mut next.show_tooltips, "App name tooltips");
-                settings_switch(ui, p, &mut next.show_clock, "Show clock");
-                settings_switch(ui, p, &mut next.show_media, "Show media player in dock");
+                resettable_switch(ui, p, &mut next.show_tooltips, factory_settings().show_tooltips, "App name tooltips");
+                resettable_switch(ui, p, &mut next.show_clock, factory_settings().show_clock, "Show clock");
+                resettable_switch(ui, p, &mut next.show_media, factory_settings().show_media, "Show media player in dock");
                 msg(
                     ui,
                     p,
                     "When off, playback controls appear in Control Center.",
                 );
                 ui.add_enabled_ui(next.show_clock, |ui| {
+                    setting_heading(ui, p, &mut next.clock_24h, factory_settings().clock_24h, "Time format");
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("Time format");
                         ui.selectable_value(&mut next.clock_24h, false, "12-hour");
                         ui.selectable_value(&mut next.clock_24h, true, "24-hour");
                     });
                 });
-                settings_switch(ui, p, &mut next.show_widgets, "Show Windows Widgets button")
+                resettable_switch(ui, p, &mut next.show_widgets, factory_settings().show_widgets, "Show Windows Widgets button")
                         .on_hover_text("Reserves space for Windows Widgets when the Windows taskbar Widgets setting is enabled.");
             });
         }
         DesktopPage::Launcher => {
             settings_card(ui, p, "Launcher", |ui| {
-                settings_switch(
+                resettable_switch(
                     ui,
                     p,
                     &mut next.quick_calculator,
+                    factory_settings().quick_calculator,
                     "Calculator and unit conversions",
                 );
-                settings_switch(ui, p, &mut next.quick_commands, "Quick system commands");
-                settings_switch(
+                resettable_switch(ui, p, &mut next.quick_commands, factory_settings().quick_commands, "Quick system commands");
+                resettable_switch(
                     ui,
                     p,
                     &mut next.recent_documents,
+                    factory_settings().recent_documents,
                     "Recent documents from Windows",
                 );
             });
         }
         DesktopPage::Display => {
             settings_card(ui, p, "Display & Position", |ui| {
-                if settings_switch(
-                    ui,
-                    p,
-                    &mut next.intelligent_hide,
-                    "Auto-hide when apps overlap the dock",
-                )
-                .changed()
-                    && next.intelligent_hide
-                {
-                    next.avoid_window_overlap = false;
+                let previous = if next.intelligent_hide { 1u8 } else if next.avoid_window_overlap { 2 } else { 0 };
+                let mut policy = previous;
+                let defaults = factory_settings();
+                let default_policy = if defaults.intelligent_hide { 1 } else if defaults.avoid_window_overlap { 2 } else { 0 };
+                setting_heading(ui, p, &mut policy, default_policy, "Dock visibility");
+                ui.radio_value(&mut policy, 0, "Keep dock visible");
+                ui.radio_value(&mut policy, 1, "Auto-hide when overlapped");
+                ui.radio_value(&mut policy, 2, "Reserve entire screen edge");
+                if policy != previous {
+                    next.intelligent_hide = policy == 1;
+                    next.avoid_window_overlap = policy == 2;
                 }
-                msg(
-                        ui,
-                        p,
-                        "Move the cursor into the dock's original area or along its screen edge to reveal it.",
-                    );
-                settings_switch(
-                    ui,
-                    p,
-                    &mut next.fullscreen_hide,
-                    "Hide over fullscreen apps",
-                );
-                settings_switch(
+                resettable_switch(ui, p, &mut next.fullscreen_hide, factory_settings().fullscreen_hide, "Hide over fullscreen apps");
+                if next.intelligent_hide || next.fullscreen_hide {
+                    CollapsingHeader::new("Hide and reveal timing").show(ui, |ui| {
+                        setting_heading(ui, p, &mut next.reveal_delay_ms, factory_settings().reveal_delay_ms, "Reveal delay");
+                        ui.add(Slider::new(&mut next.reveal_delay_ms, 0..=1000).suffix(" ms"));
+                        setting_heading(ui, p, &mut next.hide_delay_ms, factory_settings().hide_delay_ms, "Hide delay");
+                        ui.add(Slider::new(&mut next.hide_delay_ms, 0..=1500).suffix(" ms"));
+                    });
+                }
+            });
+            settings_card(ui, p, "Display & position", |ui| {
+                resettable_switch(
                     ui,
                     p,
                     &mut next.remember_display_positions,
+                    factory_settings().remember_display_positions,
                     "Remember position for each display",
                 );
                 ui.horizontal_wrapped(|ui| {
@@ -3662,6 +3616,7 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
                         reset_appearance(next);
                     }
                 });
+                dock_appearance_preview(ui, p, next);
             });
         }
     }
@@ -3669,6 +3624,53 @@ fn appearance_tab(ui: &mut Ui, p: Palette, next: &mut Settings, monitors: usize)
         ui.ctx().data_mut(|d| d.insert_temp(transition, now));
     }
     ui.ctx().data_mut(|d| d.insert_temp(id, page));
+}
+
+// Keep the four-category navigation, but let search find the actual
+// destination rather than requiring the category's name.
+fn settings_search_route(tab: SettingsTab, query: &str) -> bool {
+    if query.is_empty() { return true; }
+    let has = |words: &str| words.contains(query);
+    has(&tab.label().to_lowercase()) || has(&tab.description().to_lowercase()) || match tab {
+        SettingsTab::System => has("taskbar integration floating replacement restore notifications notification badges quiet attention wiggle flash startup maintenance diagnostics backup export import welcome"),
+        SettingsTab::Appearance => has("personalization theme dark light glass tint opacity classic settings layout dock icons size shape magnification spacing motion animation performance low-resource preview rendering contents folders recycle clock media widgets running indicators launcher calculator documents display position auto-hide fullscreen reserve"),
+        SettingsTab::Updates => has("check for updates automatic updates update preferences beta preview channel release notes"),
+        SettingsTab::About => has("application information version build device system help support diagnostics legal privacy terms credits source code"),
+    }
+}
+
+fn route_settings_search(ctx: &Context, tab: SettingsTab, query: &str) {
+    let has = |words: &str| !query.is_empty() && words.contains(query);
+    ctx.data_mut(|d| {
+        d.insert_temp(Id::new("general-subpage"), if tab == SettingsTab::System {
+            if has("taskbar integration floating replacement restore") { GeneralPage::Taskbar }
+            else if has("notifications badges quiet attention wiggle flash") { GeneralPage::Notifications }
+            else if has("startup maintenance diagnostics backup export import welcome") { GeneralPage::Startup }
+            else { GeneralPage::Home }
+        } else { GeneralPage::Home });
+        d.insert_temp(Id::new("desktop-subpage"), if tab == SettingsTab::Appearance {
+            if has("personalization theme dark light glass tint opacity classic settings layout appearance preview live dock preview") { DesktopPage::Personalization }
+            else if has("dock icons icon size shape magnification spacing height") { DesktopPage::DockIcons }
+            else if has("motion animation performance low-resource preview rendering") { DesktopPage::Motion }
+            else if has("contents folders recycle clock media widgets running indicators") { DesktopPage::Contents }
+            else if has("launcher calculator documents") { DesktopPage::Launcher }
+            else if has("display position auto-hide fullscreen reserve") { DesktopPage::Display }
+            else { DesktopPage::Home }
+        } else { DesktopPage::Home });
+        d.insert_temp(Id::new("updates-subpage"), if tab == SettingsTab::Updates {
+            if has("check for updates") { InfoPage::First }
+            else if has("automatic updates update preferences beta preview channel") { InfoPage::Second }
+            else if has("release notes") { InfoPage::Fourth }
+            else { InfoPage::Home }
+        } else { InfoPage::Home });
+        d.insert_temp(Id::new("about-subpage"), if tab == SettingsTab::About {
+            if has("application information version build credits source code") { InfoPage::First }
+            else if has("device system information") { InfoPage::Second }
+            else if has("help support diagnostics") { InfoPage::Fourth }
+            else if has("legal privacy terms") { InfoPage::Fifth }
+            else { InfoPage::Home }
+        } else { InfoPage::Home });
+    });
 }
 
 /// Native settings viewport: reuse the original section renderers and commands.
@@ -3701,23 +3703,24 @@ pub(crate) fn settings_window(
     }
     if modern {
         p.panel = if light {
-            Color32::from_rgb(241, 245, 250)
+            Color32::from_rgb(243, 246, 250)
         } else {
-            Color32::from_rgb(18, 23, 31)
+            Color32::from_rgb(22, 26, 33)
         };
         p.tile = if light {
             Color32::WHITE
         } else {
-            Color32::from_rgb(30, 37, 48)
+            Color32::from_rgb(32, 38, 47)
         };
         p.border = if light {
             Color32::from_rgb(213, 223, 235)
         } else {
-            Color32::from_rgb(52, 63, 80)
+            Color32::from_rgb(56, 64, 77)
         };
     }
     // Popups and child widgets must inherit the same base theme.
     ctx.set_visuals(p.settings_visuals(light));
+    ctx.data_mut(|d| d.insert_temp(Id::new("settings-motion-enabled"), settings_motion_enabled(settings)));
     let mut next = settings.clone();
     let sidebar = if modern {
         p.tile
@@ -3770,7 +3773,7 @@ pub(crate) fn settings_window(
                     ui.interact(hit, Id::new(("settings-window-button", id)), Sense::click());
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, hint));
                 let hovered = response.hovered();
-                let amount = if settings.animations && !settings.low_resource_mode {
+                let amount = if settings_motion_enabled(settings) {
                     ctx.animate_bool(response.id, hovered)
                 } else if hovered {
                     1.0
@@ -3787,7 +3790,7 @@ pub(crate) fn settings_window(
                         Stroke::new(1.0_f32, p.accent),
                     );
                 }
-                if response.clicked() {
+                if settings_activated(ui, &response) {
                     match id {
                         "close" => ctx.send_viewport_cmd(ViewportCommand::Close),
                         "minimize" => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
@@ -3804,181 +3807,215 @@ pub(crate) fn settings_window(
                 13.0,
                 p.muted,
             );
+            // This label reflects the application's overall beta status,
+            // independent of the user's selected update channel.
+            let beta = Rect::from_center_size(
+                pos2(rect.right() - 44.0, rect.center().y),
+                vec2(58.0, 23.0),
+            );
+            let (beta_fill, beta_border, beta_text) = if light {
+                (
+                    Color32::from_rgb(255, 243, 214),
+                    Color32::from_rgb(230, 192, 114),
+                    Color32::from_rgb(133, 79, 15),
+                )
+            } else {
+                (
+                    Color32::from_rgb(62, 45, 25),
+                    Color32::from_rgb(125, 87, 39),
+                    Color32::from_rgb(255, 203, 116),
+                )
+            };
+            ui.painter().rect_filled(beta, 11.5, beta_fill);
+            ui.painter()
+                .rect_stroke(beta, 11.5, Stroke::new(1.0_f32, beta_border));
+            text(
+                ui.painter(),
+                beta.center(),
+                Align2::CENTER_CENTER,
+                "BETA",
+                11.0,
+                beta_text,
+            );
             ui.painter().line_segment(
                 [rect.left_bottom(), rect.right_bottom()],
                 Stroke::new(1.0_f32, p.border),
             );
         });
-    SidePanel::left("settings-navigation")
-        .exact_width(if modern { 218.0 } else { 244.0 })
-        .resizable(false)
-        .frame(Frame::none().fill(sidebar).inner_margin(16.0))
-        .show(ctx, |ui| {
-            p.apply_settings(ui, light);
-            ui.label(
-                RichText::new(if modern {
-                    "Settings"
-                } else {
-                    "System Settings"
-                })
-                .size(21.0)
-                .strong()
-                .color(p.text),
-            );
-            ui.add_space(16.0);
-            let mut search = ctx.data_mut(|d| {
-                d.get_temp::<String>(Id::new("settings-search"))
-                    .unwrap_or_default()
-            });
-            ui.add(TextEdit::singleline(&mut search).hint_text("Search settings"));
-            ctx.data_mut(|d| d.insert_temp(Id::new("settings-search"), search.clone()));
-            ui.add_space(8.0);
-            let query = search.trim().to_lowercase();
-            let nav_height = (ui.available_height() - 54.0).max(40.0);
-            ScrollArea::vertical()
-                .id_salt("settings-navigation-scroll")
-                .max_height(nav_height)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
+    let compact = ctx.input(|i| i.screen_rect().width()) < 720.0;
+    if compact {
+        TopBottomPanel::top("settings-compact-navigation")
+            .frame(Frame::none().fill(sidebar).inner_margin(10.0))
+            .show(ctx, |ui| {
+                p.apply_settings(ui, light);
+                let mut search = ctx.data_mut(|d| d.get_temp::<String>(Id::new("settings-search")).unwrap_or_default());
+                ui.add(TextEdit::singleline(&mut search).desired_width(ui.available_width()).hint_text("Search settings"));
+                ctx.data_mut(|d| d.insert_temp(Id::new("settings-search"), search.clone()));
+                let query = search.trim().to_lowercase();
+                ui.horizontal_wrapped(|ui| {
                     for t in SettingsTab::ALL {
-                        if !query.is_empty()
-                            && !t.label().to_lowercase().contains(&query)
-                            && !t.description().to_lowercase().contains(&query)
-                        {
-                            continue;
-                        }
-                        let (rect, response) = ui.allocate_exact_size(
-                            vec2(ui.available_width(), if modern { 52.0 } else { 58.0 }),
-                            Sense::click(),
-                        );
-                        response.widget_info(|| {
-                            WidgetInfo::labeled(
-                                WidgetType::Button,
-                                true,
-                                format!("{}: {}", t.label(), t.description()),
-                            )
-                        });
-                        if response.clicked() {
+                        if settings_search_route(t, &query) && ui.selectable_label(*tab == t, t.label()).clicked() {
                             *tab = t;
-                            ctx.data_mut(|d| {
-                                d.insert_temp(Id::new("general-subpage"), GeneralPage::Home);
-                                d.insert_temp(Id::new("desktop-subpage"), DesktopPage::Home);
-                                d.insert_temp(Id::new("updates-subpage"), InfoPage::Home);
-                                d.insert_temp(Id::new("about-subpage"), InfoPage::Home);
-                            });
+                            route_settings_search(ctx, t, &query);
                         }
-                        let selected = *tab == t;
-                        let amount = if settings.animations && !settings.low_resource_mode {
-                            ctx.animate_bool(response.id.with("selected"), selected)
-                        } else if selected {
-                            1.0
-                        } else {
-                            0.0
-                        };
-                        let hover = if settings.animations && !settings.low_resource_mode {
-                            ctx.animate_bool(response.id.with("hover"), response.hovered())
-                        } else if response.hovered() {
-                            1.0
-                        } else {
-                            0.0
-                        };
-                        let fill = |c: Color32, alpha: f32| {
-                            Color32::from_rgba_unmultiplied(
-                                c.r(),
-                                c.g(),
-                                c.b(),
-                                (alpha.clamp(0.0, 1.0) * 255.0) as u8,
-                            )
-                        };
-                        ui.painter().rect_filled(
-                            rect,
-                            9.0,
-                            fill(
-                                p.accent,
-                                0.10 * hover + if modern { 0.14 * amount } else { 0.85 * amount },
-                            ),
-                        );
-                        if modern && selected {
-                            ui.painter().rect_filled(
-                                Rect::from_min_size(
-                                    pos2(rect.left(), rect.top() + 10.0),
-                                    vec2(3.0, rect.height() - 20.0),
-                                ),
-                                2.0,
-                                p.accent,
-                            );
-                        }
-                        let icon = match t {
-                            SettingsTab::System => Icon::Gear,
-                            SettingsTab::Appearance => Icon::Sliders,
-                            SettingsTab::Updates => Icon::Refresh,
-                            SettingsTab::About => Icon::Gear,
-                        };
-                        let center = pos2(rect.left() + 19.0, rect.center().y);
-                        let icon_color = match t {
-                            SettingsTab::Appearance => Color32::from_rgb(106, 92, 201),
-                            SettingsTab::Updates => Color32::from_rgb(45, 128, 222),
-                            _ => Color32::from_rgb(119, 123, 132),
-                        };
-                        let artwork: &[u8] = match t {
-                            SettingsTab::System => include_bytes!(concat!(
-                                env!("OUT_DIR"),
-                                "/SettingsGeneral-Icon.ico"
-                            )),
-                            SettingsTab::Updates => include_bytes!(concat!(
-                                env!("OUT_DIR"),
-                                "/SettingsSoftware-Icon.ico"
-                            )),
-                            SettingsTab::About => {
-                                include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico"))
-                            }
-                            SettingsTab::Appearance => include_bytes!(concat!(
-                                env!("OUT_DIR"),
-                                "/SettingsDesktop-Icon.ico"
-                            )),
-                        };
-                        let icon_rect = Rect::from_center_size(center, vec2(27.0, 27.0));
-                        let painted = if t == SettingsTab::Appearance {
-                            paint_themed_settings_icon(ui.painter(), icon_rect, p, true)
-                        } else {
-                            paint_embedded_icon(ui.painter(), icon_rect, t.label(), artwork)
-                        };
-                        if !painted {
-                            ui.painter().rect_filled(icon_rect, 6.0, icon_color);
-                            glyph(ui.painter(), center, icon, Color32::WHITE);
-                        }
-                        text(
-                            ui.painter(),
-                            pos2(rect.left() + 46.0, rect.center().y),
-                            Align2::LEFT_CENTER,
-                            t.label(),
-                            14.0,
-                            if selected && !modern {
-                                p.on_accent
-                            } else {
-                                p.text
-                            },
-                        );
-                        if response.has_focus() {
-                            ui.painter()
-                                .rect_stroke(rect, 9.0, Stroke::new(1.0_f32, p.accent));
-                        }
-                        ui.add_space(2.0);
                     }
                 });
-            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                ui.label(
-                    RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
-                        .small()
-                        .color(p.muted),
-                );
-                ui.label(
-                    RichText::new("Preferences save automatically")
-                        .small()
-                        .color(p.muted),
-                );
             });
-        });
+    } else {
+        SidePanel::left("settings-navigation")
+            .exact_width(if modern { 218.0 } else { 244.0 })
+            .resizable(false)
+            .frame(Frame::none().fill(sidebar).inner_margin(16.0))
+            .show(ctx, |ui| {
+                p.apply_settings(ui, light);
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+                    settings_app_icon(ui.painter(), r, light, IconShape::Native);
+                    ui.label(RichText::new("Settings").size(20.0).strong().color(p.text));
+                });
+                ui.add_space(10.0);
+                let mut search = ctx.data_mut(|d| {
+                    d.get_temp::<String>(Id::new("settings-search"))
+                        .unwrap_or_default()
+                });
+                ui.add(TextEdit::singleline(&mut search).hint_text("Search settings"));
+                ctx.data_mut(|d| d.insert_temp(Id::new("settings-search"), search.clone()));
+                ui.add_space(8.0);
+                let query = search.trim().to_lowercase();
+                let nav_height = (ui.available_height() - 54.0).max(40.0);
+                ScrollArea::vertical()
+                    .id_salt("settings-navigation-scroll")
+                    .max_height(nav_height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for t in SettingsTab::ALL {
+                            if !settings_search_route(t, &query) {
+                                continue;
+                            }
+                            let (rect, response) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), if modern { 46.0 } else { 54.0 }),
+                                Sense::click(),
+                            );
+                            response.widget_info(|| {
+                                WidgetInfo::labeled(
+                                    WidgetType::Button,
+                                    true,
+                                    format!("{}: {}", t.label(), t.description()),
+                                )
+                            });
+                            if settings_activated(ui, &response) {
+                                *tab = t;
+                                route_settings_search(ctx, t, &query);
+                            }
+                            let selected = *tab == t;
+                            let amount = if settings_motion_enabled(settings) {
+                                ctx.animate_bool(response.id.with("selected"), selected)
+                            } else if selected {
+                                1.0
+                            } else {
+                                0.0
+                            };
+                            let hover = if settings_motion_enabled(settings) {
+                                ctx.animate_bool(response.id.with("hover"), response.hovered())
+                            } else if response.hovered() {
+                                1.0
+                            } else {
+                                0.0
+                            };
+                            let fill = |c: Color32, alpha: f32| {
+                                Color32::from_rgba_unmultiplied(
+                                    c.r(),
+                                    c.g(),
+                                    c.b(),
+                                    (alpha.clamp(0.0, 1.0) * 255.0) as u8,
+                                )
+                            };
+                            ui.painter().rect_filled(
+                                rect,
+                                9.0,
+                                fill(
+                                    p.accent,
+                                    0.10 * hover + if modern { 0.14 * amount } else { 0.85 * amount },
+                                ),
+                            );
+                            if modern && selected {
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(
+                                        pos2(rect.left(), rect.top() + 10.0),
+                                        vec2(3.0, rect.height() - 20.0),
+                                    ),
+                                    2.0,
+                                    p.accent,
+                                );
+                            }
+                            let icon = match t {
+                                SettingsTab::System => Icon::Gear,
+                                SettingsTab::Appearance => Icon::Sliders,
+                                SettingsTab::Updates => Icon::Refresh,
+                                SettingsTab::About => Icon::Gear,
+                            };
+                            let center = pos2(rect.left() + 19.0, rect.center().y);
+                            let icon_color = match t {
+                                SettingsTab::Appearance => Color32::from_rgb(106, 92, 201),
+                                SettingsTab::Updates => Color32::from_rgb(45, 128, 222),
+                                _ => Color32::from_rgb(119, 123, 132),
+                            };
+                            let artwork: &[u8] = match t {
+                                SettingsTab::System => include_bytes!(concat!(
+                                    env!("OUT_DIR"),
+                                    "/SettingsGeneral-Icon.ico"
+                                )),
+                                SettingsTab::Updates => include_bytes!(concat!(
+                                    env!("OUT_DIR"),
+                                    "/SettingsSoftware-Icon.ico"
+                                )),
+                                SettingsTab::About => {
+                                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico"))
+                                }
+                                SettingsTab::Appearance => include_bytes!(concat!(
+                                    env!("OUT_DIR"),
+                                    "/SettingsDesktop-Icon.ico"
+                                )),
+                            };
+                            let icon_rect = Rect::from_center_size(center, vec2(27.0, 27.0));
+                            let painted = if t == SettingsTab::Appearance {
+                                paint_themed_settings_icon(ui.painter(), icon_rect, p, true)
+                            } else {
+                                paint_embedded_icon(ui.painter(), icon_rect, t.label(), artwork)
+                            };
+                            if !painted {
+                                ui.painter().rect_filled(icon_rect, 6.0, icon_color);
+                                glyph(ui.painter(), center, icon, Color32::WHITE);
+                            }
+                            text(
+                                ui.painter(),
+                                pos2(rect.left() + 46.0, rect.center().y),
+                                Align2::LEFT_CENTER,
+                                t.label(),
+                                14.0,
+                                if selected && !modern {
+                                    p.on_accent
+                                } else {
+                                    p.text
+                                },
+                            );
+                            if response.has_focus() {
+                                ui.painter()
+                                    .rect_stroke(rect, 9.0, Stroke::new(1.0_f32, p.accent));
+                            }
+                            ui.add_space(2.0);
+                        }
+                    });
+                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                    ui.label(
+                        RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                            .small()
+                            .color(p.muted),
+                    );
+
+                });
+            });
+    }
     let transition_id = Id::new("settings-page-transition");
     let now = ctx.input(|i| i.time);
     let started = ctx.data_mut(|d| {
@@ -3999,6 +4036,16 @@ pub(crate) fn settings_window(
     if progress < 1.0 {
         ctx.request_repaint();
     }
+    let compatibility = ctx.data_mut(|d| d.get_temp::<Compatibility>(Id::new("cleandock-compatibility")).unwrap_or_default());
+    if compatibility.safe_mode {
+        TopBottomPanel::bottom("settings-safe-mode")
+            .frame(Frame::none().fill(p.tile).inner_margin(10.0))
+            .show(ctx, |ui| {
+                p.apply_settings(ui, light);
+                ui.label(RichText::new("Safe mode · read-only preferences").strong().color(p.danger));
+                msg(ui, p, "Native taskbar replacement and automatic updates are off. Quit and restart normally to retry. If the problem persists, review Help & Support.");
+            });
+    }
     if let Some(message) = notice {
         TopBottomPanel::bottom("settings-feedback")
             .frame(Frame::none().fill(p.tile).inner_margin(12.0))
@@ -4007,14 +4054,15 @@ pub(crate) fn settings_window(
                 let failed =
                     message.starts_with("Failed") || message.to_lowercase().contains("failed");
                 ui.label(RichText::new(message).color(if failed { p.danger } else { p.accent }));
+                if failed { show_error_suggestion(ui, p, message); }
             });
     }
     CentralPanel::default()
-        .frame(Frame::none().fill(background).inner_margin(24.0))
+        .frame(Frame::none().fill(background).inner_margin(if compact { 12.0 } else { 24.0 }))
         .show(ctx, |ui| {
             p.apply_settings(ui, light);
             ui.spacing_mut().item_spacing = vec2(9.0, 12.0);
-            ui.spacing_mut().button_padding = vec2(12.0, 7.0);
+            ui.spacing_mut().button_padding = vec2(13.0, 7.0);
             ScrollArea::vertical()
                 .id_salt(("settings-window-scroll", *tab))
                 .auto_shrink([false, false])
@@ -4059,7 +4107,8 @@ pub fn preferences(
             .layout(Layout::top_down(Align::Min)),
     );
     child.set_clip_rect(ui.clip_rect().intersect(rect.shrink(10.0)));
-    p.apply(&mut child);
+    p.apply_settings(&mut child, light);
+    child.ctx().data_mut(|d| d.insert_temp(Id::new("settings-motion-enabled"), settings_motion_enabled(settings)));
     child.spacing_mut().item_spacing = vec2(7.0, 8.0);
     child.spacing_mut().button_padding = vec2(9.0, 5.0);
 
@@ -4108,6 +4157,7 @@ pub fn preferences(
             ui.set_min_width(ui.available_width());
             if let Some(s) = notice {
                 ui.label(RichText::new(s).small().color(p.accent));
+                show_error_suggestion(ui, p, s);
             }
             match tab {
                 SettingsTab::System => system_tab(ui, p, &mut next, startup, out),
@@ -4169,6 +4219,39 @@ fn header(ui: &mut Ui, p: Palette, title: &str, out: &mut Vec<Command>) {
         }
         ui.label(RichText::new(title).size(19.0).strong().color(p.text));
     });
+}
+
+fn error_suggestion(message: &str) -> Option<&'static str> {
+    let m = message.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| m.contains(word));
+    if has(&["checksum", "sha-256", "digest", "installer size", "size mismatch", "installer larger", "installer smaller", "truncated"]) {
+        Some("Do not run the installer. Check for updates again; if the problem persists, report the release to CleanDock support.")
+    } else if has(&["404", "no public", "no stable", "no matching windows installer"]) {
+        Some("Check the selected update channel. If this is a new release, wait for its Windows installer and checksums to finish publishing.")
+    } else if has(&["download cancelled"]) {
+        Some("Nothing was installed. Check for updates when you are ready to download again.")
+    } else if has(&["403", "429", "rate limit"]) {
+        Some("GitHub may be limiting requests. Wait a few minutes, then check again.")
+    } else if has(&["timed out", "timeout", "connection", "network", "error sending request", "dns"]) {
+        Some("Check your internet connection and try again. If using a proxy, verify that it allows GitHub downloads.")
+    } else if has(&["access denied", "permission denied", "os error 5", "failed to save", "disk full"]) {
+        Some("Close other CleanDock instances and check available disk space and access to the installation or preferences folder.")
+    } else if has(&["taskbar", "explorer"]) && has(&["fail", "error", "could not", "unable"]) {
+        Some("Switch to Floating mode and use Restore taskbar in General → Taskbar Integration. Keep recovery files intact.")
+    } else if has(&["brightness", "bluetooth", "wi-fi", "radio", "audio"]) && has(&["fail", "unavailable", "not available", "unable"]) {
+        Some("Try the equivalent control in Windows Settings and check your device is connected and supported.")
+    } else if has(&["setup cancelled", "installer", "installation failed"]) {
+        Some("Close any open CleanDock installer, then check for updates again and follow the setup prompts.")
+    } else if has(&["failed", "couldn't", "could not", "unable", "error"]) {
+        Some("Try the action again. If it still fails, use Help & Support in About and include the error shown above.")
+    } else { None }
+}
+
+fn show_error_suggestion(ui: &mut Ui, p: Palette, message: &str) {
+    if let Some(suggestion) = error_suggestion(message) {
+        ui.label(RichText::new("What to try").strong().color(p.text));
+        msg(ui, p, suggestion);
+    }
 }
 
 fn msg(ui: &mut Ui, p: Palette, message: &str) {
@@ -5740,6 +5823,32 @@ mod tests {
     }
 
     #[test]
+    fn individual_switch_reset_leaves_other_preferences_unchanged() {
+        let ctx = Context::default();
+        let mut settings = Settings { show_clock: !factory_settings().show_clock, opacity: 71, ..Settings::default() };
+        let mut frame = |events: Vec<Event>| {
+            let mut hit = Rect::NOTHING;
+            let _ = ctx.run(RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(500.0, 200.0))),
+                events,
+                ..Default::default()
+            }, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    hit = resettable_switch(ui, Palette::new(false), &mut settings.show_clock,
+                        factory_settings().show_clock, "Show clock").rect;
+                });
+            });
+            hit
+        };
+        let hit = frame(vec![]);
+        // The native Reset button is the next item, outside the switch hit box.
+        click(pos2(hit.right() + 23.0, hit.center().y), |events| { frame(events); });
+        drop(frame);
+        assert_eq!(settings.show_clock, factory_settings().show_clock);
+        assert_eq!(settings.opacity, 71);
+    }
+
+    #[test]
     fn rendering_never_changes_system_settings() {
         for light in [true, false] {
             let ctx = Context::default();
@@ -6189,7 +6298,7 @@ mod tests {
     #[test]
     fn native_settings_renders_every_tab_in_both_themes_without_commands() {
         for light in [false, true] {
-            for size in [vec2(600.0, 400.0), vec2(920.0, 650.0)] {
+            for size in [vec2(480.0, 370.0), vec2(600.0, 400.0), vec2(920.0, 650.0)] {
                 for mut tab in SettingsTab::ALL {
                     let ctx = Context::default();
                     let mut commands = Vec::new();
@@ -6978,112 +7087,372 @@ pub fn folder_stack(
         }
     });
 }
+// A compact empty panel and larger scroll viewport only when there is activity.
+pub(crate) fn notification_height(rows: usize, history: usize, update: bool, warning: bool, quiet: bool) -> f32 {
+    let content = if rows == 0 && history == 0 && !update && !warning {
+        152.0
+    } else {
+        rows.min(5) as f32 * 82.0 + history.min(5) as f32 * 40.0
+            + if update { 155.0 } else { 0.0 }
+            + if warning { 145.0 } else { 0.0 }
+            + if history > 0 { 28.0 } else { 0.0 }
+    };
+    (content + 118.0 + if quiet { 28.0 } else { 0.0 }).clamp(270.0, DETAIL_HEIGHT)
+}
+
+fn notification_bell(painter: &Painter, center: Pos2, color: Color32, scale: f32) {
+    let point = |x: f32, y: f32| center + vec2(x, y) * scale;
+    let stroke = Stroke::new(1.7 * scale, color);
+    painter.add(Shape::line(vec![
+        point(-9.0, 5.0), point(-7.0, 2.0), point(-7.0, -3.0),
+        point(-6.0, -7.0), point(-3.0, -10.0), point(3.0, -10.0),
+        point(6.0, -7.0), point(7.0, -3.0), point(7.0, 2.0),
+        point(9.0, 5.0), point(-9.0, 5.0),
+    ], stroke));
+    painter.circle_filled(point(0.0, 9.0), 1.7 * scale, color);
+}
+
+fn notification_age(at: std::time::Instant) -> String {
+    let seconds = at.elapsed().as_secs();
+    match seconds {
+        0..=59 => "Just now".into(),
+        60..=3599 => format!("{}m ago", seconds / 60),
+        3600..=86399 => format!("{}h ago", seconds / 3600),
+        _ => format!("{}d ago", seconds / 86400),
+    }
+}
+
+fn notification_card(ui: &mut Ui, p: Palette, highlighted: bool, body: impl FnOnce(&mut Ui)) {
+    Frame::none()
+        .fill(p.tile)
+        .stroke(Stroke::new(1.0_f32, if highlighted { p.accent.gamma_multiply(0.65) } else { p.border }))
+        .rounding(13.0)
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            body(ui);
+        });
+}
+
+pub(crate) fn update_notification_visible(update: Option<&UpdateStatus>) -> bool {
+    matches!(update, Some(UpdateStatus::Available(_) | UpdateStatus::Downloading { .. }
+        | UpdateStatus::Cancelling | UpdateStatus::InstallerOpen | UpdateStatus::Failed(_)))
+}
+
+// Group by stable dock application identity, not the display name (two
+// different programs can have the same name). The bounded history remains local.
+pub(crate) type NotificationActivity = (String, String, String, std::time::Instant);
+
+fn notification_groups(history: &[NotificationActivity]) -> Vec<(&str, &str, Vec<(&str, std::time::Instant)>)> {
+    let mut groups: Vec<(&str, &str, Vec<(&str, std::time::Instant)>)> = Vec::new();
+    for (key, name, detail, at) in history {
+        if let Some(index) = groups.iter().position(|group| group.0 == key.as_str()) {
+            groups[index].2.push((detail.as_str(), *at));
+        } else {
+            groups.push((key.as_str(), name.as_str(), vec![(detail.as_str(), *at)]));
+        }
+    }
+    groups
+}
+
+pub(crate) fn notification_group_count(history: &[NotificationActivity]) -> usize {
+    history.iter().map(|event| event.0.as_str()).collect::<std::collections::HashSet<_>>().len()
+}
+
+fn grouped_activity(ui: &mut Ui, p: Palette, events: &[(&str, std::time::Instant)]) {
+    if events.is_empty() { return; }
+    CollapsingHeader::new(format!("{} recent event{}", events.len(), if events.len() == 1 { "" } else { "s" }))
+        .id_salt("group-activity")
+        .show(ui, |ui| {
+            for (detail, at) in events {
+                msg(ui, p, &format!("{detail} · {}", notification_age(*at)));
+            }
+        });
+}
+
 pub fn notification_panel(
     ui: &mut Ui,
     rect: Rect,
     light: bool,
     rows: &[(String, String, crate::platform::notifications::Badge)],
-    history: &[(String, String, std::time::Instant)],
+    icons: &HashMap<String, TextureHandle>,
+    history: &[NotificationActivity],
     quiet: bool,
     native_glass: bool,
+    animate: bool,
     update: Option<&UpdateStatus>,
     out: &mut Vec<Command>,
 ) {
     let (mut ui, p) = panel_with_glass(ui, rect, light, native_glass);
-    header(&mut ui, p, "Notifications", out);
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("Clear all dock badges").clicked() {
-            out.push(Command::ClearAllBadges);
-        }
-        if ui.button("Windows notification center").clicked() {
-            out.push(Command::Shortcut(&[0x5b, 0x4e]));
-        }
+    ui.spacing_mut().item_spacing = vec2(8.0, 9.0);
+    ui.horizontal(|ui| {
+        let (icon, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+        ui.painter().rect_filled(icon, 10.0, p.accent.gamma_multiply(0.15));
+        notification_bell(ui.painter(), icon.center(), p.accent, 0.9);
+        ui.vertical(|ui| {
+            ui.label(RichText::new("Notifications").size(20.0).strong().color(p.text));
+            if !rows.is_empty() {
+                ui.label(RichText::new(format!("{} app{}", rows.len(), if rows.len() == 1 { "" } else { "s" })).size(11.0).color(p.muted));
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.add_sized([28.0, 28.0], Button::new("×")).on_hover_text("Close notifications").clicked() {
+                out.push(Command::DismissPanel);
+            }
+            if ui.add_sized([28.0, 28.0], Button::new("‹")).on_hover_text("Back to Control Center").clicked() {
+                out.push(Command::Quick);
+            }
+        });
     });
     if quiet {
-        msg(&mut ui, p, "Dock notification alerts are muted.");
+        ui.label(RichText::new("Quiet mode · dock alerts paused").size(12.0).color(p.muted));
     }
-    let _ = scroll_body(
-        &mut ui,
-        rect.shrink(PANEL_PAD),
-        0.,
-        "notification-list",
-        |ui| {
-            if let Some(UpdateStatus::Available(release)) = update {
-                settings_card(ui, p, "CleanDock update available", |ui| {
-                    ui.label(
-                        RichText::new(format!("Version {} is ready to install", release.version))
-                            .color(p.accent)
-                            .strong(),
-                    );
-                    msg(ui, p, "Save your work before installing. The installer is verified before opening.");
-                    if ui.button("Update now").clicked() {
-                        out.push(Command::InstallUpdate);
+    ui.add_space(4.0);
+    let warning = conflict_warning();
+    let has_update = update_notification_visible(update);
+    let now = ui.ctx().input(|i| i.time);
+    let arrivals = ui.ctx().data_mut(|d| {
+        let id = Id::new("notification-card-arrivals");
+        let mut seen = d.get_temp::<HashMap<String, f64>>(id).unwrap_or_default();
+        seen.retain(|key, _| rows.iter().any(|row| &row.0 == key));
+        for (key, _, _) in rows {
+            seen.entry(key.clone()).or_insert(now);
+        }
+        d.insert_temp(id, seen.clone());
+        seen
+    });
+    let groups = notification_groups(history);
+    let mut footer = scroll_body(&mut ui, rect.shrink(PANEL_PAD), 43.0, "notification-list", |ui| {
+        if has_update {
+            notification_card(ui, p, true, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                    ui.painter().rect_filled(r, 9.0, p.accent.gamma_multiply(0.16));
+                    if !paint_themed_settings_icon(ui.painter(), r.shrink(4.0), p, false) {
+                        glyph(ui.painter(), r.center(), Icon::Refresh, p.accent);
                     }
+                    ui.label(RichText::new("CleanDock").strong().color(p.text));
                 });
-            } else if let Some(UpdateStatus::Downloading {
-                received, total, ..
-            }) = update
-            {
-                settings_card(ui, p, "Downloading CleanDock update", |ui| {
-                    ui.add(
-                        ProgressBar::new(
-                            (*received as f32 / (*total).max(1) as f32).clamp(0.0, 1.0),
-                        )
-                        .show_percentage(),
-                    );
-                    if ui.button("Cancel download").clicked() {
-                        out.push(Command::CancelUpdate);
+                match update {
+                    Some(UpdateStatus::Available(release)) => {
+                        ui.label(RichText::new("Software update available").size(16.0).strong());
+                        msg(ui, p, &format!("Version {} is ready to install.", release.version));
+                        if ui.add_sized([ui.available_width(), 32.0],
+                            Button::new(RichText::new("Update now").strong().color(p.on_accent)).fill(p.accent)).clicked() {
+                            out.push(Command::InstallUpdate);
+                        }
                     }
-                });
-            } else if matches!(update, Some(UpdateStatus::Cancelling)) {
-                msg(ui, p, "Cancelling update download…");
-            } else if matches!(update, Some(UpdateStatus::InstallerOpen)) {
-                msg(ui, p, "Installer open. Follow the setup instructions.");
-            } else if let Some(UpdateStatus::Failed(message)) = update {
-                msg(ui, p, message);
-            }
-            if let Some(warning) = conflict_warning() {
-                settings_card(ui, p, "Taskbar compatibility", |ui| {
-                    ui.label(RichText::new(warning).color(p.danger));
-                    if ui.button("Open Settings").clicked() {
-                        out.push(Command::View(Page::Preferences));
+                    Some(UpdateStatus::Downloading { received, total, .. }) => {
+                        ui.label(RichText::new("Downloading update").strong());
+                        ui.add(ProgressBar::new((*received as f64 / (*total).max(1) as f64).clamp(0.0, 1.0) as f32).show_percentage());
+                        if ui.button("Cancel download").clicked() { out.push(Command::CancelUpdate); }
                     }
-                });
-            }
-            if rows.is_empty() && !matches!(update, Some(UpdateStatus::Available(_))) {
-                msg(ui, p, "No new app notifications.");
-            }
-            for (key, name, badge) in rows {
-                ui.group(|ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(name).strong());
-                        ui.label(RichText::new(badge.text()).color(p.danger));
-                        if let Some(at) = badge.pulse {
-                            msg(ui, p, &format!("{}s ago", at.elapsed().as_secs()));
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        if ui.button("Open").clicked() {
-                            out.push(Command::ActivateBadge(key.clone()));
-                        }
-                        if ui.button("Clear").clicked() {
-                            out.push(Command::ClearBadge(key.clone()));
-                        }
-                    });
-                });
-            }
-            if !history.is_empty() {
-                ui.separator();
-                section(ui, p, "Recent activity");
-                for (name, detail, at) in history {
-                    msg(
-                        ui,
-                        p,
-                        &format!("{name} · {detail} · {}s ago", at.elapsed().as_secs()),
-                    );
+                    Some(UpdateStatus::Cancelling) => msg(ui, p, "Cancelling download…"),
+                    Some(UpdateStatus::InstallerOpen) => msg(ui, p, "Installer open. Follow the setup instructions."),
+                    Some(UpdateStatus::Failed(message)) => {
+                        ui.label(RichText::new("Update failed").strong().color(p.danger));
+                        msg(ui, p, message);
+                        show_error_suggestion(ui, p, message);
+                        if ui.button("Check again").clicked() { out.push(Command::CheckUpdates); }
+                    }
+                    _ => {}
                 }
+            });
+        }
+        if let Some(warning) = &warning {
+            notification_card(ui, p, false, |ui| {
+                ui.label(RichText::new("Taskbar compatibility").strong().color(p.danger));
+                msg(ui, p, warning);
+                if ui.button("Open Settings").clicked() { out.push(Command::Settings); }
+            });
+        }
+        if rows.is_empty() && history.is_empty() && !has_update && warning.is_none() {
+            ui.vertical_centered(|ui| {
+                ui.add_space(18.0);
+                let (r, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 28.0, p.accent.gamma_multiply(0.13));
+                notification_bell(ui.painter(), r.center(), p.accent, 1.5);
+                ui.add_space(5.0);
+                ui.label(RichText::new(if quiet { "Alerts are paused" } else { "You're all caught up" }).size(17.0).strong().color(p.text));
+                msg(ui, p, "No new dock notifications.");
+            });
+        }
+        if !rows.is_empty() {
+            section(ui, p, "App activity");
+        }
+        for (key, name, badge) in rows {
+            ui.push_id(key, |ui| {
+                if animate {
+                    let elapsed = (now - arrivals.get(key).copied().unwrap_or(now)) / 0.15;
+                    let progress = elapsed.clamp(0.0, 1.0) as f32;
+                    ui.set_opacity(0.45 + 0.55 * progress);
+                    if progress < 1.0 { ui.ctx().request_repaint(); }
+                }
+                notification_card(ui, p, false, |ui| {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+                        if let Some(texture) = icons.get(key) {
+                            ui.painter().image(texture.id(), r.shrink(2.0), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+                        } else {
+                            ui.painter().rect_filled(r, 10.0, p.accent.gamma_multiply(0.14));
+                            notification_bell(ui.painter(), r.center(), p.accent, 0.9);
+                        }
+                        let label_width = (ui.available_width() - 36.0).max(24.0);
+                        ui.allocate_ui_with_layout(vec2(label_width, 0.0), Layout::top_down(Align::Min), |ui| {
+                            let (label_rect, _) = ui.allocate_exact_size(vec2(label_width, 18.0), Sense::hover());
+                            fitted(ui.painter(), label_rect, name, 14.0, p.text);
+                            let detail = if badge.count > 0 {
+                                format!("{} notification{}", badge.count, if badge.count == 1 { "" } else { "s" })
+                            } else { "Requests attention".into() };
+                            msg(ui, p, &detail);
+                            if let Some(at) = badge.pulse {
+                                msg(ui, p, &notification_age(at));
+                            }
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add_sized([26.0, 27.0], Button::new("×")).on_hover_text("Dismiss dock badge").clicked() {
+                                out.push(Command::ClearBadge(key.clone()));
+                            }
+                        });
+                    });
+                    if ui.button("Open app").clicked() {
+                        out.push(Command::ActivateBadge(key.clone()));
+                    }
+                    if let Some((_, _, events)) = groups.iter().find(|group| group.0 == key.as_str()) {
+                        grouped_activity(ui, p, events);
+                    }
+                });
+            });
+        }
+        let archived: Vec<_> = groups.iter().filter(|group| !rows.iter().any(|row| row.0.as_str() == group.0)).collect();
+        if !archived.is_empty() {
+            section(ui, p, "Recent activity");
+            for (key, name, events) in archived {
+                ui.push_id(key, |ui| {
+                    notification_card(ui, p, false, |ui| {
+                        ui.label(RichText::new(*name).strong().color(p.text));
+                        if let Some((detail, at)) = events.first() {
+                            msg(ui, p, &format!("{detail} · {}", notification_age(*at)));
+                        }
+                        grouped_activity(ui, p, events);
+                    });
+                });
             }
-            msg(ui,p,"App badges count Windows notifications and attention requests. Clearing badges does not dismiss available CleanDock updates or delete Windows notifications.");
-        },
-    );
+        }
+    });
+    footer.add_space(5.0);
+    footer.horizontal(|ui| {
+        if ui.button("Clear all").on_hover_text("Clear local app badges and activity. This does not dismiss Windows notifications or software updates.").clicked() {
+            out.push(Command::ClearAllBadges);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.button("Windows notifications").on_hover_text("Open the Windows notification center").clicked() {
+                out.push(Command::Shortcut(&[0x5b, 0x4e]));
+            }
+        });
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn notification_height_is_compact_and_bounded() {
+    assert_eq!(notification_height(0, 0, false, false, false), 270.0);
+    assert!(notification_height(1, 0, true, false, false) > 270.0);
+    assert_eq!(notification_height(100, 100, true, true, true), DETAIL_HEIGHT);
+}
+
+#[cfg(test)]
+#[test]
+fn settings_search_finds_subpages() {
+    assert!(settings_search_route(SettingsTab::System, "notifications"));
+    assert!(settings_search_route(SettingsTab::Appearance, "low-resource"));
+    assert!(settings_search_route(SettingsTab::Updates, "channel"));
+    assert!(!settings_search_route(SettingsTab::Updates, "calculator"));
+    let ctx = Context::default();
+    route_settings_search(&ctx, SettingsTab::Appearance, "auto-hide");
+    assert_eq!(ctx.data_mut(|d| d.get_temp::<DesktopPage>(Id::new("desktop-subpage"))), Some(DesktopPage::Display));
+}
+
+#[cfg(test)]
+#[test]
+fn notifications_render_without_dispatching_actions() {
+    use crate::platform::notifications::Badge;
+    let release = crate::update_state::Release {
+        version: "9.0.0".into(), tag: "v9.0.0".into(),
+        setup_name: "CleanDock-Setup-9.0.0.exe".into(),
+        setup_size: 100, digest: None, notes: String::new(),
+    };
+    let now = std::time::Instant::now();
+    let rows = vec![("demo".into(), "Example app".into(), Badge { count: 3, attention: false, pulse: Some(now) })];
+    let history = vec![("demo".into(), "Example app".into(), "3 notifications".into(), now)];
+    for light in [true, false] {
+        for status in [UpdateStatus::Idle, UpdateStatus::Available(release.clone()), UpdateStatus::Downloading { release: release.clone(), received: 50, total: 100 }] {
+            let ctx = Context::default();
+            let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(WIDTH, DETAIL_HEIGHT));
+            let mut actions = Vec::new();
+            let result = ctx.run(RawInput { screen_rect: Some(rect.expand(10.0)), ..Default::default() }, |ctx| {
+                CentralPanel::default().frame(Frame::none()).show(ctx, |ui| {
+                    notification_panel(ui, rect, light, &rows, &HashMap::new(), &history, false, false, false, Some(&status), &mut actions);
+                });
+            });
+            assert!(actions.is_empty());
+            assert!(!result.shapes.is_empty());
+        }
+    }
+}
+
+
+#[cfg(test)]
+#[test]
+fn grouped_notification_activity_preserves_distinct_app_ids() {
+    let now = std::time::Instant::now();
+    let history = vec![
+        ("a".into(), "Same name".into(), "new".into(), now),
+        ("b".into(), "Same name".into(), "other".into(), now),
+        ("a".into(), "Same name".into(), "older".into(), now),
+    ];
+    let groups = notification_groups(&history);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].2.len(), 2);
+    assert_eq!(groups[0].2[0].0, "new");
+    assert_eq!(groups[1].0, "b");
+}
+
+#[cfg(test)]
+#[test]
+fn suggestions_keep_update_integrity_and_recovery_safe() {
+    assert!(error_suggestion("Installer checksum mismatch").unwrap().contains("Do not run"));
+    assert!(error_suggestion("Update check failed: HTTP 404").unwrap().contains("channel"));
+    assert!(error_suggestion("Failed to restore taskbar").unwrap().contains("Floating"));
+    assert!(error_suggestion("Settings saved").is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn live_appearance_preview_renders_narrow_and_wide_without_changing_preferences() {
+    for edge in DockEdge::ALL {
+        for light in [true, false] {
+            let settings = Settings { dock_edge: edge, icon_size: 80.0, magnification: 1.8, ..Settings::default() };
+            for width in [220.0, 450.0] {
+                let ctx = Context::default();
+                let result = ctx.run(RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 340.0))),
+                    ..Default::default()
+                }, |ctx| {
+                    CentralPanel::default().show(ctx, |ui| dock_appearance_preview(ui, Palette::new(light), &settings));
+                });
+                assert!(!result.shapes.is_empty());
+            }
+        }
+    }
+}
+
+
+#[cfg(test)]
+#[test]
+fn diagnostic_categories_do_not_include_raw_paths_or_secrets() {
+    let category = diagnostic_category(r"Update failed: C:\Users\Example\secret.txt?token=private").unwrap();
+    assert_eq!(category, "Update or installation issue");
+    assert!(!category.contains("Example"));
+    assert_eq!(diagnostic_category("Successfully saved"), None);
 }

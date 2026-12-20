@@ -1,22 +1,34 @@
-## New features
-- Added optional Low-resource mode in Desktop & Dock → Motion & Performance. Reduce animations, live previews, acrylic and idle background work without changing saved appearance choices.
-- Added startup measurements and configurable session diagnostic logging in General → Startup & Maintenance. The Help & Support diagnostics report includes startup timing, build profile and CI commit revision.
-- Added compatibility warnings for recognized taskbar customization applications in Windows window snapshots. The dock Notifications panel and Taskbar Integration settings show the warning without closing or modifying other apps.
+## Release readiness and recovery
+- Added automatic safe mode after two consecutive incomplete startups for the same version. Safe mode disables replacement, motion and automatic updates and protects the original profile from changes. A successful exit or sustained UI session clears the startup failure counter.
+- Added a theme-aware What's New window after an upgrade, sourced from bundled release notes. A new version is acknowledged only when dismissed; it can also be reopened from About → Application Information.
+- Hardened update and setup recovery: back up exact saved preferences, verify the extracted maintenance binary and installed executable, propagate cancellation and failures, and retain a checked copy of the previous application for rollback when normal installer restoration is incomplete.
+- Strengthened single-instance startup protection and added an installer mutex check. Rebuilds request cooperative shutdown instead of forcibly killing CleanDock.
+- Preserve pre-migration preference snapshots and protect unreadable, newer-schema or unsuccessfully backed-up profiles from being rewritten, including on exit.
+- Improve native taskbar recovery: retry restoration without discarding journals, keep the watchdog active while using native auto-hide even with edge suppression off, and do not intercept the Windows key while replacement is pending.
+- Added a local, privacy-preserving diagnostics export and strengthened embedded icon structure and decode validation, with existing fallback artwork when assets are unavailable.
+- Fixed the graphical setup previously reporting success even when installation was cancelled or failed.
 
-## Performance and reliability
-- Suspend dock animation updates while hidden and reduce idle polling for application windows, audio, wireless radios and battery status.
-- Bound application icon caches, retry missing icons and continue using built-in placeholders when extraction fails.
-- Refresh monitor selection, system controls, window snapshots and missing icons after a long frame gap, including typical sleep/wake events.
-- Re-arm taskbar replacement after Explorer restarts without overwriting the original recovery journal.
-- Extend automatic taskbar restoration retry time after an unexpected exit.
+## Additional polish
+- Added live, local dock appearance previews for Personalization, Dock & Icons, and Display & Position, with theme, style, tint, opacity, rounding, icon shape, sizing, spacing, magnification and screen-edge feedback.
+- Added individual preference reset controls using validated defaults. Related visibility and motion choices reset together; unrelated settings and pins are preserved.
+- Adapted the Settings navigation for smaller logical window widths and high-DPI displays. Improved switch contrast, accessible reset labels, and keyboard activation of custom settings controls.
+- Grouped session notification activity by application identity in expandable cards, without collecting notification message contents.
+- Clean up abandoned update downloads on startup and before another installation, using exact file names, age checks, process ownership and installer markers. Uncertain, active, and legacy unmarked installer executables are retained.
+- Added suggested troubleshooting steps to update failures and other Settings/Control Center errors.
 
-## Fixes
-- Corrected the bundled Start menu icon filename to use CleanDock-MenuLogo.ico.
-- Switch the built-in Settings icon between white artwork in dark mode and dark artwork in light mode across the dock, launcher, welcome screen and icon preview.
-- Require valid embedded settings artwork and all six theme-specific icons when packaging a release, including when general tests are skipped.
-- Display build provenance in About to help distinguish a locally compiled application from the installed release.
-- Preserve existing user settings when upgrading.
+## Design and usability
+- Added a persistent, theme-aware BETA badge in the top-right corner of the Settings window.
+- Redesigned the Notification Center with adaptive height, app artwork, update and compatibility cards, readable light and dark surfaces, a compact empty state and separate footer actions.
+- Refined the integrated Settings window and embedded preferences with consistent navigation, rounded cards, responsive switch rows, and search shortcuts to relevant subpages.
+- Consolidated competing dock visibility toggles and animation levels into single choices. Moved fine-tuning, diagnostics and backup options into expandable sections, and grouped update settings and About information.
+- Preserved existing settings values, theme-specific artwork, the classic Settings layout option, update verification and the local notification controls.
+- Refined dock edge lighting, status capsule, app indicators, Settings hover treatment and shared flyout surfaces without changing native hit geometry.
+
+## Reliability improvements
+- Detect known background taskbar customization processes in the current Windows session and recognizable modules loaded into the Explorer taskbar host. The scan runs on the existing background window worker and only publishes recognized product names.
+- Handle native Windows sleep/resume broadcasts, wake the power worker and refresh monitor, work-area, window, icon and system state. Retain the long-frame-gap fallback for missed broadcasts.
+- Latch Explorer restart broadcasts independently of the notification queue, preserving the existing recovery journal and reversible taskbar replacement safeguards.
 
 ## Known limitations
-- Taskbar customization detection is best effort and may not identify background-only programs or injected shell extensions.
-- Sleep/wake recovery uses elapsed-time detection. Live Windows testing is needed for resume, Explorer restarts and taskbar restoration.
+- Compatibility detection does not guarantee identification of unknown, renamed or inaccessible shell customizations.
+- Windows hardware and shell recovery behavior must still be verified on Windows 11, including sleep/wake, Explorer restarts and original taskbar restoration.

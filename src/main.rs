@@ -10,6 +10,7 @@ mod file_search;
 mod geometry;
 mod platform;
 mod settings;
+mod startup_health;
 mod taskbar_visibility_state;
 mod types;
 mod update_state;
@@ -42,12 +43,10 @@ fn persist(settings: &Settings) {
 }
 
 /// Undo everything that could leave the desktop in a modified state.
-fn shutdown() {
+fn shutdown() -> anyhow::Result<()> {
     platform::win_key::stop();
     platform::appbar::unregister();
-    if let Err(e) = platform::taskbar::restore() {
-        tracing::warn!("taskbar restore failed: {e}");
-    }
+    platform::taskbar::restore_with_retry(3)
 }
 
 fn main() -> anyhow::Result<()> {
@@ -71,17 +70,27 @@ fn main() -> anyhow::Result<()> {
     if has_flag("--disable-startup") {
         return platform::autostart::set(false);
     }
+    if has_flag("--prepare-upgrade") {
+        platform::maintenance::prepare()?;
+        return Settings::backup_saved_profile();
+    }
     if has_flag("--prepare-maintenance") {
         return platform::maintenance::prepare();
     }
     if has_flag("--restore-taskbar") {
         if acquire_instance(30) {
-            return platform::taskbar::restore();
+            return platform::taskbar::restore_with_retry(3);
         }
         anyhow::bail!("Close CleanDock before restoring the Windows taskbar");
     }
     if has_flag("--wait-for-instance") {
-        if !acquire_instance(100) {
+        // The installer launches us shortly before its process exits.
+        // Wait for the setup mutex to disappear instead of racing file replacement.
+        for _ in 0..300 {
+            if !platform::setup_active() { break; }
+            std::thread::sleep(INSTANCE_RETRY_DELAY);
+        }
+        if platform::setup_active() || !acquire_instance(100) {
             tracing::info!("previous instance still running; exiting");
             return Ok(());
         }
@@ -89,9 +98,13 @@ fn main() -> anyhow::Result<()> {
         if let Ok(exe) = std::env::current_exe() {
             let _ = std::fs::remove_file(exe.with_file_name("cleandock.old.exe"));
         }
-    } else if !platform::single_instance() {
+    } else if platform::setup_active() || !acquire_instance(10) {
+        // A healthy dock already owns the desktop. A short retry also covers
+        // the previous instance's watchdog completing taskbar restoration.
+        tracing::info!("Another CleanDock instance owns the desktop");
         return Ok(());
     }
+    let automatic_safe_mode = startup_health::begin(Settings::path().exists());
     platform::maintenance::register()?;
     let logon_start = has_flag("--startup");
     let deferred_recovery = logon_start && platform::taskbar::shell_handle().is_none();
@@ -105,6 +118,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     std::panic::set_hook(Box::new(|info| {
+        startup_health::mark_panicked();
         platform::win_key::set_enabled(false);
         platform::taskbar_visibility::deactivate();
         // A worker may have panicked while holding a recovery lock. Do not
@@ -128,35 +142,26 @@ fn main() -> anyhow::Result<()> {
     // Receivers must exist before any worker can publish its initial state.
     let rx = bus.subscribe();
 
-    let safe_mode = has_flag("--safe-mode");
-    let (mut settings, load_outcome) = Settings::load_detailed();
-    if let Some(message) = load_outcome.user_message() {
+    let requested_safe_mode = has_flag("--safe-mode") || automatic_safe_mode || recovery.is_err();
+    let (mut settings, load_outcome) = if requested_safe_mode {
+        (Settings::load_read_only(), settings::LoadOutcome::Loaded)
+    } else {
+        Settings::load_detailed()
+    };
+    let first_profile = matches!(&load_outcome, settings::LoadOutcome::Missing);
+    let load_message = load_outcome.user_message();
+    if let Some(message) = &load_message {
         tracing::warn!("{message}");
     }
-    // An unreadable file (locked, permissions) is not known to be corrupt, so
-    // never replace it with defaults at startup.
-    let settings_unreadable = matches!(load_outcome, settings::LoadOutcome::Unreadable(_));
+    let mut safe_mode = requested_safe_mode || load_outcome.requires_read_only();
     controls::set_diagnostic_logging(settings.diagnostic_logging);
-    platform::set_resource_mode(settings.low_resource_mode, false);
     if safe_mode {
-        settings.mode = settings::Mode::Floating;
-        settings.avoid_window_overlap = false;
-        settings.intelligent_hide = false;
-        settings.fullscreen_hide = false;
-        settings.animations = false;
-        settings.auto_check_updates = false;
-        settings.show_notification_badges = false;
-        settings.show_recent_apps = false;
-        settings.show_minimized_windows = false;
-        settings.show_recycle_bin = false;
-        settings.folder_stacks = false;
-        settings.spring_loaded_folders = false;
-        settings.show_media = false;
-        settings.compact_rendering = false;
+        settings.apply_safe_mode();
     }
+    platform::set_resource_mode(settings.low_resource_mode, false);
     // Saving can flush to disk; defer it off the logon critical path.
     // Existing files are written by the app on changes and clean exit.
-    if !logon_start && !safe_mode && !settings_unreadable {
+    if !logon_start && !safe_mode {
         persist(&settings);
     }
     let _ = std::thread::Builder::new()
@@ -176,6 +181,21 @@ fn main() -> anyhow::Result<()> {
         });
 
     let tx = bus.sender();
+    if let Some(message) = load_message {
+        let _ = tx.send(Event::Notice(message));
+    }
+    if safe_mode {
+        let _ = tx.send(Event::Notice("Recovery: Safe mode is active. Preferences are read-only and taskbar replacement is disabled.".into()));
+    }
+    // Validate embedded artwork off the rendering thread. Missing art uses the
+    // existing local fallback rather than breaking the dock or downloading icons.
+    let art_tx = tx.clone();
+    let _ = std::thread::Builder::new().name("cleandock-artwork-check".into()).spawn(move || {
+        let missing = controls::invalid_embedded_artwork();
+        if !missing.is_empty() {
+            let _ = art_tx.send(Event::Notice(format!("Failed · Built-in artwork: {}. Reinstall a verified CleanDock release; fallback icons are active.", missing.join(", "))));
+        }
+    });
     if let Err(e) = &recovery {
         if platform::taskbar::shell_handle().is_some() {
             let _ = tx.send(Event::Notice(format!(
@@ -203,7 +223,9 @@ fn main() -> anyhow::Result<()> {
         platform::autostart::wait_for_explorer();
         if deferred_recovery && platform::taskbar::shell_handle().is_some() {
             if let Err(e) = platform::taskbar::recover() {
-                let _ = tx.send(Event::Notice(format!("Taskbar recovery incomplete: {e}")));
+                safe_mode = true;
+                settings.apply_safe_mode();
+                let _ = tx.send(Event::Notice(format!("Taskbar recovery incomplete: {e}. Safe mode is active.")));
             }
         }
     }
@@ -218,7 +240,7 @@ fn main() -> anyhow::Result<()> {
             .with_inner_size([520.0, 220.0]),
         ..Default::default()
     };
-    let manual_launch = !logon_start && !has_flag("--wait-for-instance");
+    let manual_launch = !logon_start && (!has_flag("--wait-for-instance") || first_profile);
     let result = eframe::run_native(
         "CleanDock",
         opts,
@@ -244,10 +266,16 @@ fn main() -> anyhow::Result<()> {
         }),
     )
     .map_err(|e| anyhow::anyhow!("{e}"));
-    shutdown();
+    let restored = shutdown();
+    if restored.is_ok() && result.is_ok() {
+        startup_health::clean_exit();
+    }
+    if let Err(error) = &restored {
+        tracing::warn!("Taskbar recovery remains pending: {error}");
+    }
     if let Some(watcher) = theme_watcher {
         watcher.stop();
     }
     drop(rt);
-    result
+    result.and(restored)
 }

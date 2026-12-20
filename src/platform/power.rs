@@ -2,6 +2,13 @@
 //! Explorer restarts, resume, and subscription timing.
 use crate::{bus::Event, types::PowerState};
 use tokio::sync::broadcast::Sender;
+use std::sync::{mpsc, OnceLock};
+
+static WAKE: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
+
+pub(crate) fn refresh() {
+    if let Some(tx) = WAKE.get() { let _ = tx.try_send(()); }
+}
 use windows::{
     System::Power::{BatteryStatus, PowerManager, PowerSupplyStatus},
     Win32::System::{
@@ -57,6 +64,8 @@ fn fallback(mut power: PowerState) -> PowerState {
 }
 
 pub fn spawn(tx: Sender<Event>) {
+    let (wake, rx) = mpsc::sync_channel(1);
+    if WAKE.set(wake).is_err() { return; }
     std::thread::spawn(move || {
         let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
         let mut health_at: Option<std::time::Instant> = None;
@@ -81,7 +90,11 @@ pub fn spawn(tx: Sender<Event>) {
                 };
                 let _ = tx.send(Event::BatteryHealth(health));
             }
-            std::thread::sleep(super::resource_poll(3, 5, 10));
+            match rx.recv_timeout(super::resource_poll(3, 5, 10)) {
+                Ok(()) => { previous = None; }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
         }
         if initialized {
             unsafe {

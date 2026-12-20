@@ -70,6 +70,7 @@ pub enum Event {
     WindowsKeyTap,
     WindowsKeyError(String),
     UpdateStatus(crate::update_state::Status),
+    TaskbarConflicts(Vec<&'static str>),
 }
 
 // ───────────────────────────── event classification ─────────────────────────────
@@ -97,14 +98,15 @@ pub enum EventKind {
     WindowsKeyTap,
     WindowsKeyError,
     UpdateStatus,
+    TaskbarConflicts,
 }
 
 // Kinds are bit positions in a u32 mask and indexes into the cache.
-const _: () = assert!(EventKind::UpdateStatus as usize + 1 == EventKind::COUNT);
+const _: () = assert!(EventKind::TaskbarConflicts as usize + 1 == EventKind::COUNT);
 const _: () = assert!(EventKind::COUNT <= 32);
 
 impl EventKind {
-    pub const COUNT: usize = 19;
+    pub const COUNT: usize = 20;
 
     const fn bit(self) -> u32 {
         1 << (self as u8)
@@ -130,6 +132,7 @@ impl EventKind {
                 | EventKind::Theme
                 | EventKind::BatteryHealth
                 | EventKind::UpdateStatus
+                | EventKind::TaskbarConflicts
         )
     }
 }
@@ -156,6 +159,7 @@ impl Event {
             Event::WindowsKeyTap => EventKind::WindowsKeyTap,
             Event::WindowsKeyError(_) => EventKind::WindowsKeyError,
             Event::UpdateStatus(_) => EventKind::UpdateStatus,
+            Event::TaskbarConflicts(_) => EventKind::TaskbarConflicts,
         }
     }
 

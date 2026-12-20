@@ -15,6 +15,7 @@ pub mod battery;
 pub mod bluetooth;
 pub mod brightness;
 pub mod clickaway;
+pub mod compatibility;
 pub mod file_search;
 pub mod icons;
 pub mod launcher;
@@ -84,6 +85,7 @@ pub(super) fn resource_poll(
 }
 
 static INSTANCE_MUTEX: AtomicIsize = AtomicIsize::new(0);
+static INSTANCE_INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // ============================================================
 // UTF-16 STRING UTILITIES
@@ -110,6 +112,9 @@ pub fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
 ///
 /// The mutex handle is retained until process termination.
 pub fn single_instance() -> bool {
+    // Serialize the check/create/store sequence so concurrent callers in the
+    // same process cannot mistake their own newly created mutex for a rival.
+    let _init = INSTANCE_INIT.lock().unwrap_or_else(|e| e.into_inner());
     // Avoid creating the mutex more than once in this process.
     if INSTANCE_MUTEX.load(Ordering::Acquire) != 0 {
         return true;
@@ -150,3 +155,24 @@ pub fn single_instance() -> bool {
     }
 }
 pub mod dock_extras;
+
+
+// SetupMutex is held by the Inno installation engine throughout file
+// replacement. Check existence without acquiring ownership or keeping a handle.
+pub fn setup_active() -> bool {
+    use windows::{
+        core::{w, HRESULT},
+        Win32::{Foundation::ERROR_FILE_NOT_FOUND, System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS}},
+    };
+    // SAFETY: constant name and documented SYNCHRONIZE access; close every
+    // successfully opened handle. Permission errors conservatively block launch.
+    unsafe {
+        match OpenMutexW(SYNCHRONIZATION_ACCESS_RIGHTS(0x00100000), false, w!("Local\\CleanDock.Installing")) {
+            Ok(handle) => {
+                let _ = CloseHandle(handle);
+                true
+            }
+            Err(error) => error.code() != HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0),
+        }
+    }
+}

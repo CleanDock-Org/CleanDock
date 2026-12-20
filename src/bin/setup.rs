@@ -2,7 +2,7 @@
 use eframe::egui::*;
 use std::{
     io::{Read, Seek, SeekFrom, Write},
-    sync::mpsc,
+    sync::{mpsc, Arc, atomic::{AtomicBool, Ordering}},
 };
 const MARKER: &[u8; 8] = b"CDSETUP1";
 fn install() -> anyhow::Result<()> {
@@ -29,6 +29,7 @@ fn install() -> anyhow::Result<()> {
             .as_nanos()
     ));
     std::fs::create_dir(&dir)?;
+    let mut safe_to_clean = true;
     let result = (|| -> anyhow::Result<()> {
         let path = dir.join("install-engine.exe");
         let mut out = std::fs::OpenOptions::new()
@@ -41,18 +42,21 @@ fn install() -> anyhow::Result<()> {
         );
         out.flush()?;
         drop(out);
-        let status = std::process::Command::new(&path)
+        let mut engine = std::process::Command::new(&path)
             .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"])
-            .status()
+            .spawn()
             .context("Start installation engine")?;
+        safe_to_clean = false;
+        let status = engine.wait().context("Wait for installation engine")?;
+        safe_to_clean = true;
         anyhow::ensure!(status.success(), "Installation failed: {status}");
         Ok(())
     })();
-    let _ = std::fs::remove_dir_all(dir);
+    if safe_to_clean { let _ = std::fs::remove_dir_all(dir); }
     result
 }
-#[derive(Default)]
 struct Setup {
+    succeeded: Arc<AtomicBool>,
     pending: Option<mpsc::Receiver<Result<(), String>>>,
     result: Option<Result<(), String>>,
 }
@@ -61,6 +65,7 @@ impl eframe::App for Setup {
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(result) => {
+                    self.succeeded.store(result.is_ok(), Ordering::Release);
                     self.result = Some(result);
                     self.pending = None;
                 }
@@ -113,6 +118,7 @@ impl eframe::App for Setup {
                     } else {
                         if let Some(Err(error)) = &self.result {
                             ui.colored_label(Color32::LIGHT_RED, error);
+                            ui.label("Setup did not complete. Your preferences were preserved. Retry this verified installer or use a previous official release.");
                         } else {
                             ui.label(
                                 "Install or update your dock. No administrator access required.",
@@ -130,6 +136,7 @@ impl eframe::App for Setup {
                         {
                             let (tx, rx) = mpsc::channel();
                             self.pending = Some(rx);
+                            self.succeeded.store(false, Ordering::Release);
                             self.result = None;
                             std::thread::spawn(move || {
                                 let _ = tx.send(install().map_err(|e| format!("{e:#}")));
@@ -144,7 +151,9 @@ fn main() -> eframe::Result<()> {
     if std::env::args().any(|a| a == "--silent") {
         std::process::exit(if install().is_ok() { 0 } else { 1 });
     }
-    eframe::run_native(
+    let succeeded = Arc::new(AtomicBool::new(false));
+    let app_succeeded = succeeded.clone();
+    let result = eframe::run_native(
         "CleanDock Setup",
         eframe::NativeOptions {
             viewport: ViewportBuilder::default()
@@ -152,9 +161,15 @@ fn main() -> eframe::Result<()> {
                 .with_resizable(false),
             ..Default::default()
         },
-        Box::new(|cc| {
+        Box::new(move |cc| {
             cc.egui_ctx.set_visuals(Visuals::dark());
-            Ok(Box::new(Setup::default()))
+            Ok(Box::new(Setup { succeeded: app_succeeded, pending: None, result: None }))
         }),
-    )
+    );
+    // Closing before a successful install must not report success to the
+    // updater/downloader (this includes cancellation and setup-engine errors).
+    if result.is_ok() && !succeeded.load(Ordering::Acquire) {
+        std::process::exit(1);
+    }
+    result
 }

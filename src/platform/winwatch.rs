@@ -17,7 +17,7 @@ use std::{
     ffi::{c_void, OsString},
     os::windows::ffi::OsStringExt,
     path::PathBuf,
-    sync::{mpsc, Arc, OnceLock},
+    sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -38,6 +38,7 @@ use windows::{
 // ============================================================
 
 static WAKE: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
+static RESCAN: AtomicBool = AtomicBool::new(false);
 
 const DEBOUNCE_MS: u64 = 45;
 const PROCESS_PATH_BUFFER: usize = 32_768;
@@ -54,6 +55,7 @@ const PROCESS_PATH_BUFFER: usize = 32_768;
 ///
 /// Window events are debounced before snapshots are published.
 pub fn refresh() {
+    RESCAN.store(true, Ordering::Release);
     if let Some(sender) = WAKE.get() {
         let _ = sender.try_send(());
     }
@@ -76,6 +78,10 @@ pub fn spawn(bus: Sender<Event>) {
             let own_pid = std::process::id();
 
             let mut previous: Option<Snapshot> = None;
+            let mut scan_at: Option<Instant> = None;
+            let mut shell_seen = None;
+            let mut processes = Vec::new();
+            let mut modules = Vec::new();
             loop {
                 match rx.recv_timeout(super::resource_poll(5, 8, 15)) {
                     Ok(()) => {
@@ -93,6 +99,26 @@ pub fn spawn(bus: Sender<Event>) {
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                let shell = super::taskbar::shell_handle();
+                if RESCAN.swap(false, Ordering::AcqRel) || shell != shell_seen || scan_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(30)) {
+                    scan_at = Some(Instant::now());
+                    if shell != shell_seen {
+                        modules.clear();
+                        shell_seen = shell;
+                    }
+                    if let Some(found) = super::compatibility::processes() {
+                        processes = found;
+                    }
+                    if let Some(found) = shell.and_then(super::compatibility::explorer_modules) {
+                        modules = found;
+                    }
+                    let mut found: Vec<_> = processes.iter().chain(&modules).copied().collect();
+                    found.sort_unstable();
+                    found.dedup();
+                    // Repeat the bounded snapshot for late or lagging subscribers.
+                    // The UI deduplicates identical warning sets.
+                    let _ = bus.send(Event::TaskbarConflicts(found));
                 }
                 let snapshot = enumerate(own_pid);
                 if previous.as_ref() != Some(&snapshot) {

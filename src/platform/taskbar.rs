@@ -12,6 +12,7 @@ use windows::{
 };
 
 static WATCHER: Mutex<Option<Child>> = Mutex::new(None);
+static RESTORE_LOCK: Mutex<()> = Mutex::new(());
 
 fn flag() -> std::path::PathBuf {
     crate::settings::dir().join("taskbar_original_state.txt")
@@ -90,14 +91,14 @@ pub fn watch_parent(pid: u32) {
             let _ = CloseHandle(h);
         }
     }
-    if crate::platform::single_instance() {
-        for _ in 0..30 {
-            if restore().is_ok() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_secs(1));
+    for _ in 0..5 {
+        if crate::platform::single_instance() {
+            let _ = restore_with_retry(30);
+            return;
         }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    // A newer dock owns the desktop: it is responsible for the journal.
 }
 
 pub fn hide() -> Result<()> {
@@ -153,6 +154,7 @@ pub fn relinquish() -> Result<()> {
 }
 
 pub fn restore() -> Result<()> {
+    let _serial = RESTORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // Stop and drain the guard first. Restore the native AppBar state before
     // showing explicitly-hidden windows, so Explorer doesn't immediately undo
     // a show request while transitioning out of native auto-hide.
@@ -235,6 +237,26 @@ pub fn resume_replacement() -> Result<()> {
         "Windows did not enable taskbar auto-hide after Explorer restart"
     );
     Ok(())
+}
+
+pub fn recovery_pending() -> bool {
+    flag().try_exists().unwrap_or(true)
+        || crate::settings::dir().join("taskbar_hidden_windows.json").try_exists().unwrap_or(true)
+}
+
+pub fn ensure_watcher() -> Result<()> {
+    ensure!(flag().exists(), "Taskbar recovery is not armed");
+    start_watcher()
+}
+
+pub fn restore_with_retry(attempts: u32) -> Result<()> {
+    let mut last = restore();
+    for _ in 1..attempts {
+        if last.is_ok() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        last = restore();
+    }
+    last
 }
 
 pub fn recover() -> Result<()> {

@@ -40,10 +40,10 @@ pub fn prepare() -> Result<()> {
         for _ in 0..160 {
             std::thread::sleep(Duration::from_millis(125));
             if super::single_instance() {
-                return super::taskbar::restore();
+                return super::taskbar::restore_with_retry(3);
             }
         }
         anyhow::bail!("CleanDock is still running. Quit it from the dock menu and try again.");
     }
-    super::taskbar::restore()
+    super::taskbar::restore_with_retry(3)
 }

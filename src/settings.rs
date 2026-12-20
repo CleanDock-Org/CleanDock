@@ -38,7 +38,7 @@ const DEFAULT_OPACITY: u8 = 88;
 const DEFAULT_DOCK_X: f32 = 0.5;
 const DEFAULT_DOCK_Y: f32 = 1.0;
 
-/// Highest number of numbered `.bad.N` backups kept before the oldest slot is reused.
+/// Highest number of numbered `.bad.N` backups; preserve the original if full.
 const MAX_BACKUPS: u32 = 99;
 
 /// Serializes saves so two threads never fight over the same temp file.
@@ -436,7 +436,7 @@ fn replace_file(from: &Path, to: &Path) -> Result<()> {
 
 /// Write `bytes` to `path` so that readers see either the old or the new
 /// file, never a partial one.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let _guard = SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = path.parent().context("settings path has no parent")?;
     fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
@@ -456,10 +456,10 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// First unused `settings.toml.bad`, `settings.toml.bad.1`, … so an earlier
 /// backup is never overwritten by a later one.
-fn backup_path(p: &Path) -> PathBuf {
+fn backup_path(p: &Path) -> Option<PathBuf> {
     let base = p.with_extension("toml.bad");
     if !base.exists() {
-        return base;
+        return Some(base);
     }
     (1..=MAX_BACKUPS)
         .map(|n| {
@@ -468,7 +468,6 @@ fn backup_path(p: &Path) -> PathBuf {
             PathBuf::from(name)
         })
         .find(|candidate| !candidate.exists())
-        .unwrap_or(base)
 }
 
 /// Run a file operation into a fresh backup path, logging (not failing) on error.
@@ -477,7 +476,10 @@ fn make_backup(
     op: impl FnOnce(&Path, &Path) -> io::Result<()>,
     verb: &str,
 ) -> Option<PathBuf> {
-    let bad = backup_path(p);
+    let Some(bad) = backup_path(p) else {
+        tracing::warn!("Settings backup slots are full; leaving original intact");
+        return None;
+    };
     match op(p, &bad) {
         Ok(()) => Some(bad),
         Err(error) => {
@@ -509,10 +511,18 @@ pub enum LoadOutcome {
     /// The file exists but could not be read (locked, permissions). It was left
     /// untouched and defaults are in use; saving would overwrite it.
     Unreadable(String),
+    /// The file is valid or salvageable, but must not be replaced.
+    Protected(String),
+    /// Raw pre-migration preferences have been saved independently.
+    Migrated { from: u32, backup: PathBuf },
 }
 
 impl LoadOutcome {
     /// A short, user-facing explanation, or `None` when nothing needs saying.
+    pub fn requires_read_only(&self) -> bool {
+        matches!(self, Self::Unreadable(_) | Self::Protected(_))
+    }
+
     pub fn user_message(&self) -> Option<String> {
         let kept = |backup: &Option<PathBuf>| match backup {
             Some(path) => format!(" The original was kept as {}.", path.display()),
@@ -530,8 +540,10 @@ impl LoadOutcome {
                 kept(backup)
             )),
             Self::Unreadable(error) => Some(format!(
-                "Your settings file could not be read ({error}); using defaults for now."
+                "Your settings file could not be read ({error}); safe mode will not overwrite it."
             )),
+            Self::Protected(reason) => Some(format!("Preferences protected: {reason}. Safe mode will not overwrite the original file.")),
+            Self::Migrated { from, backup } => Some(format!("Preferences upgraded from schema {from}. Original saved as {}.", backup.display())),
         }
     }
 }
@@ -689,25 +701,47 @@ impl Settings {
         self.version = SCHEMA_VERSION;
     }
 
-    /// Load settings, discarding the outcome (it is logged).
-    pub fn load() -> Self {
-        let (settings, outcome) = Self::load_detailed();
-        if let Some(message) = outcome.user_message() {
-            tracing::warn!("{message}");
-        }
-        settings
-    }
-
     /// Load settings and report what happened, so the UI can tell the user
     /// when something was reset.
     pub fn load_detailed() -> (Self, LoadOutcome) {
         Self::load_from(&Self::path())
     }
 
+    pub(crate) fn load_read_only() -> Self {
+        fs::read_to_string(Self::path()).ok()
+            .and_then(|text| toml::from_str::<Self>(&text).ok())
+            .map(Self::validate).unwrap_or_default()
+    }
+
+    pub(crate) fn apply_safe_mode(&mut self) {
+        self.mode = Mode::Floating;
+        self.avoid_window_overlap = false;
+        self.intelligent_hide = false;
+        self.fullscreen_hide = false;
+        self.hide_native_taskbar = false;
+        self.animations = false;
+        self.reduced_motion = true;
+        self.auto_check_updates = false;
+        self.show_notification_badges = false;
+        self.show_recent_apps = false;
+        self.show_minimized_windows = false;
+        self.show_recycle_bin = false;
+        self.folder_stacks = false;
+        self.spring_loaded_folders = false;
+        self.show_media = false;
+        self.live_previews = false;
+        self.control_center_blur = false;
+        self.compact_rendering = false;
+        self.low_resource_mode = true;
+    }
+
     fn reset(p: &Path, reason: impl Into<String>) -> (Self, LoadOutcome) {
         let reason = reason.into();
         tracing::warn!(%reason, "settings unusable; backing up and using defaults");
         let backup = make_backup(p, |from, to| fs::rename(from, to), "back up");
+        if backup.is_none() {
+            return (Self::default(), LoadOutcome::Protected("Could not back up unreadable preferences".into()));
+        }
         (Self::default(), LoadOutcome::Reset { reason, backup })
     }
 
@@ -730,7 +764,32 @@ impl Settings {
             Ok(t) => t,
             Err(e) => return Self::reset(p, format!("invalid TOML: {}", e.message())),
         };
+        let schema = table.get("version").and_then(toml::Value::as_integer)
+            .unwrap_or(LEGACY_VERSION as i64);
+        if schema > SCHEMA_VERSION as i64 {
+            let (decoded, _) = salvage(table);
+            return (decoded.validate(), LoadOutcome::Protected(
+                format!("Settings schema {schema} belongs to a newer CleanDock")));
+        }
         match table.clone().try_into::<Settings>() {
+            Ok(s) if s.version < SCHEMA_VERSION && !table.is_empty() => {
+                let old = s.version;
+                let backup = p.with_extension(format!("schema-{old}.toml"));
+                // Don't overwrite an earlier snapshot of this schema.
+                let snapshot = if backup.exists() {
+                    if fs::read(&backup).ok().as_deref() == Some(text.as_bytes()) {
+                        Some(backup)
+                    } else {
+                        make_backup(p, |from, to| fs::copy(from, to).map(drop), "copy")
+                    }
+                } else if write_atomic(&backup, text.as_bytes()).is_ok() {
+                    Some(backup)
+                } else { None };
+                match snapshot {
+                    Some(backup) => (s.validate(), LoadOutcome::Migrated { from: old, backup }),
+                    None => (s.validate(), LoadOutcome::Protected("Could not save pre-migration snapshot".into())),
+                }
+            }
             Ok(s) => (s.validate(), LoadOutcome::Loaded),
             Err(strict) => {
                 let (settings, dropped) = salvage(table);
@@ -739,10 +798,10 @@ impl Settings {
                 }
                 tracing::warn!(?dropped, "invalid settings values reset; keeping the rest");
                 let backup = make_backup(p, |from, to| fs::copy(from, to).map(drop), "copy");
-                (
-                    settings.validate(),
-                    LoadOutcome::Salvaged { dropped, backup },
-                )
+                if backup.is_none() {
+                    return (settings.validate(), LoadOutcome::Protected("Could not preserve invalid preferences before repair".into()));
+                }
+                (settings.validate(), LoadOutcome::Salvaged { dropped, backup })
             }
         }
     }
@@ -757,12 +816,27 @@ impl Settings {
         let p = dir().join("CleanDock-profile.toml");
         let text = fs::read_to_string(&p)
             .context("Place CleanDock-profile.toml in the settings directory first")?;
-        let mut next = toml::from_str::<Self>(&text)?.validate();
+        let decoded = toml::from_str::<Self>(&text)?;
+        anyhow::ensure!(decoded.version <= SCHEMA_VERSION, "Profile was created by a newer CleanDock");
+        let mut next = decoded.validate();
         // Import appearance/preferences, never opt the user into replacement.
         next.mode = self.mode;
         next.hide_native_taskbar = self.hide_native_taskbar;
         next.beta_updates = self.beta_updates;
         Ok(next)
+    }
+
+    /// Snapshot the exact saved bytes after maintenance has stopped the dock.
+    /// Manual installers get the same protection as in-app updates. Unknown
+    /// fields are preserved rather than serializing a possibly older schema.
+    pub(crate) fn backup_saved_profile() -> Result<()> {
+        let raw = match fs::read(Self::path()) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e).context("Read preferences for upgrade backup"),
+        };
+        write_atomic(&dir().join("settings.pre-update.toml"), &raw)?;
+        Ok(())
     }
 
     /// Atomic snapshot of current preferences, independent of recovery journals.
@@ -775,7 +849,9 @@ impl Settings {
     pub fn restore_update_backup(&self) -> Result<Self> {
         let path = dir().join("settings.pre-update.toml");
         let raw = fs::read_to_string(path).context("No readable update backup found")?;
-        let mut next = toml::from_str::<Self>(&raw)?.validate();
+        let decoded = toml::from_str::<Self>(&raw)?;
+        anyhow::ensure!(decoded.version <= SCHEMA_VERSION, "Backup was created by a newer CleanDock");
+        let mut next = decoded.validate();
         // Never activate replacement mode or a prerelease channel via restore.
         next.mode = self.mode;
         next.hide_native_taskbar = self.hide_native_taskbar;
@@ -1188,6 +1264,33 @@ path='C:\Example.exe'
             (Settings::default(), LoadOutcome::Missing)
         );
         assert_eq!(outcome.user_message(), None);
+    }
+
+    #[test]
+    fn future_profile_is_protected_and_known_fields_survive() {
+        let d = TempDir::new("future");
+        let p = d.file();
+        let raw = "version = 99\nicon_size = 60\nfuture_flag = true\n";
+        fs::write(&p, raw).unwrap();
+        let (s, outcome) = Settings::load_from(&p);
+        assert_eq!(s.icon_size, 60.0);
+        assert!(outcome.requires_read_only());
+        assert_eq!(fs::read_to_string(&p).unwrap(), raw);
+    }
+
+    #[test]
+    fn migration_snapshots_original_bytes() {
+        let d = TempDir::new("migration-snapshot");
+        let p = d.file();
+        let raw = "version = 4\nicon_size = 68\nshow_clock = false\n";
+        fs::write(&p, raw).unwrap();
+        let (s, outcome) = Settings::load_from(&p);
+        assert_eq!(s.icon_size, 68.0);
+        assert!(!s.show_clock);
+        let LoadOutcome::Migrated { from, backup } = outcome else { panic!("missing migration backup"); };
+        assert_eq!(from, 4);
+        assert_eq!(fs::read_to_string(backup).unwrap(), raw);
+        assert_eq!(fs::read_to_string(&p).unwrap(), raw);
     }
 
     #[test]

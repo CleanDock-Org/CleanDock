@@ -61,7 +61,6 @@ pub enum Update {
     Flash { key: String, at: Instant },
     Toasts(Vec<Toast>),
     Access(String),
-    ShellChanged,
     EmergencyRestore,
 }
 
@@ -270,6 +269,16 @@ extern "system" {
 }
 
 static EMERGENCY_ENABLED: AtomicBool = AtomicBool::new(true);
+static RESUME_PENDING: AtomicBool = AtomicBool::new(false);
+static SHELL_CHANGED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn take_shell_changed() -> bool {
+    SHELL_CHANGED.swap(false, Ordering::AcqRel)
+}
+
+pub(crate) fn take_resume() -> bool {
+    RESUME_PENDING.swap(false, Ordering::AcqRel)
+}
 pub fn set_emergency_enabled(enabled: bool) {
     EMERGENCY_ENABLED.store(enabled, Ordering::Relaxed);
 }
@@ -296,7 +305,14 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut ShellState;
     if !ptr.is_null() {
         let state = &*ptr;
-        if m == state.shell_message {
+        // WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC (0x12, WinUser.h).
+        // Keep a separate atomic latch so a full notification queue cannot lose resume.
+        if m == WM_POWERBROADCAST && w.0 == 0x12 {
+            RESUME_PENDING.store(true, Ordering::Release);
+            state.ctx.request_repaint();
+            return LRESULT(1);
+        }
+        if state.shell_message != 0 && m == state.shell_message {
             // HSHELL_FLASH (HSHELL_REDRAW | HSHELL_HIGHBIT).
             if w.0 == 0x8006 {
                 let app = HWND(l.0 as *mut _);
@@ -326,7 +342,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             publish(&state.tx, &state.ctx, Update::EmergencyRestore);
             return LRESULT(0);
         }
-        if m == state.taskbar_created || m == WM_TIMER {
+        if (state.taskbar_created != 0 && m == state.taskbar_created) || m == WM_TIMER {
             let enabled = EMERGENCY_ENABLED.load(Ordering::Relaxed);
             if enabled && !state.emergency_attempted.get() {
                 state.emergency_attempted.set(true);
@@ -354,7 +370,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 state.emergency_attempted.set(false);
             }
             let shell = super::taskbar::shell_handle();
-            let changed = m == state.taskbar_created || shell != state.shell.get();
+            let changed = (state.taskbar_created != 0 && m == state.taskbar_created) || shell != state.shell.get();
             if changed || !state.registered.get() {
                 state.shell.set(shell);
                 if state.registered.get() {
@@ -362,7 +378,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 }
                 state.registered.set(register_shell_listener(h).as_bool());
                 if changed {
-                    publish(&state.tx, &state.ctx, Update::ShellChanged);
+                    SHELL_CHANGED.store(true, Ordering::Release);
+                    state.ctx.request_repaint();
                 }
             }
             return LRESULT(0);
@@ -414,8 +431,7 @@ fn shell_thread(tx: SyncSender<Update>, ctx: eframe::egui::Context) {
             ctx,
         });
         if state.shell_message == 0 || state.taskbar_created == 0 {
-            let _ = DestroyWindow(h);
-            return;
+            tracing::warn!("Some shell broadcasts are unavailable; continuing with the recovery timer");
         }
         SetWindowLongPtrW(h, GWLP_USERDATA, (&mut *state as *mut ShellState) as isize);
         state.registered.set(register_shell_listener(h).as_bool());

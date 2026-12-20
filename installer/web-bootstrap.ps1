@@ -43,7 +43,7 @@ function New-Label([string]$text,[int]$x,[int]$y,[int]$w,[int]$h,[float]$size) {
     $form.Controls.Add($l)
     return $l
 }
-$title = New-Label 'CleanDock' 24 18 460 43 26
+[void](New-Label 'CleanDock' 24 18 460 43 26)
 $subtitle = New-Label 'Online installer  ·  Windows 11' 26 68 450 25 11
 $subtitle.ForeColor = [Drawing.Color]::FromArgb(166,183,207)
 $versionLabel = New-Label 'Ready to check for a release' 26 113 460 32 16
@@ -72,7 +72,7 @@ $download = New-Button 'Download & install' 171 190 $true
 $close = New-Button 'Close' 371 113 $false
 $download.Enabled = $false
 
-function Await-Task($task) {
+function Wait-Task($task) {
     while (-not $task.IsCompleted) {
         [Windows.Forms.Application]::DoEvents()
         Start-Sleep -Milliseconds 35
@@ -92,7 +92,7 @@ function Open-Response([Uri]$uri) {
     for ($i=0; $i -lt 6; $i++) {
         Assert-AllowedUri $uri
         $task = $client.GetAsync($uri,[Net.Http.HttpCompletionOption]::ResponseHeadersRead,$script:TokenSource.Token)
-        $response = Await-Task $task
+        $response = Wait-Task $task
         $code = [int]$response.StatusCode
         if ($code -in @(301,302,303,307,308)) {
             $location = $response.Headers.Location
@@ -113,12 +113,12 @@ function Copy-Bounded([Uri]$uri,[IO.Stream]$destination,[long]$limit,[long]$expe
     $stream = $null
     try {
         if ($response.Content.Headers.ContentLength -gt $limit) { throw 'Download exceeds the allowed size.' }
-        $stream = Await-Task ($response.Content.ReadAsStreamAsync())
+        $stream = Wait-Task ($response.Content.ReadAsStreamAsync())
         $buffer = New-Object byte[] 65536
         $count = [long]0
         while ($true) {
             if ($script:TokenSource.IsCancellationRequested) { throw 'Download/check cancelled or timed out.' }
-            $n = Await-Task ($stream.ReadAsync($buffer,0,$buffer.Length,$script:TokenSource.Token))
+            $n = Wait-Task ($stream.ReadAsync($buffer,0,$buffer.Length,$script:TokenSource.Token))
             if ($n -eq 0) { break }
             $count += $n
             if ($count -gt $limit) { throw 'Download exceeds the allowed size.' }
@@ -142,7 +142,7 @@ function Get-Metadata([Uri]$uri) {
         return [Text.Encoding]::UTF8.GetString($memory.ToArray())
     } finally { $memory.Dispose() }
 }
-function Begin-Operation {
+function Start-Operation {
     $script:Busy = $true
     $script:TokenSource = New-Object Threading.CancellationTokenSource
     $script:TokenSource.CancelAfter([TimeSpan]::FromMinutes(4))
@@ -151,7 +151,7 @@ function Begin-Operation {
     $close.Text = 'Cancel'
     [Windows.Forms.Application]::DoEvents()
 }
-function End-Operation {
+function Complete-Operation {
     $script:TokenSource.Dispose()
     $script:TokenSource = $null
     $script:Busy = $false
@@ -159,13 +159,13 @@ function End-Operation {
     $download.Enabled = ($null -ne $script:Release -and -not $script:SetupProcess)
     $close.Text = 'Close'
 }
-function Check-Release {
+function Find-Release {
     if ($script:Busy -or $script:SetupProcess) { return }
     $script:Release = $null
     $progress.Value = 0
     $versionLabel.Text = 'Checking GitHub…'
     $statusLabel.Text = "Looking for the latest stable release of $Repo."
-    Begin-Operation
+    Start-Operation
     try {
         $rel = (Get-Metadata "https://api.github.com/repos/$Repo/releases/latest") | ConvertFrom-Json
         if ($rel.draft -or $rel.prerelease -or $rel.tag_name -cnotmatch '^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
@@ -185,16 +185,16 @@ function Check-Release {
     } catch {
         $versionLabel.Text = 'No installer available'
         $statusLabel.Text = $_.Exception.Message
-    } finally { End-Operation }
+    } finally { Complete-Operation }
 }
-function Download-Release {
+function Invoke-ReleaseDownload {
     if ($script:Busy -or $script:SetupProcess -or -not $script:Release) { return }
     $r = $script:Release
     $dir = $null
     $started = $false
     $progress.Value = 0
     $statusLabel.Text = 'Obtaining the published checksum…'
-    Begin-Operation
+    Start-Operation
     try {
         $base = "https://github.com/$Repo/releases/download/$($r.Tag)"
         $manifest = Get-Metadata "$base/SHA256SUMS.txt"
@@ -232,7 +232,7 @@ function Download-Release {
         $statusLabel.Text = $_.Exception.Message
     } finally {
         if ($dir -and -not $started) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
-        End-Operation
+        Complete-Operation
     }
 }
 $timer = New-Object Windows.Forms.Timer
@@ -256,8 +256,8 @@ $timer.Add_Tick({
         $download.Enabled = ($null -ne $script:Release)
     }
 })
-$check.Add_Click({Check-Release})
-$download.Add_Click({Download-Release})
+$check.Add_Click({Find-Release})
+$download.Add_Click({Invoke-ReleaseDownload})
 $close.Add_Click({
     if ($script:Busy) {
         $script:TokenSource.Cancel()
@@ -267,14 +267,14 @@ $close.Add_Click({
     } else { $form.Close() }
 })
 $form.Add_FormClosing({
-    param($sender,$eventArgs)
+    param($eventSource,$closingEvent)
     if ($script:Busy) {
-        $eventArgs.Cancel = $true
+        $closingEvent.Cancel = $true
         $script:TokenSource.Cancel()
     } elseif ($script:SetupProcess) {
-        $eventArgs.Cancel = $true
+        $closingEvent.Cancel = $true
     }
 })
-$form.Add_Shown({Check-Release})
+$form.Add_Shown({Find-Release})
 try { [void]$form.ShowDialog() }
 finally {$timer.Dispose();$client.Dispose();$form.Dispose()}

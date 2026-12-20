@@ -1092,6 +1092,24 @@ fn render_document(
     }
 }
 
+/// Local installed notes for the post-upgrade screen. Limit the visible
+/// highlights; the complete searchable document remains in Software Updates.
+pub(super) fn installed_highlights(ui: &mut Ui, p: Palette) {
+    static DOCS: std::sync::OnceLock<Vec<Arc<Document>>> = std::sync::OnceLock::new();
+    let docs = DOCS.get_or_init(|| bundled_documents(BUNDLED, INSTALLED));
+    let Some(doc) = docs.iter().find(|doc| doc.version == INSTALLED) else {
+        ui.label("No bundled changes for this version.");
+        return;
+    };
+    for section in doc.sections.iter().take(5) {
+        super::settings_card(ui, p, &section.title, |ui| {
+            for line in section.lines.iter().take(8) {
+                note_row(ui, p, line);
+            }
+        });
+    }
+}
+
 pub(super) fn show(ui: &mut Ui, p: Palette, update: &UpdateStatus) {
     let id = ui.make_persistent_id("release-notes-browser-v1");
     let mut state = ui
@@ -1167,6 +1185,19 @@ pub(super) fn show(ui: &mut Ui, p: Palette, update: &UpdateStatus) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_upgrade_highlights_render_offline() {
+        for light in [true, false] {
+            let ctx = Context::default();
+            let result = ctx.run(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(460.0, 340.0))), ..Default::default() }, |ctx| {
+                let (done, notes) = super::super::whats_new_window(ctx, &crate::settings::Settings::default(), light);
+                assert!(!done && !notes);
+            });
+            assert!(!result.shapes.is_empty());
+            assert!(result.platform_output.copied_text.is_empty());
+        }
+    }
 
     #[test]
     fn sections_search_and_filters_are_meaningful() {

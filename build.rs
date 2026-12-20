@@ -1,5 +1,20 @@
 use std::path::{Path, PathBuf};
 
+fn valid_ico(bytes: &[u8]) -> bool {
+    if bytes.len() < 6 || bytes[..4] != [0, 0, 1, 0] { return false; }
+    let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    let directory_end = 6 + count * 16;
+    if count == 0 || directory_end > bytes.len() { return false; }
+    for entry in bytes[6..directory_end].chunks_exact(16) {
+        let size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
+        let offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
+        if size == 0 || offset < directory_end || offset.checked_add(size).is_none_or(|end| end > bytes.len()) {
+            return false;
+        }
+    }
+    true
+}
+
 fn embed(out: &Path, filename: &str, output: &str, required: bool) {
     let lower = PathBuf::from("installer").join(filename);
     let upper = PathBuf::from("Installer").join(filename);
@@ -10,12 +25,12 @@ fn embed(out: &Path, filename: &str, output: &str, required: bool) {
         println!("cargo:rerun-if-changed={}", upper.display());
     }
     let input = if lower.exists() { lower } else { upper };
-    let bytes = match std::fs::read(&input) {
+    let mut bytes = match std::fs::read(&input) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => panic!("Could not read {}: {error}", input.display()),
     };
-    if bytes.len() < 6 || bytes[..4] != [0, 0, 1, 0] {
+    if !valid_ico(&bytes) {
         if required {
             panic!(
                 "Missing or invalid required release icon: {}",
@@ -26,6 +41,7 @@ fn embed(out: &Path, filename: &str, output: &str, required: bool) {
             "cargo:warning=Missing or invalid optional icon {}; using fallback",
             input.display()
         );
+        bytes.clear();
     }
     std::fs::write(out.join(output), bytes).expect("Could not embed icon");
 }
@@ -81,10 +97,8 @@ fn main() {
     } else {
         "Installer/cleandock.ico"
     };
-    assert!(
-        Path::new(icon).exists(),
-        "Missing {icon}: the Windows build embeds it as the app icon."
-    );
+    let icon_bytes = std::fs::read(icon).expect("Missing Windows application icon");
+    assert!(valid_ico(&icon_bytes), "Invalid Windows application icon: {icon}");
     winresource::WindowsResource::new()
         .set_icon(icon)
         .compile()

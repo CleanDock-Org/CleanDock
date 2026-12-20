@@ -1,6 +1,6 @@
 # Windows runtime checklist
 
-The MSVC cross-target type check and portable tests pass. These checks require a genuine Windows 11 desktop and connected hardware; do not mark them passed until tested.
+These checks require a genuine Windows 11 desktop and connected hardware. Run the build and test commands for the current source revision; do not mark them passed until tested.
 
 ## Build and launch
 - [ ] Run `cargo fmt --all -- --check`.
@@ -95,3 +95,32 @@ Save your previous Windows taskbar auto-hide preference before testing.
 - Export and import settings; verify replacement mode is not enabled by the import. Switch monitors and verify remembered positions.
 - Test Ctrl+Alt+Shift+D (if available) in replacement mode; native taskbar and work area should restore immediately. Exit and launch with `cargo run -- --safe-mode`; changes in that session should not persist.
 - Exit and restart Explorer, then verify replacement mode recovery and startup. Recheck with default taskbar configured in auto-hide.
+
+## Redesigned settings, notifications and recovery
+- [ ] Open all Settings categories and subpages at minimum and normal window sizes in both themes; search for notification, auto-hide, low-resource and update channel; verify existing preferences do not change merely by opening pages.
+- [ ] Verify notification cards, empty/quiet states, dismiss and Clear all, Update now and cancellation, scroll/footer access, and Windows notification center shortcut at different DPI scales.
+- [ ] Verify low-resource/reduced motion and classic layout retain their saved values after changing theme and restarting.
+- [ ] With user-approved taskbar customization software running in the background, check the compatibility warning after a worker scan; exit that program normally and check whether the warning clears.
+- [ ] Sleep briefly and resume in Floating and Replacement mode; check monitor/work-area refresh, power state, dock visibility, and the diagnostic entry for Windows resume.
+- [ ] With replacement enabled, verify recovery after Explorer recreates its taskbar, then quit normally and confirm original Windows taskbar preferences are restored.
+
+
+## Additional polish
+- [ ] Open Personalization, Dock & Icons and Display & Position. Change theme, tint, opacity, glass style, roundness, icon size, spacing, magnification and each screen edge. Check the illustrative preview and actual dock respond, including at minimum sizes.
+- [ ] Change several independent settings, then reset only one switch or slider. Verify unrelated values remain unchanged after restart. Reset animation level and visibility and confirm both constituent flags match their defaults.
+- [ ] Resize Settings between 480 and 920 logical pixels; test 100%, 125%, 150% and 200% DPI. Confirm navigation/search, subpage back buttons and focus remain usable in both modern and classic layouts.
+- [ ] Use Tab and Shift+Tab to navigate Settings, Space/Enter to toggle or activate controls, and keyboard-only Reset. Verify focus indicators, screen reader announcements and legibility in dark and light themes.
+- [ ] With session history enabled, generate multiple attention requests for one app and separate requests from another. Confirm each app gets one expandable activity group, including after clearing an active badge. Clear all should remove local history only.
+- [ ] In a disposable test TEMP location, test the stale-download cleanup with an abandoned setup.part older than 24 hours, a recent download, a live owner PID, an active installer PID marker, a legacy unmarked executable, a directory junction and an unexpected file. Only confirmed obsolete recognized files should be removed.
+- [ ] Simulate offline/update API failures and bad checksums; confirm specific recovery suggestions appear, and that no unverified installer launches.
+
+
+## Final release readiness
+- [ ] Fresh profile: install with the official setup and confirm Welcome appears, not What's New. Upgrade from the previous version with saved preferences: verify What's New appears once, uses bundled notes offline, respects both themes, and can be reopened from About. Close and reopen, then upgrade again; verify dismissal is version-specific.
+- [ ] In a disposable Windows test account, simulate two incomplete startup attempts before the 20-second healthy interval, with native taskbar recovery armed. Confirm the third startup opens safe Floating mode, without overwriting the original profile. Quit normally and restart; confirm normal preferences are restored. Test a new app version, a corrupt runtime-health.toml and manual --safe-mode.
+- [ ] Test a locked/unreadable settings file, unknown newer settings schema, invalid individual value and older schema. Verify original bytes or snapshots survive startup, adjustment attempts and normal exit. Test restoring update backup and version migration without changing pins.
+- [ ] During Replacement with edge suppression disabled, terminate only the watchdog; check it is re-armed. Restore Floating during an Explorer restart and verify pending journals are retried without re-enabling replacement. Restart Explorer on a disposable test desktop while terminating only the dock, then verify recovery. Confirm Windows-key remapping is disabled while replacement recovery is pending.
+- [ ] Start two copies (debug/release or installed/portable) in the same Windows session. Only one should manage the taskbar. While setup is installing, try opening the dock from Start; verify it waits/exits without racing setup. Test build.ps1 -Run with CleanDock already running; it must shut down cooperatively or fail.
+- [ ] Test valid upgrade, cancellation before installing, and a controlled installation failure after maintenance on a disposable test VM. Verify a failed setup returns nonzero, saved preferences remain intact, the prior executable is only relaunched after matching its saved SHA-256, and an unrecoverable mismatch never launches. Retry the installer and confirm successful install/relaunch.
+- [ ] Corrupt or omit a required ICO in a disposable source copy; strict packaging must fail. Test a development build with missing optional artwork; check fallback icons and diagnostics status. Verify setup's installed and temporary maintenance hashes and release package SHA256SUMS.
+- [ ] Export and copy diagnostics under About → Help & Support. Confirm no user paths, usernames, notification bodies, device names or raw errors are shared; verify no automatic upload and test disabled logging.

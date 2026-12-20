@@ -275,6 +275,7 @@ pub struct DockApp {
     media: Option<platform::media::NowPlaying>,
     media_artwork: Option<TextureHandle>,
     welcome_open: bool,
+    whats_new_open: bool,
     settings_open: bool,
     settings_focus: bool,
     settings_tab: controls::SettingsTab,
@@ -330,7 +331,7 @@ pub struct DockApp {
     recent_documents: Vec<platform::dock_extras::Entry>,
     recycle_count: Option<u64>,
     spring_hover: Option<(String, Instant, bool)>,
-    badge_history: Vec<(String, String, Instant)>,
+    badge_history: Vec<controls::NotificationActivity>,
     last_badges: HashMap<String, (usize, bool)>,
     monitors: Vec<platform::monitors::Mon>,
     monitors_at: Instant,
@@ -414,7 +415,8 @@ impl DockApp {
                 .load_texture("cleandock-startmenu", image, TextureOptions::LINEAR)
         });
         let replacement_pending = settings.mode == Mode::Replacement;
-        let welcome_open = manual_launch && !safe_mode && settings.show_welcome;
+        let whats_new_open = !safe_mode && crate::startup_health::whats_new_pending();
+        let welcome_open = manual_launch && !safe_mode && !whats_new_open && settings.show_welcome;
         let mut this = Self {
             hwnd,
             rx,
@@ -472,8 +474,9 @@ impl DockApp {
             media: None,
             media_artwork: None,
             welcome_open,
-            settings_open: false,
-            settings_focus: false,
+            whats_new_open,
+            settings_open: safe_mode,
+            settings_focus: safe_mode,
             settings_tab: controls::SettingsTab::default(),
             page: Page::Quick,
             panel_input: PanelInput::default(),
@@ -750,7 +753,7 @@ impl DockApp {
     }
 
     fn save_preferences(&self) {
-        if self.safe_mode {
+        if self.safe_mode || crate::startup_health::panicked() {
             return;
         }
         if let Err(e) = self.settings.save() {
@@ -843,6 +846,11 @@ impl DockApp {
                 Ok(Event::Brightness(monitor, b)) => {
                     if monitor == self.settings.monitor {
                         self.brightness = b;
+                    }
+                }
+                Ok(Event::TaskbarConflicts(found)) => {
+                    if let Some(message) = controls::update_background_conflicts(found) {
+                        self.notify(message);
                     }
                 }
                 Ok(Event::Notice(s)) => self.notify(s),
@@ -981,19 +989,6 @@ impl DockApp {
                 }
                 Update::Access(message) => self.notify(message),
                 Update::EmergencyRestore => self.control(Control::Restore, ctx),
-                Update::ShellChanged => {
-                    // A shell restart can reuse handles; reset our registration
-                    // so the next frame negotiates with the new Explorer.
-                    self.release_work_area();
-                    self.shell_handle = None;
-                    if self.settings.mode == Mode::Replacement {
-                        self.shell_recovery |= !self.replacement_pending;
-                        self.replacement_pending = true;
-                        self.replacement_attempt_at = Instant::now()
-                            .checked_sub(Duration::from_secs(1))
-                            .unwrap_or_else(Instant::now);
-                    }
-                }
                 _ => {}
             }
         }
@@ -1411,6 +1406,14 @@ impl DockApp {
             }
             Page::Preferences => controls::SETTINGS_HEIGHT,
             Page::Launcher => controls::LAUNCHER_HEIGHT,
+            Page::Notifications => controls::notification_height(
+                self.notification_badges().len(),
+                controls::notification_group_count(&self.badge_history),
+                self.settings.update_notifications && !self.safe_mode
+                    && controls::update_notification_visible(Some(&self.update)),
+                controls::has_conflict_warning(),
+                self.settings.do_not_disturb,
+            ),
             _ => controls::DETAIL_HEIGHT,
         }
     }
@@ -1595,14 +1598,14 @@ impl DockApp {
         .round() as u8;
         let (mut fill, border, fg) = if light {
             (
-                Color32::from_rgba_unmultiplied(242, 247, 254, alpha),
-                Color32::from_black_alpha(40),
+                Color32::from_rgba_unmultiplied(245, 248, 252, alpha),
+                Color32::from_black_alpha(34),
                 Color32::from_gray(30),
             )
         } else {
             (
-                Color32::from_rgba_unmultiplied(25, 31, 41, alpha),
-                Color32::from_white_alpha(46),
+                Color32::from_rgba_unmultiplied(26, 30, 38, alpha),
+                Color32::from_white_alpha(54),
                 Color32::from_gray(235),
             )
         };
@@ -1662,6 +1665,15 @@ impl DockApp {
                 ],
                 Stroke::new(3.0_f32, Color32::from_gray(75)),
             );
+        }
+        // Restrained edge lighting gives the floating dock a finished surface
+        // without additional effects, blur allocations or layout changes.
+        if !classic && !self.settings.effective_glass() {
+            let inner = lay.panel.shrink(1.0);
+            if inner.is_positive() {
+                p.rect_stroke(inner, Rounding::same((radius - 1.0).max(0.0)),
+                    Stroke::new(0.65_f32, Color32::from_white_alpha(if light { 140 } else { 18 })));
+            }
         }
         if self.settings.effective_glass() {
             let inner = lay.panel.shrink(1.5);
@@ -1822,7 +1834,7 @@ impl DockApp {
                         p.rect_stroke(
                             ghost,
                             5.0,
-                            Stroke::new(1.0, fg.gamma_multiply(0.45 * (1.0 - t))),
+                            Stroke::new(1.0_f32, fg.gamma_multiply(0.45 * (1.0 - t))),
                         );
                     }
                 }
@@ -1922,7 +1934,7 @@ impl DockApp {
                             },
                         ),
                         2.0,
-                        Color32::from_rgb(122, 178, 241).gamma_multiply(alpha),
+                        (if light { Color32::from_rgb(32, 111, 208) } else { Color32::from_rgb(119, 184, 255) }).gamma_multiply(alpha * if fg_win { 1.0 } else { 0.6 }),
                     );
                 } else {
                     p.circle_filled(c, 2.0, fg.gamma_multiply(0.55 * alpha));
@@ -2016,7 +2028,7 @@ impl DockApp {
         // Distinct launch button and running-app overflow controls.
         let start = ui.interact(lay.start, Id::new("start_launch"), Sense::click());
         if start.hovered() || (self.quick_open && self.page == Page::Launcher) {
-            p.rect_filled(lay.start, 8.0, fg.gamma_multiply(0.12));
+            p.rect_filled(lay.start.shrink(1.0), 11.0, fg.gamma_multiply(0.12));
         }
         let c = lay.start.center();
         // Theme-aware fallback logo (also the accent for the Settings indicator).
@@ -2061,6 +2073,9 @@ impl DockApp {
             Id::new("built-in-settings-app"),
             Sense::click(),
         );
+        if settings.hovered() || self.settings_open {
+            p.rect_filled(lay.settings_app.expand(1.0), 11.0, fg.gamma_multiply(0.10));
+        }
         controls::settings_app_icon(
             &p,
             lay.settings_app.shrink(2.0),
@@ -2210,8 +2225,10 @@ impl DockApp {
             None
         };
         let sr = ui.interact(lay.status, Id::new("status"), Sense::click());
+        // A quiet grouped status capsule separates system controls from apps.
+        p.rect_filled(lay.status, 11.0, fg.gamma_multiply(if sr.hovered() || self.quick_open { 0.13 } else { 0.045 }));
         if sr.hovered() || self.quick_open {
-            p.rect_filled(lay.status, Rounding::same(12.0), fg.gamma_multiply(0.14));
+            p.rect_stroke(lay.status, 11.0, Stroke::new(0.7_f32, border));
         }
         if sr.clicked() {
             if notification_rect
@@ -2679,9 +2696,11 @@ impl DockApp {
                     rect,
                     self.light,
                     &rows,
+                    &self.icons,
                     &self.badge_history,
                     self.settings.do_not_disturb,
                     self.quick_acrylic.active(),
+                    self.animation_enabled(),
                     (self.settings.update_notifications && !self.safe_mode).then_some(&self.update),
                     &mut commands,
                 );
@@ -2898,6 +2917,48 @@ impl DockApp {
         }
     }
 
+    fn draw_whats_new(&mut self, ctx: &Context) {
+        if !self.whats_new_open || self.safe_mode { return; }
+        let mut close = false;
+        let mut notes = false;
+        ctx.show_viewport_immediate(
+            ViewportId::from_hash_of("cleandock-whats-new"),
+            ViewportBuilder::default()
+                .with_title("What's new in CleanDock")
+                .with_inner_size([660.0, 580.0])
+                .with_min_inner_size([440.0, 340.0])
+                .with_resizable(true)
+                .with_taskbar(true),
+            |child, class| {
+                if class == ViewportClass::Embedded {
+                    close = true;
+                    notes = true;
+                    return;
+                }
+                if child.input(|i| i.viewport().close_requested()) {
+                    close = true;
+                    return;
+                }
+                let (done, open_notes) = controls::whats_new_window(child, &self.settings, self.light);
+                close |= done || open_notes;
+                notes |= open_notes;
+            },
+        );
+        if close {
+            self.whats_new_open = false;
+            if crate::startup_health::whats_new_pending() {
+                if let Err(e) = crate::startup_health::acknowledge_whats_new() {
+                    self.notify(format!("Failed · Could not save release acknowledgement: {e}"));
+                }
+            }
+        }
+        if notes {
+            self.settings_tab = controls::SettingsTab::Updates;
+            controls::open_release_notes(ctx);
+            self.open_panel(true);
+        }
+    }
+
     fn draw_settings_window(&mut self, ctx: &Context) {
         if !self.settings_open {
             return;
@@ -2911,7 +2972,7 @@ impl DockApp {
             ViewportBuilder::default()
                 .with_title("CleanDock Settings")
                 .with_inner_size([920.0, 650.0])
-                .with_min_inner_size([600.0, 400.0])
+                .with_min_inner_size([480.0, 370.0])
                 .with_decorations(false)
                 .with_transparent(false)
                 .with_resizable(true)
@@ -2980,7 +3041,7 @@ impl DockApp {
         }
     }
     fn sync_replacement_controls(&mut self) {
-        platform::win_key::set_enabled(self.settings.windows_key_enabled());
+        platform::win_key::set_enabled(self.settings.windows_key_enabled() && !self.replacement_pending);
         if let Err(e) = platform::taskbar::set_edge_suppression(
             self.settings.edge_suppression_enabled() && !self.replacement_pending,
         ) {
@@ -3051,6 +3112,15 @@ impl DockApp {
             }
             Err(e) => {
                 self.notify(format!("Failed · Taskbar change: {e}"));
+                if mode == Mode::Floating {
+                    // Do not re-arm the guard while restoration is incomplete.
+                    // Keep the ledger and retry only restoration in Floating.
+                    self.settings.mode = Mode::Floating;
+                    self.shell_recovery = false;
+                    self.replacement_pending = false;
+                    self.sync_replacement_controls();
+                    return true;
+                }
                 false
             }
         }
@@ -3159,7 +3229,13 @@ impl DockApp {
     fn control(&mut self, cmd: Control, ctx: &Context) {
         match cmd {
             Control::ShowWelcome => {
-                if !self.safe_mode { self.settings_open = false; self.welcome_open = true; }
+                if !self.safe_mode && !self.whats_new_open { self.settings_open = false; self.welcome_open = true; }
+            }
+            Control::ShowWhatsNew => {
+                if !self.safe_mode {
+                    self.welcome_open = false;
+                    self.whats_new_open = true;
+                }
             }
             Control::BackupPreferences => {
                 if !self.safe_mode {
@@ -3172,6 +3248,10 @@ impl DockApp {
                 }
             }
             Control::ExportProfile => {
+                if self.safe_mode {
+                    self.notify("Failed · Preferences are read-only in safe mode.".into());
+                    return;
+                }
                 match self.settings.export_profile() {Ok(p)=>self.notify(format!("Success · Exported {}",p.display())),Err(e)=>self.notify(format!("Failed · {e}"))}
             }
             Control::ImportProfile => {
@@ -3347,6 +3427,7 @@ impl DockApp {
             }
             Control::Settings => self.open_panel(true),
             Control::Quick => self.open_panel(false),
+            Control::DismissPanel => self.close_panel(),
             Control::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
             Control::Startup(v) => {
                 match platform::autostart::set(v) {
@@ -3369,8 +3450,7 @@ impl DockApp {
                 self.notice = None;
                 updated.ensure_dock_fit();
                 if self.safe_mode {
-                    updated.mode=Mode::Floating; updated.avoid_window_overlap=false; updated.intelligent_hide=false;
-                    updated.fullscreen_hide=false; updated.animations=false; updated.auto_check_updates=false;
+                    updated.apply_safe_mode();
                 }
                 if self.update.busy() { updated.beta_updates = self.settings.beta_updates; }
                 let channel_changed = updated.beta_updates != self.settings.beta_updates;
@@ -4271,11 +4351,16 @@ impl eframe::App for DockApp {
     }
 
     fn update(&mut self, ctx: &Context, _f: &mut eframe::Frame) {
+        if crate::startup_health::panicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
         let now = Instant::now();
         let wall = SystemTime::now();
         // A long frame gap may be system resume, a clock change, or an OS stall.
         // Refresh read-only state without treating it as permission to re-hide Explorer.
-        let resumed = now.saturating_duration_since(self.last_frame) > Duration::from_secs(15)
+        let native_resume = platform::notifications::take_resume();
+        let resumed = native_resume || now.saturating_duration_since(self.last_frame) > Duration::from_secs(15)
             || wall
                 .duration_since(self.last_wall_frame)
                 .is_ok_and(|gap| gap > Duration::from_secs(15));
@@ -4288,13 +4373,20 @@ impl eframe::App for DockApp {
             self.launching.clear();
             self.minimizing.clear();
             self.background_overlap = false;
-            self.refresh_monitor_selection();
+            // Re-negotiate CleanDock's work area; do not overwrite the native
+            // taskbar preference journal merely because Windows resumed.
+            self.release_work_area();
             self.refresh_controls();
+            platform::power::refresh();
             platform::winwatch::refresh();
             self.request_missing_dock_icons();
             self.native_widgets = platform::widgets::enabled();
             self.last_hit.clear();
-            controls::record_diagnostic("Recovery: resumed after a long frame gap");
+            if native_resume {
+                controls::record_diagnostic("Recovery: Windows resume broadcast");
+            } else {
+                controls::record_diagnostic("Recovery: long frame gap fallback");
+            }
         }
         let dt = ((now - self.last_frame).as_secs_f32()
             * self.settings.animation_speed
@@ -4323,6 +4415,7 @@ impl eframe::App for DockApp {
                     self.badge_history.insert(
                         0,
                         (
+                            key.clone(),
                             item.name.clone(),
                             if badge.count > 0 {
                                 format!("{} new", badge.count)
@@ -4398,7 +4491,8 @@ impl eframe::App for DockApp {
             }
         }
         let shell = platform::taskbar::shell_handle();
-        if shell != self.shell_handle {
+        let shell_broadcast = platform::notifications::take_shell_changed();
+        if shell_broadcast || shell != self.shell_handle {
             self.release_work_area();
             self.shell_handle = shell;
             if shell.is_some() {
@@ -4442,14 +4536,28 @@ impl eframe::App for DockApp {
                     Err(e) => self.notify(e.to_string()),
                 }
             }
-            if !self.replacement_pending
-                && self.settings.edge_suppression_enabled()
+            if self.settings.mode == Mode::Floating && shell.is_some() && platform::taskbar::recovery_pending() {
+                // Recover journals on the next available Explorer instance,
+                // even when the user has already selected Floating.
+                if let Err(e) = platform::taskbar::recover() {
+                    tracing::warn!("Waiting for taskbar restoration: {e}");
+                }
+            }
+            if self.settings.mode == Mode::Replacement
+                && !self.replacement_pending
                 && platform::taskbar::is_auto_hidden() == Some(true)
             {
-                // Re-arm the watchdog if it exited unexpectedly. Don't tie
-                // this check to the icon size or other appearance controls.
-                if let Err(e) = platform::taskbar::set_edge_suppression(true) {
-                    self.notify(format!("Failed · Taskbar visibility: {e}"));
+                // Native auto-hide also needs a watchdog when explicit edge
+                // suppression is OFF.
+                let armed = platform::taskbar::ensure_watcher().and_then(|_| {
+                    if self.settings.edge_suppression_enabled() {
+                        platform::taskbar::set_edge_suppression(true)
+                    } else { Ok(()) }
+                });
+                if let Err(e) = armed {
+                    self.set_mode(Mode::Floating);
+                    self.save_preferences();
+                    self.notify(format!("Failed · Taskbar watchdog: {e}. Switched to Floating; restoration will retry."));
                 }
             }
             self.startup = platform::autostart::is_enabled();
@@ -4909,7 +5017,9 @@ impl eframe::App for DockApp {
         }
         self.draw_settings_window(ctx);
         self.draw_welcome(ctx);
+        self.draw_whats_new(ctx);
         controls::record_first_frame();
+        crate::startup_health::frame_completed();
         if let Some((_, created)) = self.notice.as_ref() {
             ctx.request_repaint_after(Duration::from_secs(5).saturating_sub(created.elapsed()));
         }

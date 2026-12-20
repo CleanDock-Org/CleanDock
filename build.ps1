@@ -182,9 +182,11 @@ if ($Run) {
     # A running copy locks the exe and makes the linker fail.
     $running = @(Get-Process cleandock -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
     if ($running.Count -gt 0) {
-        Write-Host "Stopping the running CleanDock so it can be rebuilt..." -ForegroundColor Yellow
-        $running | Stop-Process -Force
-        Start-Sleep -Milliseconds 500
+        Write-Host "Requesting clean shutdown so CleanDock can be rebuilt..." -ForegroundColor Yellow
+        $maintenance = Start-Process -FilePath $exe -ArgumentList '--prepare-maintenance' -Wait -PassThru -WindowStyle Hidden
+        if ($maintenance.ExitCode -ne 0 -or @(Get-Process cleandock -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }).Count -gt 0) {
+            throw "CleanDock could not shut down safely. Quit it from the dock menu, ensure the Windows taskbar is restored, and retry."
+        }
     }
 }
 
@@ -219,17 +221,17 @@ if ($SigningThumbprint) {
     $signingCertificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$thumb" -ErrorAction Stop
     if (-not $signingCertificate.HasPrivateKey) { throw "Signing certificate has no private key." }
 }
-function Sign-CleanDockFile([string]$Path) {
+function Set-CleanDockFileSignature([string]$Path) {
     if ($null -eq $signingCertificate) { return }
     $signature = Set-AuthenticodeSignature -LiteralPath $Path -Certificate $signingCertificate -HashAlgorithm SHA256
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
         throw "Signing failed for $Path ($($signature.Status))."
     }
 }
-Sign-CleanDockFile $exe
+Set-CleanDockFileSignature $exe
 if ($Package) {
-    Sign-CleanDockFile (Join-Path $PSScriptRoot "target\$target\release\downloader.exe")
-    Sign-CleanDockFile (Join-Path $PSScriptRoot "target\$target\release\web_installer.exe")
+    Set-CleanDockFileSignature (Join-Path $PSScriptRoot "target\$target\release\downloader.exe")
+    Set-CleanDockFileSignature (Join-Path $PSScriptRoot "target\$target\release\web_installer.exe")
 }
 
 # ── Package release files ────────────────────────────────────────────────────
@@ -258,9 +260,11 @@ if ($Package) {
     # Compile Inno Setup installation engine
     Write-Step "Compiling installation engine..."
 
+    $sourceExeSha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     & $iscc `
         "/DAppVersion=$version" `
         "/DSourceExe=$exe" `
+        "/DSourceExeSHA256=$sourceExeSha256" `
         "/DRepo=$Repo" `
         "installer\cleandock.iss"
 
@@ -273,7 +277,7 @@ if ($Package) {
 
     # Sign the embedded Inno engine before wrapping it. Do not sign the
     # outer wrapper: Authenticode appends data after its final CDSETUP1 marker.
-    Sign-CleanDockFile $setup
+    Set-CleanDockFileSignature $setup
     if ($null -ne $signingCertificate) {
         Write-Host "Outer graphical setup remains unsigned to preserve its payload marker." -ForegroundColor Yellow
     }
