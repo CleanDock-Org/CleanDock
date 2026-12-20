@@ -1,25 +1,28 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-//! Standalone online installer. The repository is embedded in release CI.
-#[allow(dead_code)]
-#[path = "../update_state.rs"]
-mod update_state;
-#[allow(dead_code)]
-#[path = "../updater.rs"]
-mod updater;
+//! Custom Rust-based web installer for CleanDock.
+//! Downloads and verifies the latest stable release from GitHub, then launches the Inno Setup installer.
+
 use eframe::egui::*;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Arc,
 };
+#[allow(dead_code)]
+#[path = "update_state.rs"]
+mod update_state;
 use update_state::{Status, REPO};
+#[allow(dead_code)]
+#[path = "updater.rs"]
+mod updater;
 
-struct Downloader {
+struct WebInstaller {
     status: Status,
     tx: mpsc::Sender<Status>,
     rx: mpsc::Receiver<Status>,
     cancelled: Arc<AtomicBool>,
 }
-impl Downloader {
+
+impl WebInstaller {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let (tx, rx) = mpsc::channel();
         let mut visuals = Visuals::dark();
@@ -36,7 +39,7 @@ impl Downloader {
         app.check(cc.egui_ctx.clone());
         app
     }
-    fn check(&mut self, ctx: Context) {
+    fn check(&mut self, ctx: eframe::egui::Context) {
         if REPO.is_empty() {
             self.status = Status::Unconfigured;
             return;
@@ -52,7 +55,7 @@ impl Downloader {
             ctx.request_repaint();
         });
     }
-    fn install(&mut self, ctx: Context) {
+    fn download(&mut self, ctx: eframe::egui::Context) {
         let Status::Available(r) = self.status.clone() else {
             return;
         };
@@ -68,11 +71,12 @@ impl Downloader {
             updater::install(r, &cancelled, |status| {
                 let _ = tx.send(status);
                 ctx.request_repaint();
-            })
+            });
         });
     }
 }
-impl eframe::App for Downloader {
+
+impl eframe::App for WebInstaller {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         while let Ok(s) = self.rx.try_recv() {
             if !matches!(self.status, Status::Cancelling)
@@ -109,26 +113,26 @@ impl eframe::App for Downloader {
             ui.add_space(4.);
             let body_height = (ui.available_height() - 90.).max(60.);
             ScrollArea::vertical().max_height(body_height).auto_shrink([false,false]).show(ui, |ui| {
-            match &self.status {
-                Status::Checking => { ui.horizontal(|ui| { ui.spinner(); ui.label("Checking for the latest stable release…"); }); }
-                Status::Available(r) => {
-                    ui.heading(format!("Version {}", r.version));
-                    ui.label(format!("{:.1} MB · 64-bit Windows", r.setup_size as f64 / 1_048_576.));
-                    ui.label("Install CleanDock for your user account. No administrator access required.");
+                match &self.status {
+                    Status::Checking => { ui.horizontal(|ui| { ui.spinner(); ui.label("Checking for the latest stable release…"); }); }
+                    Status::Available(r) => {
+                        ui.heading(format!("Version {}", r.version));
+                        ui.label(format!("{:.1} MB · 64-bit Windows", r.setup_size as f64 / 1_048_576.));
+                        ui.label("Install CleanDock for your user account. No administrator access required.");
+                    }
+                    Status::Downloading { release, received, total } => {
+                        ui.heading(format!("Downloading {}", release.version));
+                        ui.add(ProgressBar::new(*received as f32 / (*total).max(1) as f32).show_percentage());
+                        ui.label(format!("{:.1} of {:.1} MB", *received as f64 / 1_048_576., *total as f64 / 1_048_576.));
+                        ui.label("Verifying the installer before opening setup.");
+                    }
+                    Status::Cancelling => { ui.label("Cancelling download…"); }
+                    Status::InstallerOpen => { ui.heading("Setup is open"); ui.label("Follow the installer instructions. You can close this downloader."); }
+                    Status::Finished(s) => { ui.heading("Installation finished"); ui.label(s); }
+                    Status::Failed(s) => { ui.heading("Unable to continue"); ui.label(s); }
+                    Status::Unconfigured => { ui.heading("Repository not configured"); ui.label("Build this installer with a CleanDock GitHub repository, or use the offline installer."); }
+                    _ => { ui.label("Ready to check GitHub."); }
                 }
-                Status::Downloading { release, received, total } => {
-                    ui.heading(format!("Downloading {}", release.version));
-                    ui.add(ProgressBar::new(self.status.progress().unwrap_or(0.)).show_percentage());
-                    ui.label(format!("{:.1} of {:.1} MB", *received as f64 / 1_048_576., *total as f64 / 1_048_576.));
-                    ui.label("Verifying the installer before opening setup.");
-                }
-                Status::Cancelling => { ui.label("Cancelling download…"); }
-                Status::InstallerOpen => { ui.heading("Setup is open"); ui.label("Follow the installer instructions. You can close this downloader."); }
-                Status::Finished(s) => { ui.heading("Installation finished"); ui.label(s); }
-                Status::Failed(s) => { ui.heading("Unable to continue"); ui.label(s); }
-                Status::Unconfigured => { ui.heading("Repository not configured"); ui.label("Build this downloader with a CleanDock GitHub repository, or use the offline installer."); }
-                _ => { ui.label("Ready to check GitHub."); }
-            }
             });
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                 ui.horizontal(|ui| {
@@ -138,8 +142,8 @@ impl eframe::App for Downloader {
                         ctx.send_viewport_cmd(ViewportCommand::Close);
                     }
                     if matches!(self.status, Status::Available(_)) {
-                        if ui.add_sized([175., 36.],Button::new("Download & install").fill(Color32::from_rgb(47,102,174))).clicked() { self.install(ctx.clone()); }
-                    } else if !self.status.busy() && !REPO.is_empty() && ui.button("Try again").clicked() {
+                        if ui.add_sized([175., 36.], Button::new("Download & install").fill(Color32::from_rgb(47,102,174))).clicked() { self.download(ctx.clone()); }
+                    } else if !matches!(self.status, Status::Checking | Status::Downloading { .. } | Status::Cancelling | Status::InstallerOpen) && !REPO.is_empty() && ui.button("Try again").clicked() {
                         self.check(ctx.clone());
                     }
                 });
@@ -149,15 +153,16 @@ impl eframe::App for Downloader {
         });
     }
 }
+
 fn main() -> eframe::Result<()> {
     eframe::run_native(
-        "CleanDock Downloader",
+        "CleanDock Web Installer",
         eframe::NativeOptions {
             viewport: ViewportBuilder::default()
                 .with_inner_size([480., 365.])
                 .with_min_inner_size([480., 365.]),
             ..Default::default()
         },
-        Box::new(|cc| Ok(Box::new(Downloader::new(cc)))),
+        Box::new(|cc| Ok(Box::new(WebInstaller::new(cc)))),
     )
 }

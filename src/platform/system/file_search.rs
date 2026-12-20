@@ -5,7 +5,7 @@
 //! stale the old results are shown immediately while a fresh index is built.
 use crate::{
     bus::Event,
-    file_search::ranked_matches,
+    search_ranking::ranked_matches,
     types::{FileEntry, FileSearchResult},
 };
 use std::{

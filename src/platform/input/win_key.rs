@@ -1,17 +1,18 @@
-//! Windows-key tap remapping for Replacement mode only.
+//! Replacement-mode Windows-key suppression and registered hotkeys.
 //! The low-level hook never records or publishes other key identities. It
 //! observes only the two Windows keys and whether another key was involved.
 //! Standalone taps are consumed from key-down through release. Ordinary chords
 //! replay their initial Windows-down and chord event through SendInput.
 use crate::{
     bus::Event,
+    shortcuts::Shortcuts,
     win_key_state::{Down, TapState, Up, WinKey},
 };
 use std::{
     cell::Cell,
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
-        OnceLock,
+        Mutex,
     },
 };
 use tokio::sync::broadcast::Sender;
@@ -23,7 +24,7 @@ use windows::Win32::{
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
-static TX: OnceLock<Sender<Event>> = OnceLock::new();
+static SHORTCUTS: Mutex<Option<Shortcuts>> = Mutex::new(None);
 const SYNC_HOOK: u32 = WM_APP + 0x43;
 pub(super) const EXTRA_INFO: usize = 0x43444B59;
 thread_local! {
@@ -37,6 +38,24 @@ pub fn set_enabled(enabled: bool) {
             unsafe {
                 let _ = PostThreadMessageW(id, SYNC_HOOK, WPARAM(0), LPARAM(0));
             }
+        }
+    }
+}
+
+/// Update the existing input worker, without reinstalling the hook or polling.
+pub fn set_shortcuts(mut shortcuts: Shortcuts) {
+    shortcuts.validate();
+    let mut desired = SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner());
+    if *desired == Some(shortcuts) {
+        return;
+    }
+    *desired = Some(shortcuts);
+    drop(desired);
+    let id = THREAD.load(Ordering::Acquire);
+    if id != 0 {
+        // SAFETY: the worker creates its message queue before publishing its ID.
+        unsafe {
+            let _ = PostThreadMessageW(id, SYNC_HOOK, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -137,8 +156,7 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             // Never select native Start just because focus is changing, an
             // elevated app is foreground, or the custom launcher is closing.
             // Keep the low-level hook free of slow process/token queries.
-            let modified = replacement && !(held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU));
-            if update_state(|s| s.down(key, replacement, modified, injected)) == Down::Hold {
+            if update_state(|s| s.down(key, replacement, injected)) == Down::Hold {
                 return LRESULT(1);
             }
         } else {
@@ -151,12 +169,6 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             match decision {
                 Up::Pass => {}
                 Up::Consume => return LRESULT(1),
-                Up::Launch => {
-                    if let Some(tx) = TX.get() {
-                        let _ = tx.send(Event::WindowsKeyTap);
-                    }
-                    return LRESULT(1);
-                }
             }
         }
     } else if replacement && down {
@@ -175,21 +187,25 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 
 pub fn spawn(tx: Sender<Event>) {
-    let _ = TX.set(tx.clone());
+    let error_tx = tx.clone();
     if let Err(e) = std::thread::Builder::new().name("cleandock-win-key".into()).spawn(move || unsafe {
         let mut msg = MSG::default();
         // Create the queue before publishing the thread ID.
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Ordering::Release);
         let mut hook: Option<HHOOK> = None;
+        let mut shortcuts = super::global_hotkeys::Registration::default();
         loop {
+            if let Some(desired) = *SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()) {
+                shortcuts.sync(desired, &tx);
+            }
             if ACTIVE.load(Ordering::Acquire) && hook.is_none() {
                 reset();
                 // Enabling while a Windows key is already held must allow
                 // its original (native) key-down to be released normally.
                 for (vk, key) in [(VK_LWIN, WinKey::Left), (VK_RWIN, WinKey::Right)] {
                     if held(vk) {
-                        update_state(|s| s.down(key, false, false, false));
+                        update_state(|s| s.down(key, false, false));
                     }
                 }
                 let module = GetModuleHandleW(None).ok().map(|h| HINSTANCE(h.0)).unwrap_or_default();
@@ -225,12 +241,10 @@ pub fn spawn(tx: Sender<Event>) {
                 if msg.message == SYNC_HOOK {
                     break;
                 }
-                DispatchMessageW(&msg);
+                if !shortcuts.dispatch(&msg, &tx) { DispatchMessageW(&msg); }
             }
         }
     }) {
-        if let Some(tx) = TX.get() {
-            let _ = tx.send(Event::WindowsKeyError(format!("Windows-key worker unavailable: {e}")));
-        }
+        let _ = error_tx.send(Event::Notice(format!("Global shortcuts and Windows-key worker unavailable: {e}")));
     }
 }

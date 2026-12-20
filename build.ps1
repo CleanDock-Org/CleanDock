@@ -74,14 +74,14 @@ $iscc = $null
 if ($Package) {
     # Release builds must embed the same supplied artwork as cargo run.
     $env:CLEANDOCK_REQUIRE_ICONS = '1'
-    $requiredIcons = @('CleanDock-MenuLogo.ico', 'CleanDockSettingsIcon-White.ico',
+    $requiredIcons = @('cleandock.ico', 'CleanDock-MenuLogo.ico', 'CleanDockSettingsIcon-White.ico',
         'CleanDockSettingsIcon-Dark.ico',
         'SettingsGeneral-Icon.ico', 'SettingsSoftware-Icon.ico', 'SettingAbout-Icon.ico',
         'CheckForUpdsIconWhite.ico', 'CheckForUpdsBlack.ico', 'DesktopDockWhite.ico', 'DesktopDockDark.ico')
     foreach ($name in $requiredIcons) {
-        $path = Join-Path $PSScriptRoot "installer\$name"
+        $path = Join-Path $PSScriptRoot "Icons\$name"
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-            throw "Missing release artwork: installer/$name. Add and commit the icon before releasing."
+            throw "Missing release artwork: Icons/$name. Add and commit the icon before releasing."
         }
     }
     $version = [regex]::Match(
