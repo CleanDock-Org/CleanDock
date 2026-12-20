@@ -1,14 +1,14 @@
 //! Start immediately at interactive logon, without an elevated service or
 //! replacing Explorer.
 //!
-//! CleanDock registers a per-user Task Scheduler logon task (least privilege,
+//! CleanDock registers a per-user Task Scheduler logon/unlock task (least privilege,
 //! interactive token). The old per-user `Run` registry entry is migrated once.
 //!
 //! State model
 //! -----------
 //! * `startup-task.txt` in the settings directory is the fast, UI-thread-safe
 //!   record that startup is enabled. Line 1 is the task name, line 2 is the
-//!   executable the task launches. Older builds wrote only line 1.
+//!   executable the task launches. Line 3 identifies the task revision. Older markers remain readable.
 //! * [`migrate`] runs off the UI thread at launch and *reconciles* that record
 //!   with reality: it upgrades legacy `Run` entries, and repairs the task if it
 //!   was deleted behind our back or points at a moved/removed executable.
@@ -38,7 +38,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Task Scheduler normally answers in well under a second; never hang a
 /// settings toggle or the launch path on a wedged service.
 const TOOL_TIMEOUT: Duration = Duration::from_secs(20);
-const EXPLORER_TIMEOUT: Duration = Duration::from_secs(10);
+const TASK_REVISION: &str = "2";
 /// Temp XML files older than this are leftovers from a crashed registration.
 const STALE_XML_AGE: Duration = Duration::from_secs(600);
 
@@ -62,17 +62,26 @@ struct Marker {
     task: String,
     /// `None` for markers written by older builds.
     exe: Option<PathBuf>,
+    current_revision: bool,
 }
 
 fn format_marker(task: &str, exe: &Path) -> String {
-    format!("{task}\n{}\n", exe.display())
+    format!("{task}\n{}\n{TASK_REVISION}\n", exe.display())
 }
 
 fn parse_marker(text: &str) -> Option<Marker> {
     let mut lines = text.lines().map(str::trim);
-    let task = lines.next().filter(|s| !s.is_empty())?.to_owned();
+    let task = lines
+        .next()
+        .filter(|s| s.strip_prefix("CleanDock-Logon-").is_some_and(is_valid_sid))?
+        .to_owned();
     let exe = lines.next().filter(|s| !s.is_empty()).map(PathBuf::from);
-    Some(Marker { task, exe })
+    let current_revision = lines.next() == Some(TASK_REVISION);
+    Some(Marker {
+        task,
+        exe,
+        current_revision,
+    })
 }
 
 fn read_marker() -> Option<Marker> {
@@ -328,8 +337,9 @@ fn task_xml(sid: &str, exe: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Start CleanDock when this user signs in.</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{sid}</UserId></LogonTrigger></Triggers>
+  <RegistrationInfo><Description>Start CleanDock at sign-in and recover on session unlock.</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{sid}</UserId></LogonTrigger>
+    <SessionStateChangeTrigger><Enabled>true</Enabled><UserId>{sid}</UserId><StateChange>SessionUnlock</StateChange></SessionStateChangeTrigger></Triggers>
   <Principals><Principal id="User"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
@@ -406,11 +416,25 @@ fn register() -> Result<()> {
     sweep_stale_xml(&dir);
 
     // The guard exists before the write so a partial file is still cleaned up.
-    let xml = TempFile(dir.join(format!("startup-{}.xml", std::process::id())));
-    fs::write(&xml.0, encode_utf16_bom(&task_xml(&sid, &exe)))
+    use std::io::Write;
+    let path = dir.join(format!(
+        "startup-{}-{}.xml",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    let xml = TempFile(path);
+    file.write_all(&encode_utf16_bom(&task_xml(&sid, &exe)))
         .context("Could not write the startup task definition")?;
+    drop(file);
     let xml_path = xml.0.to_str().context("Invalid startup XML path")?;
 
+    let existed = task_exists(&task)?;
     scheduler_ok(
         &["/Create", "/TN", &task, "/XML", xml_path, "/F"],
         "Task Scheduler rejected registration",
@@ -420,30 +444,26 @@ fn register() -> Result<()> {
     // entry last; a failed migration must not silently disable startup, and a
     // failed removal is retried by the next `migrate`.
     if let Err(e) = write_marker(&task, &exe) {
-        let _ = scheduler(&["/Delete", "/TN", &task, "/F"]);
+        if !existed {
+            let _ = scheduler(&["/Delete", "/TN", &task, "/F"]);
+        }
         return Err(anyhow::Error::new(e).context("Could not record the startup task"));
     }
     remove_legacy()
 }
 
 fn unregister() -> Result<()> {
-    // Prefer the recorded name; if the marker was lost, derive it so a
-    // lingering task can still be removed. With neither, there is no task.
-    let task = read_marker()
-        .map(|m| m.task)
-        .or_else(|| sid().ok().map(|s| task_name(&s)));
-
-    if let Some(task) = task {
-        let out = scheduler(&["/Delete", "/TN", &task, "/F"])?;
-        if !out.status.success() {
-            // A task that is already absent is success. Never clear the
-            // marker while a task we could not delete still exists.
-            ensure!(
-                !task_exists(&task)?,
-                "Windows could not remove the logon task: {}",
-                describe(&out)
-            );
-        }
+    // Never allow an editable marker to nominate another user's task.
+    let task = task_name(&sid()?);
+    let out = scheduler(&["/Delete", "/TN", &task, "/F"])?;
+    if !out.status.success() {
+        // A task that is already absent is success. Never clear the
+        // marker while a task we could not delete still exists.
+        ensure!(
+            !task_exists(&task)?,
+            "Windows could not remove the logon task: {}",
+            describe(&out)
+        );
     }
     remove_marker()?;
     remove_legacy()
@@ -481,39 +501,22 @@ pub fn migrate() -> Result<()> {
         return register();
     }
     if let Some(recorded) = read_marker() {
-        // Keep a recorded target that still exists, so a second copy (for
-        // example a portable ZIP) does not take over the logon task.
+        let own_task = task_name(&sid()?);
         let target_exists = recorded.exe.as_deref().is_some_and(Path::is_file);
-        if !target_exists || !task_exists(&recorded.task)? {
+        let target = launch_target()?;
+        let same_target = recorded.exe.as_deref().is_some_and(|old| {
+            old.to_string_lossy()
+                .eq_ignore_ascii_case(&target.to_string_lossy())
+        });
+        if recorded.task != own_task
+            || !target_exists
+            || !task_exists(&own_task)?
+            || (!recorded.current_revision && same_target)
+        {
             register()?;
         }
     }
     Ok(())
-}
-
-/// The scheduled task may start before Explorer creates its taskbar. Wait
-/// only for the actual shell-ready condition, not a fixed post-logon delay.
-/// Returns `false` if the shell never appeared within ten seconds.
-pub fn wait_for_explorer() -> bool {
-    wait_for_explorer_within(EXPLORER_TIMEOUT)
-}
-
-pub fn wait_for_explorer_within(limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    let mut pause = Duration::from_millis(20);
-    loop {
-        if super::taskbar::shell_handle().is_some() {
-            return true;
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return false;
-        }
-        // Poll quickly at first so a ready shell is noticed almost at once,
-        // then back off so a slow logon costs almost no CPU.
-        std::thread::sleep(pause.min(remaining));
-        pause = (pause * 2).min(Duration::from_millis(100));
-    }
 }
 
 #[cfg(test)]
@@ -527,6 +530,7 @@ mod tests {
         assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"));
         assert!(xml.contains("<LogonTrigger>"));
         assert!(!xml.contains("<Delay>"));
+        assert!(xml.contains("<StateChange>SessionUnlock</StateChange>"));
         assert!(xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
         assert!(xml.contains("Apps &amp; Tools"));
         assert!(xml.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
@@ -579,16 +583,19 @@ mod tests {
             Some(Marker {
                 task: "CleanDock-Logon-S-1-5-21-42".into(),
                 exe: Some(PathBuf::from(r"C:\Apps\cleandock.exe")),
+                current_revision: true,
             })
         );
         assert_eq!(
             parse_marker("CleanDock-Logon-S-1-5-21-42"),
             Some(Marker {
                 task: "CleanDock-Logon-S-1-5-21-42".into(),
-                exe: None
+                exe: None,
+                current_revision: false,
             })
         );
         assert_eq!(parse_marker("  \n"), None);
+        assert_eq!(parse_marker("OtherTask"), None);
     }
 
     #[test]

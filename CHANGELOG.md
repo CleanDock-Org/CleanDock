@@ -1,3 +1,19 @@
+## Project organization, shortcuts and performance
+
+- Distinguished search ranking from Windows file indexing (`src/search_ranking.rs`) and global hotkey registration from shortcut preferences (`src/platform/input/global_hotkeys.rs`). Updated module references and the migration helper.
+
+- Reorganized artwork under Icons/, update source and verification tools under Updates/, Windows modules into desktop/devices/input/system folders, and Settings pages into src/ui/. Existing release commands and package asset names are unchanged.
+- Added General → Keyboard Shortcuts with configurable global launcher and media bindings, individual disable/reset options and duplicate checks. Defaults: Ctrl + K (launcher), Ctrl + Space (play/pause), Ctrl + N (next), Ctrl + S (previous). Removed the Ctrl + Windows launcher action.
+- Added distinct multi-window count badges on grouped application icons, with existing preview selection preserved. Grouping is by executable, not native Windows Snap Groups.
+- Reduced unnecessary work by deferring the launcher catalog scan until needed, reusing one notification badge map per frame, skipping identical window snapshots, using one-pass application grouping, and avoiding unnecessarily fast animation repaint requests.
+- Launch at interactive sign-in without a fixed wait for Explorer. Added per-user session-unlock recovery, updated startup task migration, and moved startup registration off the render thread.
+- Unified the online installer with the updater's verified GitHub download path, removed duplicate network/verification logic, reject ambiguous release assets, restrict startup task deletion to the current user, create startup task XML without overwriting existing files, and use a valid application-range ID for emergency taskbar restore.
+- Preserved taskbar recovery, safe mode, preferences and existing artwork; no administrator service or secure-desktop modifications.
+
+### Testing still required
+
+- Windows builds, signing/packaging, actual media sessions, system-wide hotkey registration, Explorer recovery, sign-in/unlock and performance need verification on Windows 11. Global shortcuts may conflict with normal application shortcuts.
+
 ## Release readiness and recovery
 - Added automatic safe mode after two consecutive incomplete startups for the same version. Safe mode disables replacement, motion and automatic updates and protects the original profile from changes. A successful exit or sustained UI session clears the startup failure counter.
 - Added a theme-aware What's New window after an upgrade, sourced from bundled release notes. A new version is acknowledged only when dismissed; it can also be reopened from About → Application Information.

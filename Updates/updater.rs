@@ -1,5 +1,5 @@
 //! Shared GitHub Releases downloader. Never executes an unverified package.
-use crate::update_state::{Release, Status, REPO};
+use crate::update_state::{is_valid_repo as valid_repo, Release, Status, REPO};
 use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use std::{
@@ -15,19 +15,6 @@ use std::{
 
 const MAX_SETUP: u64 = 150 * 1024 * 1024;
 const MAX_METADATA: u64 = 1024 * 1024;
-
-fn valid_repo(repo: &str) -> bool {
-    let Some((owner, name)) = repo.split_once('/') else {
-        return false;
-    };
-    [owner, name].iter().all(|p| {
-        !p.is_empty()
-            && *p != "."
-            && *p != ".."
-            && p.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    })
-}
 
 fn allowed_host(url: &reqwest::Url) -> bool {
     url.scheme() == "https"
@@ -100,15 +87,23 @@ fn parse_release_for_channel(rel: &serde_json::Value, beta: bool) -> Result<Rele
     let (tag, version, _) = release_version_for_channel(rel, beta)?;
     let setup_name = format!("CleanDock-Setup-{version}.exe");
     let assets = rel["assets"].as_array().context("Release missing assets")?;
-    let asset = assets
+    let mut installers = assets
         .iter()
-        .find(|a| a["name"].as_str() == Some(&setup_name))
+        .filter(|a| a["name"].as_str() == Some(&setup_name));
+    let asset = installers
+        .next()
         .context("Release has no matching Windows installer")?;
+    ensure!(
+        installers.next().is_none(),
+        "Release has multiple matching installers"
+    );
     ensure!(
         assets
             .iter()
-            .any(|a| a["name"].as_str() == Some("SHA256SUMS.txt")),
-        "Release has no SHA256SUMS.txt"
+            .filter(|a| a["name"].as_str() == Some("SHA256SUMS.txt"))
+            .count()
+            == 1,
+        "Release must contain exactly one SHA256SUMS.txt"
     );
     let setup_size = asset["size"].as_u64().context("Installer size missing")?;
     ensure!(
@@ -662,6 +657,15 @@ mod tests {
         r["tag_name"] = "v1.2.3".into();
         r["prerelease"] = true.into();
         assert!(parse_release(&r).is_err());
+    }
+    #[test]
+    fn rejects_ambiguous_release_assets() {
+        let mut release = serde_json::json!({"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":[
+            {"name":"CleanDock-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}, {"name":"SHA256SUMS.txt"}
+        ]});
+        assert!(parse_release(&release).is_err());
+        release["assets"][2] = serde_json::json!({"name":"CleanDock-Setup-1.2.3.exe","size":100});
+        assert!(parse_release(&release).is_err());
     }
     #[test]
     fn verifies_stream_and_rejects_corruption_or_size_mismatch() {

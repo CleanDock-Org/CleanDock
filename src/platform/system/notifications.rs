@@ -282,7 +282,8 @@ pub(crate) fn take_resume() -> bool {
 pub fn set_emergency_enabled(enabled: bool) {
     EMERGENCY_ENABLED.store(enabled, Ordering::Relaxed);
 }
-const RESTORE_HOTKEY: i32 = 0xCD01;
+// Application-owned IDs must be below 0xC000 (Winuser.h).
+const RESTORE_HOTKEY: i32 = 0x43F0;
 #[link(name = "user32")]
 extern "system" {
     #[link_name = "RegisterHotKey"]

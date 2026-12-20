@@ -261,6 +261,7 @@ pub struct Settings {
     pub quick_commands: bool,
     pub recent_documents: bool,
     pub emergency_restore: bool,
+    pub shortcuts: crate::shortcuts::Shortcuts,
     pub dock_edge: DockEdge,
     // Legacy preference retained for on-disk compatibility. Mode now controls routing.
     pub remap_windows_key: bool,
@@ -372,6 +373,7 @@ impl Default for Settings {
             quick_commands: true,
             recent_documents: true,
             emergency_restore: true,
+            shortcuts: crate::shortcuts::Shortcuts::default(),
             dock_edge: DockEdge::Bottom,
             remap_windows_key: true,
             hide_native_taskbar: true,
@@ -642,6 +644,7 @@ impl Settings {
         self.hide_delay_ms = self.hide_delay_ms.clamp(0, 2500);
         self.reveal_delay_ms = self.reveal_delay_ms.clamp(0, 1500);
         self.notification_bounce_secs = self.notification_bounce_secs.clamp(1, 15);
+        self.shortcuts.validate();
         self.recent_apps.truncate(12);
         self.display_profiles
             .retain(|p| !p.device.is_empty() && p.x.is_finite() && p.y.is_finite());
@@ -721,6 +724,7 @@ impl Settings {
     }
 
     pub(crate) fn apply_safe_mode(&mut self) {
+        self.shortcuts.enabled = false;
         self.mode = Mode::Floating;
         self.avoid_window_overlap = false;
         self.intelligent_hide = false;
@@ -907,6 +911,19 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shortcut_preferences_round_trip_and_old_profiles_get_defaults() {
+        use crate::shortcuts::{ShortcutAction, Shortcuts};
+        let mut settings = Settings::default();
+        settings.shortcuts.set(ShortcutAction::Previous, None);
+        let text = toml::to_string(&settings).unwrap();
+        let loaded: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(loaded.shortcuts, settings.shortcuts);
+        assert_eq!(loaded.shortcuts.get(ShortcutAction::Previous), None);
+        let old: Settings = toml::from_str("version = 5").unwrap();
+        assert_eq!(old.shortcuts, Shortcuts::default());
+    }
+
     #[test]
     fn motion_and_layout_preferences_roundtrip() {
         for profile in [

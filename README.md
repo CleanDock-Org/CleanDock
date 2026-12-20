@@ -6,14 +6,14 @@
 
 A customizable desktop dock, searchable application launcher, live window previews and integrated system controls — built with Rust and egui.
 
-[![Website](https://img.shields.io/badge/Website-CleanDock-2563eb?style=for-the-badge)](https://cleandock.1chenyip.dev)
+[![Website](https://img.shields.io/badge/Website-CleanDock-2563eb?style=for-the-badge)](https://cleandock-web.web.app)
 [![Download](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows)](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe)
 
 [![Latest release](https://img.shields.io/github/v/release/CleanDock-Org/CleanDock)](https://github.com/CleanDock-Org/CleanDock/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2011-blue)
 ![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange?logo=rust)
 
-[Official website](https://cleandock.1chenyip.dev) · [All releases](https://github.com/CleanDock-Org/CleanDock/releases) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/CleanDock-Org/CleanDock/issues)
+[Official website](https://cleandock-web.web.app) · [All releases](https://github.com/CleanDock-Org/CleanDock/releases) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/CleanDock-Org/CleanDock/issues)
 
 </div>
 
@@ -25,7 +25,7 @@ CleanDock brings application launching, window management, media playback and ev
 
 ## Official website
 
-Visit **[CleanDock Website](https://cleandock.1chenyip.dev)**, the official CleanDock website. Windows downloads and release history are also available directly through GitHub.
+Visit **[cleandock-web.web.app](https://cleandock-web.web.app)**, the official CleanDock website. Windows downloads and release history are also available directly through GitHub.
 
 ## Contents
 
@@ -51,8 +51,8 @@ Visit **[CleanDock Website](https://cleandock.1chenyip.dev)**, the official Clea
 - **Searchable app launcher:** find installed applications, Windows system items such as Recycle Bin and This PC, files and folders. Pin or unpin applications directly from search.
 - **Control center:** access Wi-Fi, Bluetooth, audio, brightness, battery information, clock and media playback controls. Open Windows notifications from the status area.
 - **Now playing:** see the current song or video's title, artist, playback artwork when provided by the player, and previous, play/pause and next controls.
-- **Integrated settings:** a separate settings window with System, Appearance, Updates and About in a sidebar, animated transitions and macOS-inspired window controls.
-- **Startup and replacement:** launch at user sign-in, restore the selected dock mode and use Ctrl + Windows to toggle CleanDock's launcher in Replacement mode.
+- **Integrated settings:** a separate settings window with General, Desktop & Dock, Software Updates and About in a sidebar, animated transitions and macOS-inspired window controls.
+- **Startup and replacement:** launch at user sign-in, restore the selected dock mode and use configurable Ctrl + K to toggle CleanDock's launcher.
 - **Automatic update checks:** check the public GitHub release feed at launch and every two minutes when enabled.
 - **Performance-conscious rendering:** compact native rendering surfaces, event-driven system updates, cached icons and artwork, and native DWM thumbnails rather than continuous screen capture.
 
@@ -67,7 +67,7 @@ Visit **[CleanDock Website](https://cleandock.1chenyip.dev)**, the official Clea
 
 ### Recommended: web installer
 
-Visit the [official website](https://cleandock.1chenyip.dev) or use the direct GitHub download below.
+Visit the [official website](https://cleandock-web.web.app) or use the direct GitHub download below.
 
 1. [Download CleanDock-Web-Installer.exe](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe).
 2. Open the downloaded file. The online installer checks GitHub for the newest stable version.
@@ -94,35 +94,40 @@ Download `cleandock-v<version>-x86_64-pc-windows-msvc.zip` from the release asse
 
 Do not run the portable app directly from inside the ZIP. If you enable startup, keep the executable in a stable location so the logon task can find it. The in-app updater uses the installer-based upgrade path; download the newer portable ZIP separately if you want to remain portable.
 
+For an existing checkout upgrading to the organized source tree, see [MIGRATION.md](MIGRATION.md).
+
 ## Getting started
 
 1. Click the pinned **CleanDock Settings** icon, or open the control center and select its settings gear.
-2. Open **System** and choose a taskbar mode:
+2. Open **General → Taskbar Integration** and choose a taskbar mode:
    - **Floating:** keep the Windows taskbar and use CleanDock alongside it.
    - **Replacement:** hide the Windows taskbar and use CleanDock instead.
 3. Enable **Launch when I sign in** if you want CleanDock to start automatically.
-4. In Replacement mode, keep **Prevent native taskbar edge reveal** and **Ctrl + Windows opens CleanDock launcher** enabled for the intended replacement experience.
-5. Open **Appearance** to personalize the dock. Your changes are saved automatically.
+4. In Replacement mode, keep **Prevent native taskbar edge reveal** enabled for the intended replacement experience. Change keyboard shortcuts in General → Keyboard Shortcuts.
+5. Open **Desktop & Dock** to personalize the dock. Your changes are saved automatically.
 
 ### Launch at sign-in
 
-CleanDock uses a per-user Windows Task Scheduler logon task with no intentional delay, instead of relying solely on the older registry Run entry. The task is designed to work on battery power without elevation. Existing enabled Run entries are migrated when possible.
+CleanDock uses a per-user Windows Task Scheduler task with an immediate logon trigger and a session-unlock recovery trigger. It uses the interactive user token, supports battery power and does not require elevation. Existing enabled Run entries and older task definitions are migrated when possible. The task ignores duplicate launches; if you deliberately quit CleanDock, the next unlock can relaunch it while startup is enabled.
 
 When Replacement mode is saved, CleanDock retries taskbar replacement once Explorer becomes available instead of discarding your preference during early startup.
 
-Windows applications with interactive desktop UIs cannot display before you sign in. Actual startup timing depends on Windows, Explorer and system load; the native taskbar may appear briefly.
+CleanDock starts building its user interface without waiting for Explorer to finish loading; actual startup depends on Windows and system load. It cannot run on the secure sign-in desktop before your interactive session exists. Once signed in, it stays running through lock/unlock unless closed. The native taskbar may appear briefly.
 
-To stop CleanDock from opening at sign-in, turn off **Launch when I sign in** in the System settings.
+To stop CleanDock from opening at sign-in, turn off **Launch when I sign in** in General → Startup & Maintenance.
 
 ## Dock and launcher controls
 
 | Action | Result |
 | --- | --- |
 | Click the Windows logo | Open or close CleanDock's app and file launcher |
-| Press Ctrl + Windows in Replacement mode | Toggle the CleanDock launcher when Windows-key remapping is enabled; a Windows-key tap alone is consumed |
+| Ctrl + K | Open or close the launcher (Floating or Replacement) |
+| Ctrl + Space | Play or pause the current media session |
+| Ctrl + N | Next track |
+| Ctrl + S | Previous track |
 | Click an app that is not running | Launch the app |
 | Click an app with one window | Activate it, or minimize it if it is already active |
-| Click an app with multiple windows | Open its window picker |
+| Click an app with multiple windows | The blue number shows its window count. Open its window picker when Application overview is enabled |
 | Hover over a running app | Show live window previews; single-window previews depend on the tooltip setting |
 | Click a window preview | Activate that specific window |
 | Click the red × in a preview's top-right corner | Request that specific window to close normally |
@@ -135,6 +140,10 @@ To stop CleanDock from opening at sign-in, turn off **Launch when I sign in** in
 | Click the status cluster | Open CleanDock's control center |
 | Right-click the status cluster | Open Windows notifications |
 | Right-click empty dock space | Access settings, taskbar options, native Windows features, startup, updates and Quit |
+
+All four shortcuts can be customized or disabled in General → Keyboard Shortcuts. They are global and may take precedence over ordinary application shortcuts such as Save, New and Search. If a registration is already owned by another app, CleanDock reports that conflict. The existing emergency restore shortcut remains separate. Media shortcuts target the current session shown by CleanDock, if it supports that action.
+
+Window grouping is by application executable identity; Windows native cross-application Snap Groups are not detected.
 
 When a preview close button is clicked, the application receives a normal window-close request. The app may ask you to save unsaved work. CleanDock does not forcibly terminate it.
 
@@ -188,7 +197,7 @@ systems, and compatible external monitors can use DDC/CI when enabled.
 - Floating or Replacement mode.
 - Prevent native taskbar edge reveal.
 - Reserve a bottom work-area strip (optional).
-- Windows-key launcher remapping.
+- Configurable global launcher and media shortcuts; native Windows-key suppression in Replacement mode.
 - Launch when I sign in.
 - Restore taskbar, refresh system status and quit CleanDock.
 
@@ -230,7 +239,7 @@ If the native taskbar does not return, open **CleanDock Settings → System → 
 
 For a portable installation, run `cleandock.exe --restore-taskbar` using its actual path. If Explorer is unresponsive, restart Windows Explorer through Task Manager and retry.
 
-The Windows-key hook consumes standalone left/right Windows-key taps in the supported replacement configuration and replays key combinations on a best-effort basis. Protected/elevated foreground apps, secure desktops, remote sessions and third-party keyboard remappers can affect its behavior. Turn off the remapping setting if you prefer the native Windows Start menu.
+The Windows-key hook consumes standalone left/right Windows-key taps in the supported replacement configuration and replays key combinations on a best-effort basis. Protected/elevated foreground apps, secure desktops, remote sessions and third-party keyboard remappers can affect its behavior. Switch to Floating if you prefer the native Windows Start menu. Ctrl + K is registered independently of Windows-key suppression.
 
 ## Software updates
 
@@ -349,12 +358,12 @@ After packaging, the release verification script can check the expected asset na
 
 ```powershell
 $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-.\installer\verify-package.ps1 -Directory dist -Version $version
+.\Updates\verify-package.ps1 -Directory dist -Version $version
 ```
 
 ### Add an icon to Windows executables (optional)
 
-The project already includes a multi-resolution Windows icon at `installer/cleandock.ico`. To embed it in the web installer and other Rust executables, add the resource build dependency from the project root:
+The project already includes a multi-resolution Windows icon at `Icons/cleandock.ico`. To embed it in the web installer and other Rust executables, add the resource build dependency from the project root:
 
 ```powershell
 cargo add winresource --build
@@ -365,11 +374,11 @@ Create `build.rs` beside `Cargo.toml`:
 ```rust
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=installer/cleandock.ico");
+    println!("cargo:rerun-if-changed=Icons/cleandock.ico");
 
     if std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() == "windows" {
         winresource::WindowsResource::new()
-            .set_icon("installer/cleandock.ico")
+            .set_icon("Icons/cleandock.ico")
             .compile()
             .expect("Could not embed the CleanDock icon");
     }
@@ -497,27 +506,31 @@ Use Floating mode, disable the relevant replacement option or restore the origin
 | --- | --- |
 | `src/main.rs` | Application startup, maintenance commands and worker initialization |
 | `src/app.rs` | Dock rendering, layout, actions, settings window integration and update timer |
+| `Icons/` | All original icon and installer image assets |
+| `Updates/` | Update checks, installer verification, update UI, changelog and online installer tools |
+| `src/ui/` | General, Desktop & Dock and shortcut Settings pages |
+| `src/shortcuts.rs`, `src/platform/input/global_hotkeys.rs` | Shortcut definitions and Windows registration |
 | `src/controls.rs` | Launcher, control center, media card, settings UI and UI tests |
 | `src/settings.rs` | Preference defaults, validation, persistence and migration |
 | `src/geometry.rs` | Dock and popup layout geometry |
-| `src/platform/autostart.rs` | Per-user Task Scheduler logon task and legacy startup migration |
-| `src/platform/taskbar.rs`, `appbar.rs`, `taskbar_visibility.rs` | Reversible replacement, work-area reservation and visibility recovery |
-| `src/platform/win_key.rs`, `src/win_key_state.rs` | Windows-key remapping and tap/chord state machine |
-| `src/platform/launcher.rs`, `icons.rs`, `file_search.rs` | Application discovery, real Shell icons and bounded file search |
-| `src/platform/preview.rs` | Live DWM window thumbnails, window selection and close buttons |
-| `src/platform/media.rs` | Media-session events, playback commands and track/video artwork |
-| `src/platform/menu.rs` | Native context menus |
-| `src/platform/theme.rs`, `monitors.rs` | Windows appearance and monitor integration |
-| `src/platform/audio.rs`, `power.rs`, `net.rs`, `wifi.rs`, `bluetooth.rs`, `brightness.rs` | System-control backends |
-| `src/updater.rs`, `src/update_state.rs` | Stable release checks, verified downloads and update state |
-| `src/bin/setup.rs`, `downloader.rs`, `web_installer.rs` | Custom graphical installer and online downloaders |
-| `src/platform/maintenance.rs`, `installer/cleandock.iss` | Safe update, installation and uninstallation |
+| `src/platform/system/autostart.rs` | Per-user logon/unlock task and legacy startup migration |
+| `src/platform/desktop/taskbar.rs`, `appbar.rs`, `taskbar_visibility.rs` | Reversible replacement, work-area reservation and visibility recovery |
+| `src/platform/input/win_key.rs`, `src/win_key_state.rs` | Windows-key suppression and tap/chord state machine |
+| `src/platform/desktop/launcher.rs`, `icons.rs`, `file_search.rs` | Application discovery, real Shell icons and bounded file search |
+| `src/platform/desktop/preview.rs` | Live DWM window thumbnails, window selection and close buttons |
+| `src/platform/devices/media.rs` | Media-session events, playback commands and track/video artwork |
+| `src/platform/desktop/menu.rs` | Native context menus |
+| `src/platform/desktop/theme.rs`, `monitors.rs` | Windows appearance and monitor integration |
+| `src/platform/devices/audio.rs`, `power.rs`, `net.rs`, `wifi.rs`, `bluetooth.rs`, `brightness.rs` | System-control backends |
+| `Updates/updater.rs`, `Updates/update_state.rs` | Stable release checks, verified downloads and update state |
+| `src/bin/setup.rs`, `Updates/downloader.rs`, `Updates/web_installer.rs` | Custom graphical installer and online downloaders |
+| `src/platform/system/maintenance.rs`, `installer/cleandock.iss` | Safe update, installation and uninstallation |
 | `build.ps1`, `release.ps1` | Local Windows builds, packaging and automated releases |
 | `.github/workflows/` | GitHub Actions validation and publishing |
 
 ## Privacy and permissions
 
-For the project website, visit [cleandock.1chenyip.dev](https://cleandock.1chenyip.dev).
+For the project website, visit [cleandock-web.web.app](https://cleandock-web.web.app).
 
 CleanDock runs in user space with normal user privileges. It uses native Windows APIs for system integrations, including radio access requested from user actions and best-effort replacement of the visible taskbar. It does not record typed text, passwords or general keyboard input. Windows manages saved Wi-Fi credentials.
 
@@ -556,4 +569,4 @@ git commit -m "Improve CleanDock and update release notes"
 
 **CleanDock — a cleaner Windows desktop.**
 
-[Official website](https://cleandock.1chenyip.dev) · [Download](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/CleanDock-Org/CleanDock)
+[Official website](https://cleandock-web.web.app) · [Download](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/CleanDock-Org/CleanDock)
