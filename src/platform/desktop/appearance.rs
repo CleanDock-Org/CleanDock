@@ -25,6 +25,74 @@ pub fn style_window(hwnd: HWND) {
     }
 }
 
+/// Use a black color key for the TopBar only. Its artwork is non-black.
+/// Keep the existing no-activate style and roll back on failure.
+pub fn enable_topbar_alpha(hwnd: HWND) -> bool {
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+        if SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_COLORKEY).is_ok() {
+            true
+        } else {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+            false
+        }
+    }
+}
+
+/// Verify that the compositor still has the key after a viewport update.
+pub fn topbar_color_key_active(hwnd: HWND) -> bool {
+    unsafe {
+        if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize == 0 {
+            return false;
+        }
+        let mut key = COLORREF(0);
+        let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+        GetLayeredWindowAttributes(hwnd, Some(&mut key), None, Some(&mut flags)).is_ok()
+            && key == COLORREF(0) && flags.contains(LWA_COLORKEY)
+    }
+}
+
+pub fn show_topbar_without_activation(hwnd: HWND) {
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+}
+
+/// Position a TopBar popup before revealing its first complete frame.
+pub fn prepare_topbar_popup(hwnd: HWND, desired: RECT, ready: bool) -> bool {
+    place_if_changed(hwnd, desired);
+    let mut actual = RECT::default();
+    // The HWND is a borrowed current-process viewport validated by the caller.
+    let placed = unsafe { GetWindowRect(hwnd, &mut actual) }.is_ok() && actual == desired;
+    if ready && placed {
+        ensure_topmost(hwnd);
+        show_topbar_without_activation(hwnd);
+        true
+    } else {
+        hide_topbar_popup(hwnd);
+        false
+    }
+}
+
+/// Hide a known CleanDock popup immediately while eframe retires its viewport.
+pub fn hide_topbar_popup(hwnd: HWND) {
+    // The caller resolved the current-process HWND by its exact popup title.
+    unsafe {
+        if IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+pub fn refresh_topbar(hwnd: HWND) {
+    unsafe {
+        let _ = InvalidateRect(hwnd, None, false);
+    }
+}
+
 pub fn place(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) -> bool {
     unsafe { SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE).is_ok() }
 }
@@ -32,6 +100,12 @@ pub fn place(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) -> bool {
 pub fn cursor_position() -> Option<(i32, i32)> {
     let mut pt = POINT::default();
     unsafe { GetCursorPos(&mut pt) }.ok().map(|_| (pt.x, pt.y))
+}
+
+pub fn ensure_topmost(hwnd: HWND) {
+    if unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize == 0 {
+        keep_topmost(hwnd);
+    }
 }
 
 pub fn keep_topmost(hwnd: HWND) {
@@ -65,6 +139,14 @@ pub fn set_interactive(hwnd: HWND, active: bool) {
 }
 
 pub fn set_hit_regions(hwnd: HWND, rects: &[HitRegion]) -> bool {
+    apply_hit_regions(hwnd, rects, true)
+}
+
+pub fn set_topbar_hit_regions(hwnd: HWND, rects: &[HitRegion]) -> bool {
+    apply_hit_regions(hwnd, rects, false)
+}
+
+fn apply_hit_regions(hwnd: HWND, rects: &[HitRegion], redraw: bool) -> bool {
     unsafe {
         let out = CreateRectRgn(0, 0, 0, 0);
         if out.0.is_null() {
@@ -92,7 +174,7 @@ pub fn set_hit_regions(hwnd: HWND, rects: &[HitRegion]) -> bool {
                 return false;
             }
         }
-        if SetWindowRgn(hwnd, out, true) == 0 {
+        if SetWindowRgn(hwnd, out, redraw) == 0 {
             let _ = DeleteObject(HGDIOBJ(out.0));
             false
         } else {
@@ -172,6 +254,65 @@ pub fn restore_foreground(dock: HWND, previous: isize) {
     }
 }
 
+/// True only for the Explorer desktop itself or the explicitly authorized
+/// CleanDock TopBar flyout. Do not treat arbitrary Explorer windows (including
+/// File Explorer) or other CleanDock windows as the desktop.
+pub fn desktop_or_topbar_panel_foreground(panel_title: Option<&str>) -> bool {
+    // All HWNDs are borrowed from the OS, never dereferenced or retained here.
+    // No focus, shell, or taskbar state is changed by this read-only check.
+    unsafe {
+        let foreground = GetForegroundWindow();
+        // Show Desktop and minimizing the last window can temporarily leave
+        // no foreground window. Do not require a click on Explorer.
+        if foreground.0.is_null() || IsIconic(foreground).as_bool() {
+            return true;
+        }
+        if panel_title.and_then(owned_viewport) == Some(foreground) {
+            return true;
+        }
+        // Clicking a status button can temporarily activate its own viewport.
+        // Treat that viewport as desktop UI, not as an external application.
+        let mut pid = 0;
+        GetWindowThreadProcessId(foreground, Some(&mut pid));
+        if pid == std::process::id() {
+            let mut title = [0u16; 256];
+            let len = GetWindowTextW(foreground, &mut title).max(0) as usize;
+            if String::from_utf16_lossy(&title[..len]).starts_with("CleanDock TopBar ") {
+                return true;
+            }
+        }
+        let shell = GetShellWindow();
+        if shell.0.is_null() {
+            return false;
+        }
+        if foreground == shell {
+            return true;
+        }
+        // Explorer can use WorkerW to host another desktop surface. Require
+        // the Shell desktop's process as well as its desktop window class.
+        let root = GetAncestor(foreground, GA_ROOT);
+        let foreground = if root.0.is_null() { foreground } else { root };
+        if foreground == shell {
+            return true;
+        }
+        let mut class = [0u16; 128];
+        let len = GetClassNameW(foreground, &mut class);
+        if len <= 0
+            || !matches!(
+                String::from_utf16_lossy(&class[..len as usize]).as_str(),
+                "Progman" | "WorkerW"
+            )
+        {
+            return false;
+        }
+        let mut shell_pid = 0;
+        let mut foreground_pid = 0;
+        GetWindowThreadProcessId(shell, Some(&mut shell_pid));
+        GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
+        shell_pid != 0 && shell_pid == foreground_pid
+    }
+}
+
 /// Read only the foreground application's visible bounds. Never resize or
 /// relocate another process's windows, and ignore the desktop and shell bars.
 pub fn foreground_bounds(own: HWND) -> Option<(RECT, bool)> {
@@ -207,7 +348,13 @@ pub fn window_bounds(h: HWND, own: HWND) -> Option<(RECT, bool)> {
         let class = String::from_utf16_lossy(&class[..len]);
         if matches!(
             class.as_str(),
-            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            "Progman"
+                | "WorkerW"
+                | "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "MultitaskingViewFrame"
+                | "TaskSwitcherWnd"
+                | "XamlExplorerHostIslandWindow"
         ) {
             return None;
         }
@@ -236,6 +383,7 @@ pub struct AcrylicBackdrop {
     active: bool,
     unsupported: bool,
     last: Option<(i32, i32, i32, i32, i32, bool)>,
+    retry_after: Option<std::time::Instant>,
 }
 
 unsafe extern "system" fn acrylic_wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -345,6 +493,12 @@ impl AcrylicBackdrop {
             self.hide();
             return false;
         }
+        if self
+            .retry_after
+            .is_some_and(|at| std::time::Instant::now() < at)
+        {
+            return false;
+        }
         if self.hwnd.is_none() {
             self.hwnd = Self::create();
             if self.hwnd.is_none() {
@@ -363,7 +517,8 @@ impl AcrylicBackdrop {
                 return true;
             }
             self.hide();
-            self.unsupported = true;
+            self.retry_after =
+                Some(std::time::Instant::now() + std::time::Duration::from_millis(500));
             return false;
         }
         // Hide before changing region/position so no old strip remains.
@@ -389,9 +544,10 @@ impl AcrylicBackdrop {
             || unsafe { GetWindow(dock, GW_HWNDNEXT) }.ok() != Some(backdrop)
         {
             self.hide();
-            self.unsupported = true;
+            self.retry_after = Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
             return false;
         }
+        self.retry_after = None;
         self.active = true;
         self.last = Some(signature);
         true
@@ -597,4 +753,16 @@ impl Drop for WindowMotion {
             }
         }
     }
+}
+
+/// Read the system-managed glass color. Windows may derive it from wallpaper;
+/// no wallpaper file or display pixels are accessed by CleanDock.
+pub fn system_glass_color() -> Option<[u8; 3]> {
+    use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
+    let mut color = 0u32;
+    let mut opaque = BOOL::default();
+    unsafe {
+        DwmGetColorizationColor(&mut color, &mut opaque).ok()?;
+    }
+    Some([(color >> 16) as u8, (color >> 8) as u8, color as u8])
 }

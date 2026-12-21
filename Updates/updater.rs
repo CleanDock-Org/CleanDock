@@ -1,9 +1,10 @@
 //! Shared GitHub Releases downloader. Never executes an unverified package.
+use crate::protected_storage as storage;
 use crate::update_state::{is_valid_repo as valid_repo, Release, Status, REPO};
 use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
@@ -15,6 +16,15 @@ use std::{
 
 const MAX_SETUP: u64 = 150 * 1024 * 1024;
 const MAX_METADATA: u64 = 1024 * 1024;
+const STAGE_OWNER: &str = "cleandock-owner-v1.txt";
+
+fn stage_owner_bytes(dir: &Path) -> Vec<u8> {
+    format!(
+        "CleanDock installer stage v1\n{}",
+        dir.file_name().unwrap_or_default().to_string_lossy()
+    )
+    .into_bytes()
+}
 
 fn allowed_host(url: &reqwest::Url) -> bool {
     url.scheme() == "https"
@@ -77,6 +87,7 @@ fn release_version_for_channel(
     ensure!(tag.len() <= 100, "Version tag too long");
     Ok((tag, version, parsed))
 }
+#[allow(dead_code)]
 fn release_version(rel: &serde_json::Value) -> Result<(&str, &str, semver::Version)> {
     release_version_for_channel(rel, false)
 }
@@ -166,7 +177,7 @@ fn latest_metadata() -> Result<serde_json::Value> {
 pub fn latest() -> Result<Release> {
     parse_release(&latest_metadata()?)
 }
-
+#[allow(dead_code)]
 fn status_for_release(rel: &serde_json::Value, installed: &semver::Version) -> Result<Status> {
     let (_, _, version) = release_version(rel)?;
     if &version > installed {
@@ -176,7 +187,7 @@ fn status_for_release(rel: &serde_json::Value, installed: &semver::Version) -> R
         Ok(Status::Current)
     }
 }
-
+#[allow(dead_code)]
 pub fn check() -> Status {
     if REPO.is_empty() {
         return Status::Unconfigured;
@@ -261,7 +272,9 @@ fn asset_url(release: &Release, name: &str) -> String {
 fn temp_dir() -> Result<PathBuf> {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let path = std::env::temp_dir().join(format!("CleanDock-Setup-{}-{nonce}", std::process::id()));
+    let _parent_guard = storage::directory(&std::env::temp_dir(), false)?;
     fs::create_dir(&path)?;
+    storage::write_new(&path.join(STAGE_OWNER), &stage_owner_bytes(&path))?;
     Ok(path)
 }
 
@@ -358,6 +371,9 @@ fn stale_plain_entry(path: &Path, directory: bool, now: SystemTime) -> bool {
 pub fn sweep_stale_installers() {
     #[cfg(windows)]
     {
+        let Ok(_temp_guard) = storage::directory(&std::env::temp_dir(), false) else {
+            return;
+        };
         let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
             return;
         };
@@ -365,7 +381,7 @@ pub fn sweep_stale_installers() {
             return;
         };
         let now = SystemTime::now();
-        for entry in entries.flatten() {
+        for entry in entries.take(4096).flatten() {
             let name = entry.file_name();
             let Some(owner) = name.to_str().and_then(installer_dir_owner) else {
                 continue;
@@ -377,6 +393,16 @@ pub fn sweep_stale_installers() {
             {
                 continue;
             }
+            let Ok(dir_guard) = storage::directory(&dir, false) else {
+                continue;
+            };
+            let owner_marker = dir.join(STAGE_OWNER);
+            if storage::read(&owner_marker, 1024).ok().as_deref()
+                != Some(stage_owner_bytes(&dir).as_slice())
+            {
+                // Existing or unrecognized directories are never assumed to be ours.
+                continue;
+            }
             let Ok(children) = fs::read_dir(&dir) else {
                 continue;
             };
@@ -384,7 +410,11 @@ pub fn sweep_stale_installers() {
             let mut marker = None;
             let mut has_exe = false;
             let mut safe = true;
-            for child in children {
+            for (index, child) in children.enumerate() {
+                if index >= 16 {
+                    safe = false;
+                    break;
+                }
                 let Ok(child) = child else {
                     safe = false;
                     break;
@@ -398,6 +428,9 @@ pub fn sweep_stale_installers() {
                 if !stale_plain_entry(&path, false, now) {
                     safe = false;
                     break;
+                }
+                if name == STAGE_OWNER {
+                    continue;
                 }
                 if name == "setup.part" {
                     files.push(path);
@@ -420,15 +453,16 @@ pub fn sweep_stale_installers() {
             }
             // Only remove recognized files; keep the marker if removal fails.
             // Windows may reject deletion of an executable still being used.
-            if files
-                .iter()
-                .all(|path| stale_plain_entry(path, false, now) && fs::remove_file(path).is_ok())
-            {
+            if files.iter().all(|path| {
+                stale_plain_entry(path, false, now) && storage::remove_file(path).is_ok()
+            }) {
                 if let Some(path) = marker {
                     if stale_plain_entry(&path, false, now) {
-                        let _ = fs::remove_file(path);
+                        let _ = storage::remove_file(&path);
                     }
                 }
+                let _ = storage::remove_file(&owner_marker);
+                drop(dir_guard);
                 let _ = fs::remove_dir(&dir);
             }
         }
@@ -480,8 +514,13 @@ fn download_to(
     dir: &Path,
     progress: &mut impl FnMut(u64, u64),
     cancelled: &AtomicBool,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, String)> {
     // Exact tag/name originate from validated semver and fixed asset names.
+    ensure!(
+        verified_setup_name(&release.setup_name)
+            && release.setup_name == format!("CleanDock-Setup-{}.exe", release.version),
+        "Invalid installer filename"
+    );
     ensure!(!cancelled.load(Ordering::Acquire), "Download cancelled");
     let c = client()?;
     let sums = get_small(&c, &asset_url(release, "SHA256SUMS.txt"))?;
@@ -497,10 +536,7 @@ fn download_to(
         .send()?
         .error_for_status()?;
     let part = dir.join("setup.part");
-    let mut out = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&part)?;
+    let mut out = storage::create_new(&part)?;
     verify_stream(
         &mut source,
         &mut out,
@@ -512,9 +548,9 @@ fn download_to(
     out.sync_all()?;
     drop(out);
     let path = dir.join(&release.setup_name);
-    fs::rename(part, &path)?;
+    storage::move_new(&part, &path)?;
     progress(release.setup_size, release.setup_size);
-    Ok(path)
+    Ok((path, expected))
 }
 
 /// Installer owns file replacement, taskbar recovery and relaunch. The user
@@ -523,9 +559,11 @@ pub fn install(release: Release, cancelled: &AtomicBool, mut publish: impl FnMut
     let result = (|| -> Result<()> {
         sweep_stale_installers();
         let dir = temp_dir()?;
+        let dir_guard = storage::directory(&dir, false)?;
         let mut safe_to_clean = true;
+        let mut marker_path = None;
         let result = (|| -> Result<()> {
-            let path = download_to(
+            let (path, expected) = download_to(
                 &release,
                 &dir,
                 &mut |received, total| {
@@ -538,17 +576,29 @@ pub fn install(release: Release, cancelled: &AtomicBool, mut publish: impl FnMut
                 cancelled,
             )?;
             ensure!(!cancelled.load(Ordering::Acquire), "Download cancelled");
+            // Reverify the final executable from an open handle. Deny write
+            // and delete sharing until CreateProcess has opened the same file.
+            let (_file_guard, verified) = storage::open_read(&path)?;
+            verify_stream(
+                &verified,
+                std::io::sink(),
+                release.setup_size,
+                &expected,
+                &mut |_, _| {},
+                cancelled,
+            )?;
             let mut child = std::process::Command::new(&path)
                 .arg("/NORESTART")
                 .spawn()
                 .context("Unable to start verified installer")?;
             safe_to_clean = false;
+            drop(verified);
             // If setup closes the dock, a later startup may remove the download
             // only after the installer itself is no longer present.
-            let _ = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(dir.join(format!("installer-{}.pid", child.id())));
+            let marker = dir.join(format!("installer-{}.pid", child.id()));
+            if storage::write_new(&marker, b"").is_ok() {
+                marker_path = Some(marker);
+            }
             publish(Status::InstallerOpen);
             let status = child.wait()?;
             safe_to_clean = true;
@@ -561,7 +611,19 @@ pub fn install(release: Release, cancelled: &AtomicBool, mut publish: impl FnMut
             Ok(())
         })();
         if safe_to_clean {
-            let _ = fs::remove_dir_all(dir);
+            // Only files this attempt could have created; never recurse.
+            let _ = storage::remove_file(&dir.join("setup.part"));
+            if verified_setup_name(&release.setup_name) {
+                let _ = storage::remove_file(&dir.join(&release.setup_name));
+            }
+            if let Some(marker) = marker_path {
+                let _ = storage::remove_file(&marker);
+            }
+            let _ = storage::remove_file(&dir.join(STAGE_OWNER));
+        }
+        drop(dir_guard);
+        if safe_to_clean {
+            let _ = fs::remove_dir(&dir);
         }
         result
     })();

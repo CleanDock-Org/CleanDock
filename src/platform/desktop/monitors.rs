@@ -151,6 +151,8 @@ pub struct Mon {
     pub handle: HMONITOR,
     /// Effective DPI (96 = 100 %).
     pub dpi: u32,
+    /// Active mode, not the panel's advertised maximum. Zero is unknown.
+    pub refresh_hz: u32,
     device: [u16; 32],
     interface_id: [u16; 128],
     friendly: [u16; 128],
@@ -191,12 +193,33 @@ impl Mon {
         let found = include_identity
             && unsafe { EnumDisplayDevicesW(PCWSTR(info.szDevice.as_ptr()), 0, &mut display, 1) }
                 .as_bool();
+        // Query only with the full monitor enumeration, never in the render path.
+        let mut mode = DEVMODEW {
+            dmSize: size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        let refresh_hz = if include_identity
+            && unsafe {
+                EnumDisplaySettingsW(
+                    PCWSTR(info.szDevice.as_ptr()),
+                    ENUM_CURRENT_SETTINGS,
+                    &mut mode,
+                )
+            }
+            .as_bool()
+            && mode.dmDisplayFrequency > 1
+        {
+            mode.dmDisplayFrequency
+        } else {
+            0
+        };
         Some(Self {
             work: info.monitorInfo.rcWork,
             full: info.monitorInfo.rcMonitor,
             primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
             handle: h,
             dpi,
+            refresh_hz,
             device: info.szDevice,
             interface_id: if found { display.DeviceID } else { [0; 128] },
             friendly: if found {
@@ -508,6 +531,7 @@ mod tests {
             primary,
             handle: HMONITOR::default(),
             dpi: 96,
+            refresh_hz: 60,
             device,
             interface_id: [0; 128],
             friendly: [0; 128],

@@ -203,6 +203,18 @@ pub(super) fn system_tab(
                     out.push(Command::ShowWelcome);
                 }
             });
+            settings_card(ui, p, "Protection & recovery", |ui| {
+                resettable_detail_switch(ui,p,&mut next.lock_dock_layout,false,
+                    "Lock dock arrangement",
+                    "Prevent accidental drag, resize, pin, unpin and context-menu layout changes. You can still edit settings deliberately.",None);
+                ui.separator();
+                ui.label(RichText::new("Always-on file protection").strong());
+                msg(ui,p,"Guarded file writes, size limits, external-edit detection and two integrity-checked recovery generations are built in. Recycle Bin deletion is handled only by Windows Explorer.");
+                if ui.button("Restore last healthy layout…").clicked() {
+                    out.push(Command::RestoreRecoverySnapshot);
+                }
+                msg(ui,p,"Recovery changes preferences only. Protected Windows actions must be enabled again individually.");
+            });
             settings_card(ui, p, "Maintenance", |ui| {
                 resettable_detail_switch(
                     ui,
@@ -527,6 +539,7 @@ pub(super) fn reset_general(next: &mut Settings) {
     next.do_not_disturb = d.do_not_disturb;
     // Preserve explicit per-app mutes and notification access choice.
     next.emergency_restore = d.emergency_restore;
+    next.lock_dock_layout = d.lock_dock_layout;
     next.shortcuts = d.shortcuts;
     next.show_welcome = d.show_welcome;
 }

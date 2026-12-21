@@ -16,6 +16,7 @@ $script:Release = $null
 $script:TokenSource = $null
 $script:SetupProcess = $null
 $script:SetupDirectory = $null
+$script:SetupFileName = $null
 $handler = New-Object Net.Http.HttpClientHandler
 $handler.AllowAutoRedirect = $false
 $client = [Net.Http.HttpClient]::new($handler)
@@ -187,11 +188,45 @@ function Find-Release {
         $statusLabel.Text = $_.Exception.Message
     } finally { Complete-Operation }
 }
+# Never recursively delete a directory selected only by its name.
+function Assert-PlainDirectory([string]$Path) {
+    $current = [IO.DirectoryInfo]::new([IO.Path]::GetFullPath($Path))
+    $drive = [IO.DriveInfo]::new($current.Root.FullName)
+    if ($drive.DriveType -notin @([IO.DriveType]::Fixed,[IO.DriveType]::Removable)) {
+        throw 'Installer storage must be a local drive.'
+    }
+    while ($null -ne $current) {
+        if (-not $current.Exists -or ($current.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Installer storage is missing or redirected. Choose a normal local temporary folder.'
+        }
+        $current = $current.Parent
+    }
+}
+function Remove-InstallerStage([string]$Directory,[string]$InstallerName) {
+    if (-not $Directory) { return }
+    try {
+        Assert-PlainDirectory $Directory
+        $names = @('setup.part')
+        if ($InstallerName -cmatch '^CleanDock-Setup-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\.exe$') {
+            $names += $InstallerName
+        }
+        foreach ($name in $names) {
+            $path = Join-Path $Directory $name
+            $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            if ($item -and -not $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                [IO.File]::Delete($path)
+            }
+        }
+        # Leave unexpected files or nested directories untouched.
+        [IO.Directory]::Delete($Directory,$false)
+    } catch { Write-Verbose "Installer stage retained: $($_.Exception.Message)" }
+}
 function Invoke-ReleaseDownload {
     if ($script:Busy -or $script:SetupProcess -or -not $script:Release) { return }
     $r = $script:Release
     $dir = $null
     $started = $false
+    $createdStage = $false
     $progress.Value = 0
     $statusLabel.Text = 'Obtaining the published checksum…'
     Start-Operation
@@ -206,8 +241,12 @@ function Invoke-ReleaseDownload {
         }
         if ($expected.Count -ne 1) { throw 'The matching SHA-256 checksum is missing or ambiguous.' }
         if ($r.Digest -and $r.Digest -ine "sha256:$($expected[0])") { throw 'GitHub asset digest does not match the manifest.' }
+        Assert-PlainDirectory ([IO.Path]::GetTempPath())
         $dir = Join-Path ([IO.Path]::GetTempPath()) ('CleanDock-WebInstaller-' + [Guid]::NewGuid().ToString('N'))
+        if (Test-Path -LiteralPath $dir) { throw 'Installer staging directory already exists.' }
         [IO.Directory]::CreateDirectory($dir) | Out-Null
+        $createdStage = $true
+        Assert-PlainDirectory $dir
         $part = Join-Path $dir 'setup.part'
         $file = [IO.File]::Open($part,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
         try { Copy-Bounded "$base/$($r.Name)" $file $r.Size $r.Size }
@@ -220,9 +259,25 @@ function Invoke-ReleaseDownload {
         if ($script:TokenSource.IsCancellationRequested) { throw 'Download cancelled.' }
         $path = Join-Path $dir $r.Name
         [IO.File]::Move($part,$path)
-        # This is the only external program the web installer starts.
-        $script:SetupProcess = Start-Process -FilePath $path -ArgumentList '/NORESTART' -PassThru
+        # Check the actual final executable and deny write/delete sharing
+        # until Windows has opened it.
+        Assert-PlainDirectory $dir
+        $finalItem = Get-Item -LiteralPath $path -Force
+        if ($finalItem.PSIsContainer -or ($finalItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Installer file was redirected.'
+        }
+        $held = [IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        try {
+            if ($held.Length -ne $r.Size) { throw 'Installer size changed before launch.' }
+            $hash = [Security.Cryptography.SHA256]::Create()
+            try { $finalHash = ([BitConverter]::ToString($hash.ComputeHash($held))).Replace('-','') }
+            finally { $hash.Dispose() }
+            if ($finalHash -ine $expected[0]) { throw 'Installer changed before launch.' }
+            if ($script:TokenSource.IsCancellationRequested) { throw 'Download cancelled.' }
+            $script:SetupProcess = Start-Process -FilePath $path -ArgumentList '/NORESTART' -PassThru
+        } finally { $held.Dispose() }
         $script:SetupDirectory = $dir
+        $script:SetupFileName = $r.Name
         $started = $true
         $versionLabel.Text = 'Setup opened'
         $statusLabel.Text = 'Follow the setup wizard. You can close this window after setup exits.'
@@ -231,7 +286,7 @@ function Invoke-ReleaseDownload {
         $versionLabel.Text = 'Download not completed'
         $statusLabel.Text = $_.Exception.Message
     } finally {
-        if ($dir -and -not $started) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($createdStage -and -not $started) { Remove-InstallerStage $dir $r.Name }
         Complete-Operation
     }
 }
@@ -243,8 +298,9 @@ $timer.Add_Tick({
         $script:SetupProcess.Dispose()
         $script:SetupProcess = $null
         $timer.Stop()
-        if ($script:SetupDirectory) { Remove-Item -LiteralPath $script:SetupDirectory -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($script:SetupDirectory) { Remove-InstallerStage $script:SetupDirectory $script:SetupFileName }
         $script:SetupDirectory = $null
+        $script:SetupFileName = $null
         if ($code -eq 0) {
             $versionLabel.Text = 'Setup finished'
             $statusLabel.Text = 'Open CleanDock from the Start menu if it is not running.'

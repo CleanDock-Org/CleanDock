@@ -1,125 +1,133 @@
-## Dock experience and customization
+## Adaptive Dock Experience & Advanced Protection
 
-- Refined cursor-based icon magnification with adjustable influence radius, smoother dock expansion and contraction, optional active-app motion, focus indicators, and sustained launch feedback. Horizontal icon reflections are now available across dock styles.
-- Added adjustable dock shadows, optional native frosted-glass backing with transparency control and a translucent fallback, and improved separators between pinned and running apps.
-- Drag the primary dock separator to resize it; drag a pinned app away from the dock to unpin it, with adjustable distance and visible feedback. Unpinning does not delete files or uninstall apps.
-- Added animated grid, list and fan folder stacks, a configurable recent-app limit, and a Show desktop action in the dock menu.
-- Added on-demand recent application documents through the public Windows Jump List interface. Only supported local document/media paths are shown; no arbitrary shell task/shortcut execution or private Jump List parsing. Windows may not expose an app identity or history; files open in their registered default application.
-- Added configurable edge reveal sensitivity, foreground-only intelligent hiding on the primary dock, cursor-display-only visibility and optional quiet notifications during fullscreen. Cursor-display-only mode does not reserve work area on inactive displays.
-- Added a lightweight, non-interactive minimize-to-icon silhouette animation for primary dock clicks. It does not capture window contents, move other windows, or change Windows system animations.
-- Secondary docks share magnification, animated width, glass, indicators, separators, fullscreen quiet mode and display visibility preferences; recent-document and folder-stack actions use the shared primary panel. Drag resizing/unpinning, outer shadows and minimize motion are primary-dock interactions.
-- Added regressions for geometry, document filtering and preference migration/normalization. Existing updater, installer and taskbar restoration paths are unchanged. Windows compilation, actual graphics/blur behavior, multi-display interaction, and release tests still require verification.
+This update combines smoother dock animations, display-aware performance, expanded customization, desktop productivity features, and stronger protection for Windows, personal files, settings and saved layouts.
 
-## Release polish and App Updates redesign
+## Performance and responsiveness
 
-- Reworked Check for Updates into a single, compact theme-aware card: status values aligned on the right, full-width check action, green preference switches, and simple navigation to advanced preferences and release notes. Update progress, failures and retry controls appear only when needed.
-- Retry failed checks or downloads through the existing release-selection, settings-backup and verified installer pipeline. Persist completed check times without showing a misleading Settings saved alert for background checks.
-- Show connected display names, resolutions and scaling in Position & Display; add a manual refresh and temporary display-identification overlays. Remember additional dock placement using the Windows monitor interface identity when available, with a GDI display-name fallback.
-- Detect display changes through a native notification and periodic fallback. Rebuild secondary dock state on topology/DPI changes, dismiss stale previews and reposition secondary panels. Keep the main dock as the only work-area and taskbar recovery owner.
-- Revalidate the top-level HWND owner and title before activating, minimizing or closing a captured window. Refresh stale previews rather than knowingly acting on an outdated window. Handle reuse detection is best effort; a recycled handle with the same owner and title is not distinguishable by these checks.
-- Throttle fullscreen-bound queries, share the foreground query between secondary docks, refresh controls and icons when leaving gaming optimization, and update native hit regions when dock roundness changes. Animate the launcher refresh icon only while loading and motion is enabled.
-- Validate taskbar state before journaling, retry incomplete restoration on startup/exit/panic and report watchdog/rollback failures without discarding recovery journals. Existing installer preparation and rollback safeguards remain in place.
-- Added monitor-placement persistence and window-identity regression cases and expanded the manual Windows checklist. No new dependencies, version changes or release publishing.
-- Known limitations: monitor names and physical identities depend on Windows/driver information; additional docks remain overlays, and preview revalidation may require a second click if an application's title changes. Mixed-DPI, Explorer, sleep/wake, installer, and three-monitor resource usage need live Windows validation.
+- Added adaptive animation scheduling based on the refresh rate reported by your monitor or laptop display.
+- Choose automatic refresh-rate matching or a lower animation frame-rate limit. Scheduled animation rates are capped at the detected refresh rate; when multiple docks share the rendering loop, the slowest selected display sets the ceiling.
+- Display detected refresh rates in Desktop & Dock → Position & Display. Unknown refresh rates use a conservative 30 FPS fallback.
+- Enabled VSync and added adaptive idle rendering to reduce unnecessary rendering when the dock is inactive.
+- Reduced redundant background wakeups, monitor geometry checks and notification indicator repaint requests.
+- Bounded background event processing and retained existing performance optimizations for hidden docks, gaming, reduced motion and low-resource mode.
 
-## Multi-monitor docks, window previews and customization
+## Appearance and animations
 
-- Refined the launcher refresh button with a proper circular arrow, rounded hit target, and theme-aware hover feedback. Existing refresh behavior is unchanged.
+- Added Natural, Soft and Focused magnification styles.
+- Added configurable icon shadows and smoother running-app indicator transitions.
+- Added pointer-responsive glass edge lighting and notification badge entrance effects.
+- Added optional adaptive effects that reduce the animation budget when fewer resources are preferred.
+- Improved customization of minimized-window tiles, including their count and appearance.
+- Added smart separators and optional persistent ordering of running applications.
 
-- Added optional individual docks on up to three connected displays. Additional docks have independent edge, alignment, scroll position, visibility, grouped window previews, launcher and control panels; pinned applications and appearance are shared. Running window groups can follow their own display.
-- Added a dedicated system tray flyout with battery, network, audio, Bluetooth, notification center, Windows Quick Settings and opt-in app shortcuts. It does not intercept or enumerate Explorer's private third-party notification icons.
-- Added per-application visibility, separator, tray shortcut, file-drop and custom artwork rules. Custom ICO/PNG files are read by the existing icon worker with bounded decoding and original-icon fallback. File opening is opt-in for compatible local desktop executables without custom launch arguments.
-- Added custom running indicator colors, current virtual desktop filtering, default launcher search filter, recent document limit, fullscreen performance optimization and window preview hover timing.
-- Refined grouped native live window previews, with individually targeted activate, minimize and close controls, pagination and a native window chooser when previews are disabled. Shared the window model and icon cache across displays instead of starting duplicate background workers.
-- The main dock alone owns Windows work-area reservation and taskbar recovery. Additional docks are overlay windows; native Snap Groups and third-party notification-area icon mirroring are not implemented. Display identity, mixed DPI, hot-plug, virtual desktop detection and Explorer/resume behavior require real Windows validation.
-- Updated App Updates with the installed version, persisted last completed check (including failed checks), selected release channel, explicit Check for Updates button, automatic checking and notification preferences, and direct release-note links. Existing download verification and installer behavior are unchanged.
-- Added preference normalization/round-trip, display-selection and preview hit-test regression cases. No new dependencies or version bump.
+## Dock contents and folder stacks
 
-## Launcher redesign
+- Added a dedicated, optional Downloads stack.
+- Added folder sorting by name, modification date, creation date or file type.
+- Added customizable folder grid columns and cached file icons.
+- Added optional file drops into compatible folder stacks. Copies retain the original file, never replace an existing destination, and are limited to regular files up to 512 MB in permitted personal directories.
+- Improved local file-path validation when opening dropped files with compatible applications.
 
-- Redesigned the launcher with rounded search and filter controls, a shortcut hint that follows the current binding, a responsive pinned-app grid, and recent document rows with file/folder artwork.
-- Moved pinned apps above recent documents without removing the installed-app list, search results, pin/unpin, calculator, quick commands, refresh, or Settings links.
-- Added a matching in-panel power menu with keyboard navigation and click-away dismissal. Power operations still require explicit selection and use the existing graceful Windows action/error handling. The native menu remains available when there is too little room.
-- Read only cached shortcut header attributes on the existing recent-item worker to identify recent folders; never resolve or open the shortcut target for its icon. Unknown item types stay generic.
-- Added launcher menu and recent-item regression tests; Windows compilation and visual/runtime checks are still required.
+## Window management and launcher
 
-## Settings polish and compatibility improvements
+- Added grouped window restore and minimize actions.
+- Added the ability to save and restore normal application window positions.
+- Added optional per-app restoration of saved window positions for newly detected windows; existing windows are left alone on initial startup.
+- Added actions to move a window to the next monitor or tile it to either half of its screen.
+- Added native Windows virtual desktop navigation from the dock menu.
+- Added optional per-app launch at sign-in using the current user's Startup folder, without replacing existing shortcuts.
+- Added launcher grouping by application source and per-app exclusions from launcher search.
+- Added customization, individual resets and searchable navigation for the new options within existing Settings sections.
 
-- Refined the existing Settings interface with neutral light/dark surfaces, more compact grouping, restrained accents, consistent action controls and simpler navigation rows. Preserved the current tab names, section ordering, all existing choices, live previews, artwork and classic layout.
-- Expanded read-only taskbar customization detection to include recognizable installation path components and executable/DLL version-resource identities (original filename, product name and internal name), even when a file has been renamed.
-- Inspect the taskbar host's executable path, distinguish incomplete scans from scans with no recognized conflicts, and report unidentified modules outside the Windows directory as a diagnostic clue only. These observations never change the selected taskbar mode or treat arbitrary modules as malicious.
-- Moved compatibility inspection onto a separate, bounded, low-frequency worker with a local expiring identity cache. Only recognized product labels and aggregate coverage status are published; no paths or version metadata are exported or uploaded.
-- Fixed the Windows window-event message loop treating a GetMessageW error as a valid message. Periodic polling remains available if the hook loop exits.
-- Added identity-matching and partial-report regression tests; further Windows build and runtime validation is required.
+## System and file protection
 
-## Settings design improvements
+- Added an always-on protected storage layer for preferences, exports, startup definitions, recovery journals and installer staging.
+- Added guarded file operations that reject unsafe paths, directory redirection, reparse points, alternate data streams, protected files with multiple hard links, reserved device names and non-local drives.
+- Added bounded file reads, exclusive temporary file creation, flushed writes and guarded atomic replacement of validated CleanDock-owned files.
+- Restricted folder-stack copying to permitted personal directories within the current Windows profile, outside AppData.
+- Added local executable validation for elevated app launches.
+- Removed direct Recycle Bin emptying from CleanDock. The Recycle Bin can still be opened in Explorer.
+- Added confirmation before shutdown, restart and sign-out.
 
-- Redesigned Taskbar Integration with selectable illustrated Floating and Replacement cards, a dedicated behavior group and a direct link to Display & Position.
-- Redesigned Startup & Maintenance with icon-led toggle rows, visual emergency-restore keycaps, expandable diagnostics and distinct recovery and quit actions.
-- Modernized all Settings sections with shared dark and light palettes, clearer page headings, consistent cards, controls, and individual resets. Added selectable theme/motion and display/update-channel controls, standalone live previews, and contextual shortcut navigation.
-- Kept the existing classic layout option, beta label, preferences, automatic saving, release verification and taskbar safety behavior. No external artwork, dependencies, or version changes.
-- Added regression coverage for subpage rendering and direct navigation. Windows build, UI and installer verification are still required.
+## Settings, layout security and recovery
 
-## Configuration and maintainability
+- Added Protection & recovery in General → Startup & Maintenance.
+- Added an optional dock arrangement lock to prevent accidental changes to pinned apps, dock positioning, resizing and ordering through dock interactions.
+- Added two local recovery snapshots with SHA-256 integrity checks.
+- Preserve previous healthy preferences before replacing saved settings; preserve corrupt settings separately before automatic recovery.
+- Automatically restore a valid recovery snapshot when saved preferences are corrupt and start in Floating mode with sensitive actions disabled.
+- Added a confirmed Restore last healthy layout action.
+- Preserve previous exported profiles and block settings saves when external changes to the active profile are detected.
+- Prevent profile imports and restores from silently enabling sensitive permissions. Preserve existing taskbar integration, update channel, emergency restore and global shortcut preferences.
+- Surface unsuccessful preference saves and provide recovery guidance.
 
-- Centralized Settings tab and subpage labels, ordering, search aliases and navigation identities in `src/ui/settings_catalog.rs`. Both Settings layouts derive section headings, menu rows and search destinations from the catalog; the update-check artwork no longer depends on the displayed label.
-- Shared the subpage navigation and transitions across General, Desktop & Dock, Software Updates and About. Renamed labels are reflected in contextual navigation instructions, and longer sidebar labels are fitted within their available space.
-- Added `config/artwork.ini` to map stable embedded icon names to source files for both Cargo and installer packaging, with rebuild tracking and strict release validation.
-- Added `config/repository.txt` as the default for active Cargo-built update clients while preserving existing packaging and CI overrides. In-app source/release links follow the selected repository.
-- Ordinary identical preference saves now skip a redundant atomic write; explicit backups, profile exports and taskbar recovery writes are unchanged. Added navigation identity, search and save regression tests.
-- No settings schema changes or new dependencies. Existing release commands, update verification and taskbar recovery remain intact. Windows compilation, installer packaging and UI behavior require verification.
+## Windows integration and startup reliability
 
-## Project organization, shortcuts and performance
+- Require verification of the Explorer taskbar identity before changing its native AppBar state.
+- Added guarded, size-limited taskbar recovery journals and retain recovery records when restoration is incomplete.
+- Skip automatic startup migration in safe mode.
+- Stage and validate per-app startup shortcuts before creating the final shortcut, without replacing existing files.
+- Preserve existing cooperative shutdown, native taskbar restoration and watchdog safeguards.
 
-- Distinguished search ranking from Windows file indexing (`src/search_ranking.rs`) and global hotkey registration from shortcut preferences (`src/platform/input/global_hotkeys.rs`). Updated module references and the migration helper.
+## Software update and installer security
 
-- Reorganized artwork under Icons/, update source and verification tools under Updates/, Windows modules into desktop/devices/input/system folders, and Settings pages into src/ui/. Existing release commands and package asset names are unchanged.
-- Added General → Keyboard Shortcuts with configurable global launcher and media bindings, individual disable/reset options and duplicate checks. Defaults: Ctrl + K (launcher), Ctrl + Space (play/pause), Ctrl + N (next), Ctrl + S (previous). Removed the Ctrl + Windows launcher action.
-- Added distinct multi-window count badges on grouped application icons, with existing preview selection preserved. Grouping is by executable, not native Windows Snap Groups.
-- Reduced unnecessary work by deferring the launcher catalog scan until needed, reusing one notification badge map per frame, skipping identical window snapshots, using one-pass application grouping, and avoiding unnecessarily fast animation repaint requests.
-- Launch at interactive sign-in without a fixed wait for Explorer. Added per-user session-unlock recovery, updated startup task migration, and moved startup registration off the render thread.
-- Unified the online installer with the updater's verified GitHub download path, removed duplicate network/verification logic, reject ambiguous release assets, restrict startup task deletion to the current user, create startup task XML without overwriting existing files, and use a valid application-range ID for emergency taskbar restore.
-- Preserved taskbar recovery, safe mode, preferences and existing artwork; no administrator service or secure-desktop modifications.
-
-### Testing still required
-
-- Windows builds, signing/packaging, actual media sessions, system-wide hotkey registration, Explorer recovery, sign-in/unlock and performance need verification on Windows 11. Global shortcuts may conflict with normal application shortcuts.
-
-## Release readiness and recovery
-- Added automatic safe mode after two consecutive incomplete startups for the same version. Safe mode disables replacement, motion and automatic updates and protects the original profile from changes. A successful exit or sustained UI session clears the startup failure counter.
-- Added a theme-aware What's New window after an upgrade, sourced from bundled release notes. A new version is acknowledged only when dismissed; it can also be reopened from About → Application Information.
-- Hardened update and setup recovery: back up exact saved preferences, verify the extracted maintenance binary and installed executable, propagate cancellation and failures, and retain a checked copy of the previous application for rollback when normal installer restoration is incomplete.
-- Strengthened single-instance startup protection and added an installer mutex check. Rebuilds request cooperative shutdown instead of forcibly killing CleanDock.
-- Preserve pre-migration preference snapshots and protect unreadable, newer-schema or unsuccessfully backed-up profiles from being rewritten, including on exit.
-- Improve native taskbar recovery: retry restoration without discarding journals, keep the watchdog active while using native auto-hide even with edge suppression off, and do not intercept the Windows key while replacement is pending.
-- Added a local, privacy-preserving diagnostics export and strengthened embedded icon structure and decode validation, with existing fallback artwork when assets are unavailable.
-- Fixed the graphical setup previously reporting success even when installation was cancelled or failed.
-
-## Additional polish
-- Added live, local dock appearance previews for Personalization, Dock & Icons, and Display & Position, with theme, style, tint, opacity, rounding, icon shape, sizing, spacing, magnification and screen-edge feedback.
-- Added individual preference reset controls using validated defaults. Related visibility and motion choices reset together; unrelated settings and pins are preserved.
-- Adapted the Settings navigation for smaller logical window widths and high-DPI displays. Improved switch contrast, accessible reset labels, and keyboard activation of custom settings controls.
-- Grouped session notification activity by application identity in expandable cards, without collecting notification message contents.
-- Clean up abandoned update downloads on startup and before another installation, using exact file names, age checks, process ownership and installer markers. Uncertain, active, and legacy unmarked installer executables are retained.
-- Added suggested troubleshooting steps to update failures and other Settings/Control Center errors.
-
-## Design and usability
-- Added a persistent, theme-aware BETA badge in the top-right corner of the Settings window.
-- Redesigned the Notification Center with adaptive height, app artwork, update and compatibility cards, readable light and dark surfaces, a compact empty state and separate footer actions.
-- Refined the integrated Settings window and embedded preferences with consistent navigation, rounded cards, responsive switch rows, and search shortcuts to relevant subpages.
-- Consolidated competing dock visibility toggles and animation levels into single choices. Moved fine-tuning, diagnostics and backup options into expandable sections, and grouped update settings and About information.
-- Preserved existing settings values, theme-specific artwork, the classic Settings layout option, update verification and the local notification controls.
-- Refined dock edge lighting, status capsule, app indicators, Settings hover treatment and shared flyout surfaces without changing native hit geometry.
-
-## Reliability improvements
-- Detect known background taskbar customization processes in the current Windows session and recognizable modules loaded into the Explorer taskbar host. The scan runs on the existing background window worker and only publishes recognized product names.
-- Handle native Windows sleep/resume broadcasts, wake the power worker and refresh monitor, work-area, window, icon and system state. Retain the long-frame-gap fallback for missed broadcasts.
-- Latch Explorer restart broadcasts independently of the notification queue, preserving the existing recovery journal and reversible taskbar replacement safeguards.
+- Reverify downloaded installers against their expected SHA-256 hash and size immediately before launch.
+- Verify the extracted setup engine against the embedded payload before execution.
+- Added guarded installer staging and ownership-marker checks for Rust update cleanup.
+- Remove only recognized staging files and retain unexpected or unmarked folders; PowerShell download cleanup no longer recursively removes directories.
+- Validate dedicated per-user installation destinations and existing installer-owned files before replacement.
+- Back up saved preferences after maintenance and before installation.
+- Preserve settings, saved layouts, exported profiles and recovery history when uninstalling CleanDock.
+- Retain the existing release-selection and checksum verification pipeline. No new dependencies were introduced.
 
 ## Known issues and limitations
-- Compatibility identification is advisory. Renamed tools with recognizable paths or embedded version resources can now be detected; tools with stripped or altered identities, inaccessible processes, or arbitrary shell modifications can still be missed. A limited or stale scan is shown explicitly rather than treated as proof of no conflicts. Ordinary third-party Explorer modules do not establish a conflict.
-- Compatibility scans run periodically; results can take approximately 30 seconds or longer to refresh, and file identities can remain cached for up to three minutes. Remote, reparse-point and oversized or inaccessible version resources are not inspected.
-- Configurable global shortcuts can overlap common application shortcuts. Windows may reject a shortcut already registered by another program; use General's shortcut settings to change or disable conflicting bindings.
-- Grouped app icons group windows belonging to the same application/executable, not native Windows Snap Groups.
-- Device information is a local snapshot collected on first access, so changing hardware or available disk space may not be reflected until CleanDock restarts.
-- Hardware-specific controls, DPI layouts, sleep/wake, Explorer restarts, original taskbar restoration and installer upgrades need real Windows 11 verification. These are unverified scenarios, not confirmed regressions.
+
+- Animation scheduling is display-aware, but native input and panel events may trigger additional renders. Actual FPS, mixed-refresh-rate displays, VSync behavior and CPU/GPU improvements require Windows testing.
+- Glass lighting uses CleanDock's original material, not live desktop pixel refraction.
+- Window placement and virtual desktop navigation are best effort. Elevated or non-resizable windows may reject arrangement requests. Native Windows Snap Group integration and file-content thumbnails are not included.
+- File protection is designed to reduce accidental damage and unsafe filesystem operations. It is not an antivirus, application sandbox or guarantee against same-account malware, administrators or concurrent malicious changes.
+- Settings and recovery snapshots are local, readable files protected by ordinary Windows permissions. Checksums detect corruption but do not encrypt or authenticate user profiles. The update checksum chain is not an independently signed update chain.
+- Network storage, redirected profiles, nonstandard installation directories and certain filesystem configurations may be refused for safety. Older unmarked installer downloads may require manual cleanup.
+- Added regression tests for animation budgets, magnification, window placement validation, hard links, bounded reads, non-overwriting writes, external settings edits, recovery integrity and import permissions.
+- Windows compilation, mixed-display behavior, resource usage, filesystem protection, Explorer restart/resume recovery, installation and update behavior remain to be verified on Windows 11. Complete the updated WINDOWS-TEST-CHECKLIST.md before publishing.
+
+## Theme-specific General artwork and icon configuration
+
+- Added separate light-mode and dark-mode General icons with independent texture caching in both Settings layouts, including the sidebar and General landing page.
+- Centralized built-in ICO source paths in config/artwork.ini. Developers can rename artwork by changing its configured path without editing Rust rendering code, Cargo icon embedding or release packaging references.
+- Added clear development build warnings for missing or invalid artwork, with existing drawn fallback icons and the default Windows executable icon when artwork is not yet configured.
+- Both General variants and the other built-in ICO mappings are validated for release packaging; unresolved placeholders block packaging. The installed shortcut icon retains its stable internal filename.
+- Added a VS Code artwork-check task with clickable diagnostics linked to the exact editable mapping lines.
+- Added theme-selection regression coverage and updated the Windows artwork test checklist. Windows compilation, theme switching and installer packaging still need verification.
+
+## TopBar, Control Center and appearance
+
+- Added a default-enabled CleanDock TopBar that fits the exact physical upper edge of configured monitors, including mixed DPI and negative display coordinates. It provides File Explorer, media playback, Wi-Fi/internet, battery, launcher search, Control Center, date and time.
+- Dock placement at the top is available again when TopBar is disabled in Desktop & Dock → Dock & Icons → TopBar. Existing top-mounted docks move to the bottom while TopBar is enabled.
+- Added per-item TopBar visibility, battery percentage, selected-display coverage and fullscreen preferences. Devices reporting no battery display ARC inside the battery outline.
+- Moved clock, date and quick system status to TopBar when enabled; dock notifications and the dedicated tray remain available. Media retains its dock placement preference and falls back to Control Center when not shown in the dock.
+- Added a Control Center settings category with configurable airplane mode, night light, display, sound, media and frosted glass. Wi-Fi and Bluetooth remain available by default.
+- Added transparent native-panel glass where supported, with a readable tinted fallback; the TopBar itself uses a restrained theme-aware surface.
+- Added separator controls in Appearance: automatic groups, custom-only marks before pinned applications, and restoring the default separator layout.
+- Completed the centralized artwork manifest with the renamed ICO files, including separate dark- and light-mode About and App Updates artwork.
+- Simplified the release-notes reader and post-update highlights with larger text, more spacing, restrained colors, readable section headings and compact filters while retaining search, copying, version history and section expansion.
+
+## TopBar compatibility notes
+
+- TopBar is an overlay; it does not register a second system AppBar or alter the Windows taskbar recovery journals. Maximized windows may sit behind it. Fullscreen applications hide TopBar by default, and safe mode disables it.
+- Live Windows testing is required for mixed-DPI positioning, taskbar replacement/recovery, fullscreen transitions, media sessions, battery detection, and frosted glass across displays before publishing.
+
+
+## Desktop-only TopBar visibility
+
+- TopBar now defaults to showing only when the Windows desktop is active. It hides whenever another application receives focus, including ordinary non-maximized windows, and returns when the desktop is active again.
+- TopBar-owned panels remain usable while open. The setting can be disabled to restore the always-visible behavior and optional fullscreen visibility.
+- All configured TopBars follow the active Windows foreground window; the lower dock keeps its existing independent visibility options.
+- Desktop detection is read-only and requires live Windows testing on Explorer restart, sign-in, Show Desktop, and multiple monitors.
+
+
+## Transparent TopBar and notification icon polish
+
+- Removed the TopBar background and bottom border in both themes, leaving labels and status icons over the desktop wallpaper. Added subtle contrasting glyph shadows for readability.
+- Restricted TopBar hit regions to the displayed items so the empty middle does not block desktop clicks.
+- Replaced the lower dock notification symbol with the same outlined bell used by the notification center, retaining the update and unread notification badges.

@@ -14,6 +14,7 @@ use std::{
 const INSTALLED: &str = env!("CARGO_PKG_VERSION");
 const BUNDLED: &str = include_str!("../CHANGELOG.md");
 const HISTORY_LIMIT: usize = 12;
+const NOTES_PER_PAGE: usize = 24;
 const MAX_RESPONSE: u64 = 1_048_576;
 const MAX_NOTE_CHARS: usize = 32_000;
 const MAX_NOTE_LINES: usize = 800;
@@ -41,27 +42,6 @@ impl Category {
             Self::Fixes => "Fixes",
             Self::KnownIssues => "Known issues",
             Self::Other => "Other",
-        }
-    }
-    fn color(self, p: Palette) -> Color32 {
-        match self {
-            Self::Features => p.accent,
-            Self::Improvements => {
-                if p.panel.r() > 128 {
-                    Color32::from_rgb(29, 117, 91)
-                } else {
-                    Color32::from_rgb(104, 201, 163)
-                }
-            }
-            Self::Fixes => {
-                if p.panel.r() > 128 {
-                    Color32::from_rgb(105, 76, 175)
-                } else {
-                    Color32::from_rgb(182, 160, 244)
-                }
-            }
-            Self::KnownIssues => p.danger,
-            Self::Other => p.muted,
         }
     }
 }
@@ -495,6 +475,8 @@ struct BrowserState {
     available: Option<Arc<Document>>,
     history: HistoryHandle,
     copied_until: f64,
+    notes_page: usize,
+    page_document: Option<Arc<Document>>,
 }
 impl Default for BrowserState {
     fn default() -> Self {
@@ -508,6 +490,8 @@ impl Default for BrowserState {
             available: None,
             history: Arc::new(Mutex::new(History::Idle)),
             copied_until: -1.0,
+            notes_page: 0,
+            page_document: None,
         }
     }
 }
@@ -613,18 +597,18 @@ fn note_job(text: &str, p: Palette, code: bool) -> egui::text::LayoutJob {
     };
     for (kind, part) in parts {
         let mut format = egui::text::TextFormat {
-            font_id: FontId::proportional(13.5),
+            font_id: FontId::proportional(15.0),
             color: p.text,
             ..Default::default()
         };
         match kind {
             Inline::Plain => {}
             Inline::Strong => {
-                format.font_id = FontId::proportional(14.5);
+                format.font_id = FontId::proportional(15.5);
             }
             Inline::Emphasis => format.italics = true,
             Inline::Code => {
-                format.font_id = FontId::monospace(13.0);
+                format.font_id = FontId::monospace(14.0);
                 format.background = p.panel;
             }
             Inline::Strike => format.strikethrough = Stroke::new(1.0_f32, p.muted),
@@ -645,102 +629,11 @@ fn note_row(ui: &mut Ui, p: Palette, line: &NoteLine) {
     };
     if let Some(marker) = marker {
         ui.horizontal_top(|ui| {
-            ui.label(RichText::new(marker).color(line.category.color(p)));
+            ui.label(RichText::new(marker).color(p.muted));
             ui.add(Label::new(note_job(&line.text, p, false)).wrap());
         });
     } else {
         ui.add(Label::new(note_job(&line.text, p, line.kind == NoteKind::Code)).wrap());
-    }
-}
-
-/// Small native vector glyphs: plus, adjustable tracks, check, warning, notes.
-/// They use the existing palette and no external fonts or image assets.
-fn category_icon(ui: &mut Ui, p: Palette, section: &Section) {
-    let category = section.category;
-    let title = section.title.to_lowercase();
-    let (r, _) = ui.allocate_exact_size(vec2(27., 27.), Sense::hover());
-    let c = r.center();
-    let color = category.color(p);
-    let painter = ui.painter();
-    painter.rect_filled(
-        r,
-        7.,
-        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 35),
-    );
-    let stroke = Stroke::new(1.7_f32, color);
-    let segment = |a: Vec2, b: Vec2| {
-        painter.line_segment([c + a, c + b], stroke);
-    };
-    // Thematic sections get a recognizable glyph even when their entries
-    // span several filter categories (e.g. Control Center or Notifications).
-    if category == Category::Other {
-        if title.contains("notification") {
-            segment(vec2(-6., 4.), vec2(6., 4.));
-            segment(vec2(-6., 4.), vec2(-4., -1.));
-            segment(vec2(6., 4.), vec2(4., -1.));
-            painter.add(Shape::line(
-                vec![
-                    c + vec2(-4., -1.),
-                    c + vec2(-3., -5.),
-                    c + vec2(0., -6.),
-                    c + vec2(3., -5.),
-                    c + vec2(4., -1.),
-                ],
-                stroke,
-            ));
-            painter.circle_filled(c + vec2(0., 6.), 1.2, color);
-            return;
-        }
-        if title.contains("taskbar")
-            || title.contains("dock positioning")
-            || title.contains("window")
-        {
-            painter.rect_stroke(Rect::from_center_size(c, vec2(15., 12.)), 2., stroke);
-            segment(vec2(-6., 3.), vec2(6., 3.));
-            return;
-        }
-        if title.contains("settings") || title.contains("control center") {
-            for (y, x) in [(-5., -2.), (0., 3.), (5., -1.)] {
-                segment(vec2(-7., y), vec2(7., y));
-                painter.circle_filled(c + vec2(x, y), 2.2, color);
-            }
-            return;
-        }
-        if title.contains("update") || title.contains("version") {
-            segment(vec2(0., -6.), vec2(0., 5.));
-            segment(vec2(-4., 1.), vec2(0., 5.));
-            segment(vec2(4., 1.), vec2(0., 5.));
-            segment(vec2(-6., 7.), vec2(6., 7.));
-            return;
-        }
-    }
-    match category {
-        Category::Features => {
-            segment(vec2(-6., 0.), vec2(6., 0.));
-            segment(vec2(0., -6.), vec2(0., 6.));
-        }
-        Category::Improvements => {
-            for (y, x) in [(-4., -2.), (4., 2.)] {
-                segment(vec2(-7., y), vec2(7., y));
-                painter.circle_filled(c + vec2(x, y), 2.7, color);
-            }
-        }
-        Category::Fixes => {
-            segment(vec2(-6., 0.), vec2(-2., 4.));
-            segment(vec2(-2., 4.), vec2(6., -5.));
-        }
-        Category::KnownIssues => {
-            segment(vec2(0., -7.), vec2(-7., 6.));
-            segment(vec2(-7., 6.), vec2(7., 6.));
-            segment(vec2(7., 6.), vec2(0., -7.));
-            segment(vec2(0., -3.), vec2(0., 1.));
-            painter.circle_filled(c + vec2(0., 3.5), 0.8, color);
-        }
-        Category::Other => {
-            for y in [-5., 0., 5.] {
-                segment(vec2(-6., y), vec2(6., y));
-            }
-        }
     }
 }
 
@@ -882,7 +775,7 @@ fn render_document(
                     Source::Available => "Available update",
                     Source::History => "Release history",
                 };
-                ui.label(RichText::new(source).small().color(p.accent));
+                ui.label(RichText::new(source).size(13.0).color(p.muted));
             });
             if let Some(date) = find_date(doc, history) {
                 ui.label(
@@ -917,16 +810,6 @@ fn render_document(
                     }
                 });
             }
-            let count: usize = doc.sections.iter().map(|s| s.lines.len()).sum();
-            ui.label(
-                RichText::new(format!(
-                    "{} sections · {} entries",
-                    doc.sections.len(),
-                    count
-                ))
-                .small()
-                .color(p.muted),
-            );
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(!doc.raw.is_empty(), Button::new("Copy Markdown"))
@@ -964,22 +847,19 @@ fn render_document(
     );
     let mut filter_changed = response.changed();
     ui.horizontal_wrapped(|ui| {
-        if ui
-            .selectable_label(state.category.is_none(), "All")
-            .clicked()
-        {
-            state.category = None;
-            filter_changed = true;
-        }
-        for category in Category::ALL {
-            if ui
-                .selectable_label(state.category == Some(category), category.label())
-                .clicked()
-            {
-                state.category = Some(category);
-                filter_changed = true;
-            }
-        }
+        ui.label(RichText::new("Filter").color(p.muted));
+        ComboBox::from_id_salt("release-note-category")
+            .selected_text(state.category.map_or("All changes", Category::label))
+            .show_ui(ui, |ui| {
+                filter_changed |= ui
+                    .selectable_value(&mut state.category, None, "All changes")
+                    .changed();
+                for category in Category::ALL {
+                    filter_changed |= ui
+                        .selectable_value(&mut state.category, Some(category), category.label())
+                        .changed();
+                }
+            });
     });
     let terms = search_terms(&state.query);
     let mut visible = Vec::new();
@@ -995,6 +875,7 @@ fn render_document(
     }
     let matching: usize = visible.iter().map(|(_, _, lines)| lines.len()).sum();
     if filter_changed {
+        state.notes_page = 0;
         // Make matching results visible immediately; manual collapse still works
         // after filtering. Do not change the other versions' collapse state.
         for (index, _, _) in &visible {
@@ -1029,6 +910,7 @@ fn render_document(
         if (!state.query.is_empty() || state.category.is_some())
             && ui.small_button("Clear filters").clicked()
         {
+            state.notes_page = 0;
             state.query.clear();
             state.category = None;
             for index in 0..doc.sections.len() {
@@ -1042,53 +924,78 @@ fn render_document(
         ui.label(RichText::new("No notes match your search or category.").color(p.muted));
         return;
     }
+    // Bound the number of expensive wrapped text layouts per frame.
+    let pages = matching.div_ceil(NOTES_PER_PAGE);
+    state.notes_page = state.notes_page.min(pages - 1);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(state.notes_page > 0, Button::new("Previous"))
+            .clicked()
+        {
+            state.notes_page -= 1;
+        }
+        ui.label(format!("Page {} of {}", state.notes_page + 1, pages));
+        if ui
+            .add_enabled(state.notes_page + 1 < pages, Button::new("Next"))
+            .clicked()
+        {
+            state.notes_page += 1;
+        }
+    });
+    let start = state.notes_page * NOTES_PER_PAGE;
+    let end = start + NOTES_PER_PAGE;
+    let mut offset = 0;
     for (index, section, lines) in visible {
+        let section_start = offset;
+        offset += lines.len();
+        if offset <= start || section_start >= end {
+            continue;
+        }
+        let from = start.saturating_sub(section_start);
+        let to = (end - section_start).min(lines.len());
+        let lines = &lines[from..to];
         let key = state.key(&doc.version, index);
         let mut open = !state.collapsed.contains(&key);
-        Frame::none()
-            .fill(p.tile)
-            .stroke(Stroke::new(1.0_f32, p.border))
-            .rounding(12.)
-            .inner_margin(12.)
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    category_icon(ui, p, section);
-                    ui.add(
-                        Label::new(
-                            RichText::new(&section.title)
-                                .size(15.5)
-                                .strong()
-                                .color(p.text),
-                        )
-                        .wrap(),
-                    );
-                    ui.label(
-                        RichText::new(format!("{}", lines.len()))
-                            .small()
-                            .color(p.muted),
-                    );
-                    if ui
-                        .small_button(if open { "Collapse" } else { "Expand" })
-                        .clicked()
-                    {
-                        open = !open;
-                        if open {
-                            state.collapsed.remove(&key);
-                        } else {
-                            state.collapsed.insert(key.clone());
-                        }
-                    }
-                });
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .small_button(if open { "▾" } else { "▸" })
+                .on_hover_text(if open {
+                    "Collapse section"
+                } else {
+                    "Expand section"
+                })
+                .clicked()
+            {
+                open = !open;
                 if open {
-                    ui.separator();
-                    ui.spacing_mut().item_spacing.y = 7.;
-                    for line in lines {
-                        note_row(ui, p, line);
-                    }
+                    state.collapsed.remove(&key);
+                } else {
+                    state.collapsed.insert(key.clone());
+                }
+            }
+            ui.add(
+                Label::new(
+                    RichText::new(&section.title)
+                        .size(18.0)
+                        .strong()
+                        .color(p.text),
+                )
+                .wrap(),
+            );
+        });
+        if open {
+            ui.add_space(5.0);
+            ui.vertical(|ui| {
+                ui.set_max_width(690.0);
+                ui.spacing_mut().item_spacing.y = 10.0;
+                for line in lines {
+                    note_row(ui, p, line);
                 }
             });
-        ui.add_space(3.);
+        }
     }
 }
 
@@ -1102,7 +1009,17 @@ pub(super) fn installed_highlights(ui: &mut Ui, p: Palette) {
         return;
     };
     for section in doc.sections.iter().take(5) {
-        super::settings_card(ui, p, &section.title, |ui| {
+        ui.add_space(10.0);
+        ui.separator();
+        ui.label(
+            RichText::new(&section.title)
+                .size(18.0)
+                .strong()
+                .color(p.text),
+        );
+        ui.vertical(|ui| {
+            ui.set_max_width(690.0);
+            ui.spacing_mut().item_spacing.y = 10.0;
             for line in section.lines.iter().take(8) {
                 note_row(ui, p, line);
             }
@@ -1169,6 +1086,14 @@ pub(super) fn show(ui: &mut Ui, p: Palette, update: &UpdateStatus) {
             Source::History => history_picker(ui, p, &mut state, &history),
         };
         if let Some(doc) = doc {
+            if state
+                .page_document
+                .as_ref()
+                .is_none_or(|old| !Arc::ptr_eq(old, &doc))
+            {
+                state.notes_page = 0;
+                state.page_document = Some(Arc::clone(&doc));
+            }
             render_document(ui, p, &mut state, &doc, &history);
         } else if state.source == Source::Installed {
             ui.label(RichText::new("No bundled notes for this installed version.").color(p.muted));

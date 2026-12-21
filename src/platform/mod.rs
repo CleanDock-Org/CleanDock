@@ -61,6 +61,8 @@ pub mod taskbar;
 pub mod taskbar_visibility;
 #[path = "desktop/theme.rs"]
 pub mod theme;
+#[path = "desktop/topbar_appbar.rs"]
+pub mod topbar_appbar;
 #[path = "desktop/widgets.rs"]
 pub mod widgets;
 #[path = "devices/wifi.rs"]

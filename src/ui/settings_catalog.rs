@@ -5,6 +5,7 @@
 pub(crate) enum SettingsTab {
     System,
     Appearance,
+    ControlCenter,
     Updates,
     About,
 }
@@ -25,6 +26,7 @@ pub(crate) enum DesktopPage {
     Home,
     Personalization,
     DockIcons,
+    Topbar,
     Motion,
     Contents,
     Launcher,
@@ -86,7 +88,7 @@ struct TabDefinition {
 
 // Move complete rows to change sidebar order. The first entry is the default tab.
 // IDs are stable internal keys, not display names.
-const TABS: &[TabDefinition; 4] = &[
+const TABS: &[TabDefinition; 5] = &[
     TabDefinition {
         tab: SettingsTab::System,
         label: "General",
@@ -98,6 +100,12 @@ const TABS: &[TabDefinition; 4] = &[
         label: "Desktop & Dock",
         description: "Customize your desktop, dock, and application experience.",
         id: "desktop-subpage",
+    },
+    TabDefinition {
+        tab: SettingsTab::ControlCenter,
+        label: "Control Center",
+        description: "Customize quick controls, sound, display, and media.",
+        id: "control-center-subpage",
     },
     TabDefinition {
         tab: SettingsTab::Updates,
@@ -120,7 +128,13 @@ impl Default for SettingsTab {
 }
 
 impl SettingsTab {
-    pub(crate) const ALL: [Self; TABS.len()] = [TABS[0].tab, TABS[1].tab, TABS[2].tab, TABS[3].tab];
+    pub(crate) const ALL: [Self; TABS.len()] = [
+        TABS[0].tab,
+        TABS[1].tab,
+        TABS[2].tab,
+        TABS[3].tab,
+        TABS[4].tab,
+    ];
 
     fn definition(self) -> &'static TabDefinition {
         TABS.iter()
@@ -142,19 +156,20 @@ impl SettingsTab {
 // Edit the label (second argument), icon, or keywords. Moving rows changes order.
 // The same entries power the menu, page heading, search and contextual links.
 pub(crate) const GENERAL: &[Section<GeneralPage>] = &[
-    Section::new(GeneralPage::Startup, "Startup & Maintenance", NavIcon::Refresh, "startup maintenance diagnostics backup export import welcome launch sign in logging").with_detail("Control how CleanDock starts and keep your setup running smoothly."),
+    Section::new(GeneralPage::Startup, "Startup & Maintenance", NavIcon::Refresh, "startup maintenance diagnostics backup export import welcome launch sign in logging protection security integrity recovery layout lock snapshots backups").with_detail("Control how CleanDock starts and keep your setup running smoothly."),
     Section::new(GeneralPage::Taskbar, "Taskbar Integration", NavIcon::Sliders, "taskbar integration floating replacement restore prevent native taskbar edge reveal").with_detail("Choose how CleanDock works with the Windows taskbar."),
     Section::new(GeneralPage::Shortcuts, "Keyboard Shortcuts", NavIcon::Sliders, "shortcuts hotkeys keyboard play pause next previous track media key").with_detail("Customize the keys that control your launcher and media."),
     Section::new(GeneralPage::Notifications, "Notifications", NavIcon::Gear, "notifications notification badges quiet attention wiggle flash update alerts do not disturb history").with_detail("Manage attention alerts, badges and notification privacy."),
 ];
 
 pub(crate) const DESKTOP: &[Section<DesktopPage>] = &[
-    Section::new(DesktopPage::Personalization, "Appearance", NavIcon::Sun, "appearance theme dark light adaptive glass opacity classic settings layout appearance preview live dock preview").with_detail("Choose a theme, dock style and visual effects."),
-    Section::new(DesktopPage::DockIcons, "Dock & Icons", NavIcon::Sliders, "dock icons icon size shape magnification radius resize drag to remove focus indicator spacing height custom icon color tint indicator").with_detail("Fine-tune the shape, size and spacing of your dock."),
-    Section::new(DesktopPage::Motion, "Animations & Performance", NavIcon::Refresh, "motion animation performance low-resource preview rendering battery saver reduced motion gaming hover delay").with_detail("Balance smooth movement with system resource usage."),
-    Section::new(DesktopPage::Contents, "Dock Items", NavIcon::Gear, "contents jump list recent destinations show desktop fan folders recycle clock media widgets running indicators separators application rules file drop tray virtual desktops").with_detail("Choose the apps, shortcuts and status indicators on your dock."),
-    Section::new(DesktopPage::Launcher, "App Launcher", NavIcon::Chevron, "launcher calculator documents quick commands search filter recent limit").with_detail("Customize search, recent documents and quick actions."),
-    Section::new(DesktopPage::Display, "Position & Display", NavIcon::Sliders, "display position auto-hide fullscreen reserve dock visibility monitor screen edge multi monitor multiple displays cursor display reveal sensitivity foreground hide second third identify displays refresh displays monitor name resolution scaling dpi").with_detail("Manage dock placement, visibility and screen space."),
+    Section::new(DesktopPage::Personalization, "Appearance", NavIcon::Sun, "appearance theme dark light adaptive glass opacity classic settings layout appearance preview live dock preview glass optical depth highlights dynamic transparency accent presets directional light dock separators custom separators").with_detail("Choose a theme, dock style and visual effects."),
+    Section::new(DesktopPage::DockIcons, "Dock & Icons", NavIcon::Sliders, "dock icons icon size shape magnification radius resize drag to remove focus indicator spacing height custom icon color tint indicator tooltip size opacity scroll cycle middle click shift click icon shadows magnification falloff").with_detail("Fine-tune the shape, size and spacing of your dock."),
+    Section::new(DesktopPage::Topbar, "Topbar", NavIcon::Sliders, "topbar top bar menu bar battery percentage clock visibility").with_detail("Customize TopBar controls, visibility and clock."),
+    Section::new(DesktopPage::Motion, "Animations & Performance", NavIcon::Refresh, "motion animation performance low-resource preview rendering battery saver reduced motion gaming hover delay elastic magnification reveal entrance exit reorder focus profile gaming adaptive refresh fps frame rate ceiling indicator fade badge animation").with_detail("Balance smooth movement with system resource usage."),
+    Section::new(DesktopPage::Contents, "Dock Items", NavIcon::Gear, "contents jump list recent destinations show desktop fan folders recycle clock media widgets running indicators separators application rules file drop tray virtual desktops temporary pins undo unpin frequent apps minimize other apps separator aliases backup saved window placement restore group startup shortcut workspace menu downloads stack stack sort columns folder copy minimized tiles running order").with_detail("Choose the apps, shortcuts and status indicators on your dock."),
+    Section::new(DesktopPage::Launcher, "App Launcher", NavIcon::Chevron, "launcher calculator documents quick commands search filter recent limit aliases windows settings search frequent apps recent first application sources hide from launcher").with_detail("Customize search, recent documents and quick actions."),
+    Section::new(DesktopPage::Display, "Position & Display", NavIcon::Sliders, "display position auto-hide fullscreen reserve dock visibility monitor screen edge multi monitor multiple displays cursor display reveal sensitivity foreground hide second third identify displays refresh displays monitor name resolution scaling dpi refresh rate hz margin independent appearance opacity icon size").with_detail("Manage dock placement, visibility and screen space."),
 ];
 
 pub(crate) const UPDATES: &[Section<InfoPage>] = &[
@@ -289,6 +304,7 @@ pub(crate) fn result_label(tab: SettingsTab, query: &str) -> &'static str {
         SettingsTab::Appearance => find(DESKTOP, query).map(|page| label(DESKTOP, page)),
         SettingsTab::Updates => find(UPDATES, query).map(|page| label(UPDATES, page)),
         SettingsTab::About => find(ABOUT, query).map(|page| label(ABOUT, page)),
+        SettingsTab::ControlCenter => None,
     }
     .unwrap_or_else(|| tab.label())
 }
@@ -306,6 +322,7 @@ pub(crate) fn matches(tab: SettingsTab, query: &str) -> bool {
         SettingsTab::Appearance => find(DESKTOP, query).is_some(),
         SettingsTab::Updates => find(UPDATES, query).is_some(),
         SettingsTab::About => find(ABOUT, query).is_some(),
+        SettingsTab::ControlCenter => "control center wifi bluetooth airplane night light display brightness sound volume media acrylic".contains(&q),
     }
 }
 
@@ -349,6 +366,7 @@ mod tests {
         for page in [
             DesktopPage::Personalization,
             DesktopPage::DockIcons,
+            DesktopPage::Topbar,
             DesktopPage::Motion,
             DesktopPage::Contents,
             DesktopPage::Launcher,

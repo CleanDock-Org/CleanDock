@@ -17,7 +17,27 @@ fn hw(h: isize) -> HWND {
     HWND(h as *mut c_void)
 }
 
+/// Deliberate user confirmation for operations that can disrupt unsaved work.
+pub fn confirm_user_action(hwnd: HWND, title: &str, message: &str) -> bool {
+    let title = wide(title);
+    let message = wide(message);
+    unsafe {
+        MessageBoxW(
+            hwnd,
+            PCWSTR(message.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND,
+        ) == IDYES
+    }
+}
+
 pub fn launch_elevated(path: &Path, args: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe")),
+        "Only local executables can be elevated through CleanDock."
+    );
+    let (_guard, _executable) = crate::protected_storage::open_read(path)?;
     let p = wide(path);
     let a = wide(args);
     let result = unsafe {
@@ -70,6 +90,53 @@ pub fn window_matches(window: &crate::types::AppWindow) -> bool {
     }
 }
 
+/// Read and change normal window geometry only. Never unmaximize or manipulate
+/// elevated, stale, hidden or minimized windows behind the user's back.
+pub fn normal_window_rect(window: &crate::types::AppWindow) -> Option<RECT> {
+    if !window.current_desktop || !window_matches(window) {
+        return None;
+    }
+    let h = hw(window.hwnd);
+    // SAFETY: the identity just passed validation; the out RECT is initialized.
+    unsafe {
+        if IsIconic(h).as_bool() || IsZoomed(h).as_bool() || !IsWindowVisible(h).as_bool() {
+            return None;
+        }
+        let mut rect = RECT::default();
+        GetWindowRect(h, &mut rect).ok()?;
+        (rect.right > rect.left && rect.bottom > rect.top).then_some(rect)
+    }
+}
+pub fn place_normal_window(window: &crate::types::AppWindow, rect: RECT) -> bool {
+    if normal_window_rect(window).is_none() || rect.right <= rect.left || rect.bottom <= rect.top {
+        return false;
+    }
+    // No focus, Z-order, appbar or shell changes. Async avoids waiting on a hung app.
+    unsafe {
+        SetWindowPos(
+            hw(window.hwnd),
+            HWND::default(),
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        )
+        .is_ok()
+    }
+}
+pub fn restore_window(window: &crate::types::AppWindow) {
+    if window.current_desktop && window_matches(window) {
+        let h = hw(window.hwnd);
+        // Only restore minimized windows; a maximized window stays maximized.
+        if unsafe { IsIconic(h).as_bool() } {
+            let _ = unsafe { ShowWindowAsync(h, SW_RESTORE) };
+        }
+    } else {
+        super::winwatch::refresh();
+    }
+}
+
 pub fn activate_window(window: &crate::types::AppWindow) {
     if window_matches(window) {
         activate(window.hwnd);
@@ -118,6 +185,14 @@ pub fn close(hwnd: isize) {
 
 pub fn show_in_folder(path: &Path) {
     use std::os::windows::process::CommandExt;
+    if !path.is_absolute()
+        || path
+            .to_string_lossy()
+            .chars()
+            .any(|c| c.is_control() || c == '"')
+    {
+        return;
+    }
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     // raw_arg: Rust would otherwise quote the whole `/select,<path>` argument,
     // which Explorer does not parse as a select request when the path has spaces.
@@ -160,6 +235,102 @@ pub fn resolve_lnk(lnk: &Path) -> Option<(PathBuf, String)> {
         let an = ab.iter().position(|&c| c == 0).unwrap_or(0);
         Some((target, String::from_utf16_lossy(&ab[..an])))
     }
+}
+
+/// Own one uniquely named per-user Startup shortcut. This is invoked ONLY
+/// after the user selects a context menu action; no profile enables it silently.
+pub fn set_app_startup(target: &Path, enable: bool) -> anyhow::Result<()> {
+    use crate::protected_storage as storage;
+    use sha2::{Digest, Sha256};
+    use std::path::{Component, Prefix};
+    anyhow::ensure!(
+        target.is_absolute()
+            && matches!(target.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+            && target
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
+        "Only local desktop executables are supported."
+    );
+    if enable {
+        let (_guard, _file) = storage::open_read(target)
+            .map_err(|e| anyhow::anyhow!("Choose a regular local executable: {e}"))?;
+    }
+    // This function runs on a fresh thread. Balance successful COM initialization.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+    }
+    let result = (|| -> anyhow::Result<()> {
+        let startup = unsafe {
+            let ptr = SHGetKnownFolderPath(&FOLDERID_Startup, KF_FLAG_DEFAULT, HANDLE::default())?;
+            let result = ptr.to_string();
+            CoTaskMemFree(Some(ptr.0 as *const _));
+            PathBuf::from(result?)
+        };
+        let _startup_guard = storage::directory(&startup, false)?;
+        let name = format!(
+            "CleanDock-App-{:x}.lnk",
+            Sha256::digest(crate::types::key_of(target).as_bytes())
+        );
+        let path = startup.join(name);
+        match storage::open_read(&path) {
+            Ok((_guard, held)) => {
+                let matching = resolve_lnk(&path).is_some_and(|(app, args)| {
+                    crate::types::key_of(&app) == crate::types::key_of(target) && args.is_empty()
+                });
+                anyhow::ensure!(
+                    matching,
+                    "A different shortcut occupies this name; it was not changed."
+                );
+                drop(held);
+                if !enable {
+                    storage::remove_file(&path)?;
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        if !enable {
+            return Ok(());
+        }
+        let link: IShellLinkW =
+            unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)? };
+        let persist: IPersistFile = link.cast()?;
+        let exe = wide(target);
+        // Generate the Shell Link outside Startup. Only a validated, exclusive
+        // copy is written to its final name; COM never overwrites a startup item.
+        let staging = crate::settings::dir();
+        let _staging_guard = storage::directory(&staging, true)?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let temporary = staging.join(format!("startup-link-{}-{nonce}.lnk", std::process::id()));
+        storage::write_new(&temporary, b"")?;
+        let filename = wide(&temporary);
+        let result = (|| -> anyhow::Result<()> {
+            unsafe {
+                link.SetPath(PCWSTR(exe.as_ptr()))?;
+                persist.Save(PCWSTR(filename.as_ptr()), true)?;
+            }
+            let verified = resolve_lnk(&temporary).is_some_and(|(app, args)| {
+                crate::types::key_of(&app) == crate::types::key_of(target) && args.is_empty()
+            });
+            anyhow::ensure!(verified, "Windows did not save the expected startup target");
+            let bytes = storage::read(&temporary, 1024 * 1024)?;
+            storage::write_new(&path, &bytes)?;
+            Ok(())
+        })();
+        if let Err(error) = storage::remove_file(&temporary) {
+            tracing::warn!("Startup shortcut staging cleanup failed: {error}");
+        }
+        result?;
+        Ok(())
+    })();
+    unsafe {
+        CoUninitialize();
+    }
+    result
 }
 
 // Explicit user shortcuts to native shell surfaces. No shell hooks or keyboard monitoring.

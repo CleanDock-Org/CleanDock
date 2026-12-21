@@ -1,33 +1,45 @@
 //! On-demand native WLAN scan and connection management.
 //!
+//! Scan and connection results come from WLAN notifications. A failed attempt
+//! never leaves a bad profile behind: a new one is deleted and an overwritten
+//! one is restored.
+//!
 //! Passwords are never logged or written to CleanDock settings; Windows owns
 //! the saved profile. Secrets are held in `Zeroizing` buffers for as short a
-//! time as possible and the profile XML is built in a single pre-sized buffer so
-//! no un-zeroized intermediate copies of the key are left on the heap.
+//! time as possible, and the profile XML and its UTF-16 copy are each built in
+//! a single pre-sized buffer so no reallocation leaves the key on the heap.
 use crate::{
     bus::Event,
     platform::wide,
     types::{WifiList, WifiNetwork, WifiPassword, WifiSecurity},
 };
 use std::{
+    cmp::Reverse,
+    collections::{HashSet, VecDeque},
     ffi::c_void,
+    mem::offset_of,
     panic::{catch_unwind, AssertUnwindSafe},
+    ptr::addr_of,
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::broadcast::Sender;
 use windows::{
-    core::{GUID, PCWSTR},
+    core::{GUID, PCWSTR, PWSTR},
     Win32::{Foundation::HANDLE, NetworkManagement::WiFi::*},
 };
 use zeroize::Zeroizing;
 
-/// How long a scan keeps the list "busy" while results trickle in.
-const SCAN_POLLS: u32 = 3;
-/// How many one-second polls to wait for a connection to be confirmed.
-const CONNECT_POLLS: u32 = 15;
+/// Windows drivers are expected to finish a scan within four seconds.
+const SCAN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest wait for Windows to report how a connection attempt ended.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// How often state is checked directly, in case a notification is missed.
+const POLL: Duration = Duration::from_secs(1);
 /// WLAN profile names are limited to 255 characters.
 const MAX_PROFILE_NAME: usize = 255;
+const ERROR_NOT_FOUND: u32 = 1168;
 
 pub enum Cmd {
     Scan,
@@ -57,10 +69,6 @@ impl<T> WlanMem<T> {
     }
     fn out(&mut self) -> *mut *mut T {
         &mut self.0
-    }
-    fn get(&self) -> Option<&T> {
-        // SAFETY: pointer is either null or a live block owned by `self`.
-        unsafe { self.0.as_ref() }
     }
 }
 impl<T> Drop for WlanMem<T> {
@@ -101,6 +109,8 @@ fn reason_text(reason: u32) -> Option<String> {
         return None;
     }
     let mut buf = [0u16; 256];
+    // Windows writes into `buf`, although the binding takes a shared slice.
+    #[allow(clippy::unnecessary_mut_passed)]
     let r = unsafe { WlanReasonCodeToString(reason, &mut buf, None) };
     if r != 0 {
         return None;
@@ -111,34 +121,187 @@ fn reason_text(reason: u32) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, PartialEq, Eq)]
+enum Notice {
+    /// A scan finished, successfully or not.
+    ScanDone(u128),
+    /// A connection attempt ended. `reason` is zero on success.
+    Connection {
+        interface: u128,
+        profile: String,
+        reason: u32,
+    },
+    Disconnected(u128),
+}
+
+fn from_wide(units: &[u16]) -> String {
+    let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..end])
+}
+
+/// Runs on a WLAN service thread. It must not block or panic.
+unsafe extern "system" fn on_notification(data: *mut L2_NOTIFICATION_DATA, context: *mut c_void) {
+    // SAFETY: Windows passes a valid block for the duration of the call, and
+    // `context` is the sender that `Client` keeps alive until it unregisters.
+    let (Some(data), Some(sender)) = (unsafe { data.as_ref() }, unsafe {
+        context.cast::<mpsc::Sender<Notice>>().as_ref()
+    }) else {
+        return;
+    };
+    if data.NotificationSource != WLAN_NOTIFICATION_SOURCE_ACM {
+        return;
+    }
+    let interface = data.InterfaceGuid.to_u128();
+    let code = WLAN_NOTIFICATION_ACM(data.NotificationCode as i32);
+    let notice =
+        if code == wlan_notification_acm_scan_complete || code == wlan_notification_acm_scan_fail {
+            Notice::ScanDone(interface)
+        } else if code == wlan_notification_acm_disconnected {
+            Notice::Disconnected(interface)
+        } else if code == wlan_notification_acm_connection_complete
+            && !data.pData.is_null()
+            && data.dwDataSize as usize >= offset_of!(WLAN_CONNECTION_NOTIFICATION_DATA, dwFlags)
+        {
+            let info = data.pData.cast::<WLAN_CONNECTION_NOTIFICATION_DATA>();
+            // SAFETY: the size check above covers both fields.
+            let (name, reason) = unsafe {
+                (
+                    addr_of!((*info).strProfileName).read(),
+                    addr_of!((*info).wlanReasonCode).read(),
+                )
+            };
+            Notice::Connection {
+                interface,
+                profile: from_wide(&name),
+                reason,
+            }
+        } else {
+            return;
+        };
+    let _ = sender.send(notice);
+}
+
+/// Feeds notifications to `check` until it returns a value or time runs out.
+/// `check(None)` is called about once a second when nothing arrives.
+fn wait_for<T>(
+    events: &mpsc::Receiver<Notice>,
+    timeout: Duration,
+    mut check: impl FnMut(Option<Notice>) -> Option<T>,
+) -> Option<T> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        let notice = match events.recv_timeout(left.min(POLL)) {
+            Ok(notice) => Some(notice),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            // Registration failed, so only direct checks are available.
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(left.min(POLL));
+                None
+            }
+        };
+        if let Some(value) = check(notice) {
+            return Some(value);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
 
-struct Client(HANDLE);
+struct Client {
+    handle: HANDLE,
+    events: mpsc::Receiver<Notice>,
+    /// Callback context. `None` if registration failed.
+    sender: Option<Box<mpsc::Sender<Notice>>>,
+}
+
+/// A saved profile as it was before we overwrote it.
+enum Previous {
+    Missing,
+    Saved { xml: Vec<u16>, flags: u32 },
+    Unknown,
+}
+
+enum Outcome {
+    Connected,
+    Failed(u32),
+    Unconfirmed,
+}
+
 impl Client {
     fn open() -> anyhow::Result<Self> {
         let mut ver = 0;
-        let mut h = HANDLE::default();
-        let code = unsafe { WlanOpenHandle(2, None, &mut ver, &mut h) };
+        let mut handle = HANDLE::default();
+        let code = unsafe { WlanOpenHandle(2, None, &mut ver, &mut handle) };
         check(code, "Wi-Fi service")?;
-        Ok(Self(h))
+        let (tx, events) = mpsc::channel();
+        let sender = Box::new(tx);
+        let code = unsafe {
+            WlanRegisterNotification(
+                handle,
+                WLAN_NOTIFICATION_SOURCE_ACM,
+                false,
+                Some(on_notification),
+                Some((&*sender as *const mpsc::Sender<Notice>).cast()),
+                None,
+                None,
+            )
+        };
+        Ok(Self {
+            handle,
+            events,
+            sender: (code == 0).then_some(sender),
+        })
     }
 
     fn interfaces(&self) -> anyhow::Result<Vec<WLAN_INTERFACE_INFO>> {
         let mut mem = WlanMem::<WLAN_INTERFACE_INFO_LIST>::null();
         check(
-            unsafe { WlanEnumInterfaces(self.0, None, mem.out()) },
+            unsafe { WlanEnumInterfaces(self.handle, None, mem.out()) },
             "Wi-Fi adapters",
         )?;
-        let list = mem
-            .get()
-            .ok_or_else(|| anyhow::anyhow!("No Wi-Fi adapter information."))?;
+        anyhow::ensure!(!mem.0.is_null(), "No Wi-Fi adapter information.");
+        // SAFETY: the block holds `dwNumberOfItems` entries. The pointer comes
+        // from the allocation itself, not from a reference to the 1-item array.
         let items = unsafe {
-            std::slice::from_raw_parts(list.InterfaceInfo.as_ptr(), list.dwNumberOfItems as usize)
+            std::slice::from_raw_parts(
+                addr_of!((*mem.0).InterfaceInfo).cast::<WLAN_INTERFACE_INFO>(),
+                (*mem.0).dwNumberOfItems as usize,
+            )
         }
         .to_vec();
         anyhow::ensure!(!items.is_empty(), "No Wi-Fi adapter detected.");
         Ok(items)
+    }
+
+    /// Every network one adapter reports, before merging.
+    fn networks_on(&self, guid: &GUID) -> anyhow::Result<Vec<WifiNetwork>> {
+        let mut mem = WlanMem::<WLAN_AVAILABLE_NETWORK_LIST>::null();
+        check(
+            unsafe { WlanGetAvailableNetworkList(self.handle, guid, 0, None, mem.out()) },
+            "Available Wi-Fi networks",
+        )?;
+        anyhow::ensure!(!mem.0.is_null(), "No Wi-Fi network information.");
+        // SAFETY: as in `interfaces`.
+        let nets = unsafe {
+            std::slice::from_raw_parts(
+                addr_of!((*mem.0).Network).cast::<WLAN_AVAILABLE_NETWORK>(),
+                (*mem.0).dwNumberOfItems as usize,
+            )
+        };
+        let interface = guid.to_u128();
+        Ok(nets
+            .iter()
+            .filter_map(|n| to_network(interface, n))
+            .collect())
     }
 
     fn networks(&self) -> anyhow::Result<Vec<WifiNetwork>> {
@@ -146,74 +309,89 @@ impl Client {
         let mut failure = None;
         let mut success = false;
         for iface in self.interfaces()? {
-            let mut mem = WlanMem::<WLAN_AVAILABLE_NETWORK_LIST>::null();
-            let result = unsafe {
-                WlanGetAvailableNetworkList(self.0, &iface.InterfaceGuid, 0, None, mem.out())
-            };
-            if let Err(e) = check(result, "Available Wi-Fi networks") {
-                failure = Some(e);
-                continue;
-            }
-            let Some(list) = mem.get() else { continue };
-            success = true;
-            let nets = unsafe {
-                std::slice::from_raw_parts(list.Network.as_ptr(), list.dwNumberOfItems as usize)
-            };
-            all.extend(
-                nets.iter()
-                    .filter_map(|n| to_network(iface.InterfaceGuid.to_u128(), n)),
-            );
-        }
-        if !success {
-            if let Some(e) = failure {
-                return Err(e);
+            match self.networks_on(&iface.InterfaceGuid) {
+                Ok(found) => {
+                    success = true;
+                    all.extend(found);
+                }
+                Err(e) => failure = Some(e),
             }
         }
-        all.sort_by(|a, b| {
-            b.connected
-                .cmp(&a.connected)
-                .then(b.signal.cmp(&a.signal))
-                .then(a.name.cmp(&b.name))
-        });
-        Ok(dedup_networks(all))
+        match failure {
+            Some(e) if !success => Err(e),
+            _ => Ok(arrange(all)),
+        }
     }
 
-    fn scan(&self) -> anyhow::Result<()> {
-        let mut ok = false;
+    fn is_connected(&self, guid: &GUID, network: &WifiNetwork) -> bool {
+        self.networks_on(guid).is_ok_and(|list| {
+            list.iter()
+                .any(|item| item.connected && item.same_network(network))
+        })
+    }
+
+    /// Returns the adapters that accepted the scan request.
+    fn scan(&self) -> anyhow::Result<HashSet<u128>> {
+        let mut scanning = HashSet::new();
         let mut code = 0;
         for i in self.interfaces()? {
-            let r = unsafe { WlanScan(self.0, &i.InterfaceGuid, None, None, None) };
+            let r = unsafe { WlanScan(self.handle, &i.InterfaceGuid, None, None, None) };
             if r == 0 {
-                ok = true;
+                scanning.insert(i.InterfaceGuid.to_u128());
             } else {
                 code = r;
             }
         }
-        if ok {
-            Ok(())
-        } else {
-            check(code, "Wi-Fi scan")
+        if scanning.is_empty() {
+            check(code, "Wi-Fi scan")?;
+        }
+        Ok(scanning)
+    }
+
+    fn profile(&self, guid: &GUID, name: &str) -> Previous {
+        let name = wide(name);
+        let mut xml = PWSTR::null();
+        // Zero requests the key encrypted; it can be saved back unchanged.
+        let mut flags = 0;
+        let code = unsafe {
+            WlanGetProfile(
+                self.handle,
+                guid,
+                PCWSTR(name.as_ptr()),
+                None,
+                &mut xml,
+                Some(&mut flags),
+                None,
+            )
+        };
+        if code == ERROR_NOT_FOUND {
+            return Previous::Missing;
+        }
+        if code != 0 || xml.is_null() {
+            return Previous::Unknown;
+        }
+        // SAFETY: on success `xml` is a terminated string we must free.
+        let copy = unsafe {
+            let mut units = xml.as_wide().to_vec();
+            units.push(0);
+            WlanFreeMemory(xml.0 as *const c_void);
+            units
+        };
+        Previous::Saved {
+            xml: copy,
+            flags: flags & (WLAN_PROFILE_GROUP_POLICY | WLAN_PROFILE_USER),
         }
     }
 
-    /// Saves (or overwrites) a profile and returns its name.
-    fn save_profile(
-        &self,
-        guid: &GUID,
-        n: &WifiNetwork,
-        name: &str,
-        password: Option<&WifiPassword>,
-        auto: bool,
-    ) -> anyhow::Result<()> {
-        let xml = profile_xml(n, name, password, auto)?;
-        let encoded = Zeroizing::new(wide(xml.as_str()));
+    /// `xml` must be nul-terminated.
+    fn set_profile(&self, guid: &GUID, xml: &[u16], flags: u32) -> anyhow::Result<()> {
         let mut reason = 0;
         let code = unsafe {
             WlanSetProfile(
-                self.0,
+                self.handle,
                 guid,
-                WLAN_PROFILE_USER,
-                PCWSTR(encoded.as_ptr()),
+                flags,
+                PCWSTR(xml.as_ptr()),
                 PCWSTR::null(),
                 true,
                 None,
@@ -228,30 +406,23 @@ impl Client {
         check(code, "Saving the Wi-Fi profile")
     }
 
-    fn connect(
-        &self,
-        n: &WifiNetwork,
-        password: Option<&WifiPassword>,
-        auto: bool,
-    ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            n.connectable,
-            "Windows says this network cannot be connected."
-        );
-        let guid = GUID::from_u128(n.interface);
-        let profile = match (&n.profile, password) {
-            // Saved network, nothing new supplied: reuse Windows' profile as-is.
-            (Some(p), None) => p.clone(),
-            // New network, or a saved one whose password the user just re-entered
-            // (e.g. the old one was wrong): write the profile, overwriting any
-            // stale copy.
-            (existing, _) => {
-                let name = existing.clone().unwrap_or_else(|| profile_name(n));
-                self.save_profile(&guid, n, &name, password, auto)?;
-                name
-            }
-        };
-        let name = wide(&profile);
+    fn delete_profile(&self, guid: &GUID, name: &str) -> anyhow::Result<()> {
+        let name = wide(name);
+        let code = unsafe { WlanDeleteProfile(self.handle, guid, PCWSTR(name.as_ptr()), None) };
+        check(code, "Forgetting the saved network")
+    }
+
+    fn restore(&self, guid: &GUID, name: &str, previous: Previous) -> anyhow::Result<()> {
+        match previous {
+            Previous::Missing => self.delete_profile(guid, name),
+            Previous::Saved { xml, flags } => self.set_profile(guid, &xml, flags),
+            // We could not tell what was there, so leave the new profile.
+            Previous::Unknown => Ok(()),
+        }
+    }
+
+    fn start_connection(&self, guid: &GUID, profile: &str) -> anyhow::Result<()> {
+        let name = wide(profile);
         let p = WLAN_CONNECTION_PARAMETERS {
             wlanConnectionMode: wlan_connection_mode_profile,
             strProfile: PCWSTR(name.as_ptr()),
@@ -261,15 +432,113 @@ impl Client {
             dwFlags: 0,
         };
         check(
-            unsafe { WlanConnect(self.0, &guid, &p, None) },
+            unsafe { WlanConnect(self.handle, guid, &p, None) },
             "Connecting",
         )
+    }
+
+    fn connect(
+        &self,
+        n: &WifiNetwork,
+        password: Option<WifiPassword>,
+        auto: bool,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            n.connectable,
+            "Windows says this network cannot be connected."
+        );
+        let guid = GUID::from_u128(n.interface);
+        // A list check cannot confirm a re-connection to the current network.
+        let was_connected = self.is_connected(&guid, n);
+        let (profile, previous) = match (&n.profile, &password) {
+            // Saved network, nothing new supplied: reuse Windows' profile as-is.
+            (Some(p), None) => (p.clone(), None),
+            // New network, or a saved one whose password the user re-entered.
+            (existing, _) => {
+                let name = existing.clone().unwrap_or_else(|| profile_name(n));
+                let previous = self.profile(&guid, &name);
+                let flags = match &previous {
+                    Previous::Saved { flags, .. } => flags & WLAN_PROFILE_USER,
+                    _ => WLAN_PROFILE_USER,
+                };
+                let xml = profile_xml(n, &name, password.as_ref(), auto)?;
+                self.set_profile(&guid, &secret_wide(&xml), flags)?;
+                (name, Some(previous))
+            }
+        };
+        drop(password); // wipe the secret as soon as Windows has it
+
+        let outcome = self.start_connection(&guid, &profile).map(|()| {
+            wait_for(&self.events, CONNECT_TIMEOUT, |notice| match notice {
+                Some(Notice::Connection {
+                    interface,
+                    profile: ended,
+                    reason,
+                }) if interface == n.interface && ended == profile => Some(if reason == 0 {
+                    Outcome::Connected
+                } else {
+                    Outcome::Failed(reason)
+                }),
+                None if !was_connected && self.is_connected(&guid, n) => Some(Outcome::Connected),
+                _ => None,
+            })
+            .unwrap_or(Outcome::Unconfirmed)
+        });
+
+        let failure = match outcome {
+            Ok(Outcome::Connected) => return Ok(()),
+            // Windows may still be trying, so the profile stays.
+            Ok(Outcome::Unconfirmed) => anyhow::bail!(
+                "Connection was not confirmed. Check the password or network and refresh."
+            ),
+            Ok(Outcome::Failed(reason)) => anyhow::anyhow!(
+                "Could not connect to {}: {}",
+                n.name,
+                reason_text(reason).unwrap_or_else(|| format!("Windows reason {reason}."))
+            ),
+            Err(e) => e,
+        };
+        if let Some(previous) = previous {
+            if let Err(e) = self.restore(&guid, &profile, previous) {
+                anyhow::bail!("{failure} The saved profile could not be restored: {e}");
+            }
+        }
+        Err(failure)
+    }
+
+    fn disconnect(&self, interface: u128) -> anyhow::Result<()> {
+        let guid = GUID::from_u128(interface);
+        let r = unsafe { WlanDisconnect(self.handle, &guid, None) };
+        check(r, "Disconnecting")?;
+        wait_for(&self.events, DISCONNECT_TIMEOUT, |notice| {
+            let done = match notice {
+                Some(notice) => notice == Notice::Disconnected(interface),
+                None => self
+                    .networks_on(&guid)
+                    .is_ok_and(|list| list.iter().all(|n| !n.connected)),
+            };
+            done.then_some(())
+        });
+        Ok(())
     }
 }
 impl Drop for Client {
     fn drop(&mut self) {
         unsafe {
-            let _ = WlanCloseHandle(self.0, None);
+            if self.sender.is_some() {
+                // Unregistering waits for a running callback, so the sender
+                // it uses can be freed afterwards.
+                let _ = WlanRegisterNotification(
+                    self.handle,
+                    WLAN_NOTIFICATION_SOURCE_NONE,
+                    false,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+            }
+            let _ = WlanCloseHandle(self.handle, None);
         }
     }
 }
@@ -302,13 +571,9 @@ fn to_network(interface: u128, n: &WLAN_AVAILABLE_NETWORK) -> Option<WifiNetwork
         return None; // hidden network
     }
     let name = String::from_utf8_lossy(&ssid).into_owned();
-    let end = n
-        .strProfileName
-        .iter()
-        .position(|u| *u == 0)
-        .unwrap_or(n.strProfileName.len());
-    let profile = (n.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE != 0 && end > 0)
-        .then(|| String::from_utf16_lossy(&n.strProfileName[..end]));
+    let saved = from_wide(&n.strProfileName);
+    let profile =
+        (n.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE != 0 && !saved.is_empty()).then_some(saved);
     Some(WifiNetwork {
         interface,
         ssid,
@@ -322,9 +587,24 @@ fn to_network(interface: u128, n: &WLAN_AVAILABLE_NETWORK) -> Option<WifiNetwork
     })
 }
 
-/// Keeps the first (best, because the input is pre-sorted) entry of each
-/// network. `Vec::dedup_by` only removes *adjacent* duplicates, which misses
-/// the same network reported with different signal strengths by two adapters.
+/// Merges duplicate entries and orders the list for display. Windows can list
+/// one network both with and without its profile, so the saved entry has to
+/// win the merge even if the other sorts first on signal or order.
+fn arrange(mut all: Vec<WifiNetwork>) -> Vec<WifiNetwork> {
+    all.sort_by_key(|n| (!n.connected, n.profile.is_none(), Reverse(n.signal)));
+    let mut merged = dedup_networks(all);
+    merged.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then(b.signal.cmp(&a.signal))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    merged
+}
+
+/// Keeps the first entry of each network. `Vec::dedup_by` only removes
+/// *adjacent* duplicates, which misses the same network reported with
+/// different signal strengths by two adapters.
 fn dedup_networks(all: Vec<WifiNetwork>) -> Vec<WifiNetwork> {
     let mut out: Vec<WifiNetwork> = Vec::with_capacity(all.len());
     for n in all {
@@ -369,8 +649,8 @@ fn profile_name(n: &WifiNetwork) -> String {
     name.chars().take(MAX_PROFILE_NAME).collect()
 }
 
-/// Validates a password for the given security type. Returns `(key, is_hex_key)`.
-fn validate_key<'a>(security: &WifiSecurity, key: &'a str) -> anyhow::Result<(&'a str, bool)> {
+/// Validates a password. Returns `true` if it is a raw 64-digit hex key.
+fn is_hex_key(security: &WifiSecurity, key: &str) -> anyhow::Result<bool> {
     let hex = *security == WifiSecurity::Wpa2Personal
         && key.len() == 64
         && key.bytes().all(|b| b.is_ascii_hexdigit());
@@ -379,7 +659,16 @@ fn validate_key<'a>(security: &WifiSecurity, key: &'a str) -> anyhow::Result<(&'
         hex || passphrase,
         "Enter a valid 8–63 character Wi-Fi password."
     );
-    Ok((key, hex))
+    Ok(hex)
+}
+
+/// Nul-terminated UTF-16 copy that never reallocates. UTF-16 never needs more
+/// units than UTF-8 needs bytes.
+fn secret_wide(s: &str) -> Zeroizing<Vec<u16>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(s.len() + 1));
+    out.extend(s.encode_utf16());
+    out.push(0);
+    out
 }
 
 fn profile_xml(
@@ -402,7 +691,7 @@ fn profile_xml(
         None
     } else {
         let raw = password.map(|p| p.0.as_str()).unwrap_or_default();
-        Some(validate_key(&n.security, raw)?)
+        Some((raw, is_hex_key(&n.security, raw)?))
     };
     let mode = if auto { "auto" } else { "manual" };
 
@@ -446,34 +735,12 @@ fn publish(bus: &Sender<Event>, networks: Vec<WifiNetwork>, busy: bool, message:
     }));
 }
 
-/// Polls until `network` reports as connected (or the wait runs out),
-/// publishing progress so the UI stays live.
-fn wait_connected(
-    client: &Client,
-    bus: &Sender<Event>,
-    networks: &mut Vec<WifiNetwork>,
-    network: &WifiNetwork,
-) -> bool {
-    for _ in 0..CONNECT_POLLS {
-        std::thread::sleep(Duration::from_secs(1));
-        let Ok(list) = client.networks() else {
-            continue;
-        };
-        let connected = list
-            .iter()
-            .any(|item| item.same_network(network) && item.connected);
+/// Reloads the list and publishes it. Keeps the old list if the query fails.
+fn update(client: &Client, bus: &Sender<Event>, networks: &mut Vec<WifiNetwork>) {
+    if let Ok(list) = client.networks() {
         *networks = list;
-        publish(
-            bus,
-            networks.clone(),
-            !connected,
-            (!connected).then(|| format!("Connecting to {}…", network.name)),
-        );
-        if connected {
-            return true;
-        }
     }
-    false
+    publish(bus, networks.clone(), true, None);
 }
 
 fn handle(bus: &Sender<Event>, networks: &mut Vec<WifiNetwork>, cmd: Cmd) {
@@ -485,68 +752,36 @@ fn handle(bus: &Sender<Event>, networks: &mut Vec<WifiNetwork>, cmd: Cmd) {
             return;
         }
     };
-    let mut message: Option<String> = None;
-    match cmd {
+    let result = match cmd {
         Cmd::Scan => {
-            if let Ok(n) = client.networks() {
-                *networks = n;
-                publish(bus, networks.clone(), true, None);
-            }
-            match client.scan() {
-                Ok(()) => {
-                    for _ in 0..SCAN_POLLS {
-                        std::thread::sleep(Duration::from_secs(1));
-                        if let Ok(n) = client.networks() {
-                            *networks = n;
-                            publish(bus, networks.clone(), true, None);
+            update(&client, bus, networks);
+            client.scan().map(|mut scanning| {
+                wait_for(&client.events, SCAN_TIMEOUT, |notice| {
+                    if let Some(Notice::ScanDone(interface)) = notice {
+                        if scanning.remove(&interface) {
+                            update(&client, bus, networks);
                         }
                     }
-                }
-                Err(e) => message = Some(e.to_string()),
-            }
+                    scanning.is_empty().then_some(())
+                });
+            })
         }
-        Cmd::Refresh => {}
-        Cmd::Disconnect(id) => {
-            let r = unsafe { WlanDisconnect(client.0, &GUID::from_u128(id), None) };
-            match check(r, "Disconnecting") {
-                Ok(()) => std::thread::sleep(Duration::from_millis(750)),
-                Err(e) => message = Some(e.to_string()),
-            }
-        }
+        Cmd::Refresh => Ok(()),
+        Cmd::Disconnect(id) => client.disconnect(id),
         Cmd::Forget { interface, profile } => {
-            let name = wide(&profile);
-            let r = unsafe {
-                WlanDeleteProfile(
-                    client.0,
-                    &GUID::from_u128(interface),
-                    PCWSTR(name.as_ptr()),
-                    None,
-                )
-            };
-            if let Err(e) = check(r, "Forgetting the saved network") {
-                message = Some(e.to_string());
-            }
+            client.delete_profile(&GUID::from_u128(interface), &profile)
         }
         Cmd::Connect {
             network,
             password,
             auto,
         } => {
-            let result = client.connect(&network, password.as_ref(), auto);
-            drop(password); // wipe the secret as soon as Windows has it
-            match result {
-                Err(e) => message = Some(e.to_string()),
-                Ok(()) => {
-                    if !wait_connected(&client, bus, networks, &network) {
-                        message = Some(
-                            "Connection was not confirmed. Check the password or network and refresh."
-                                .into(),
-                        );
-                    }
-                }
-            }
+            let status = format!("Connecting to {}…", network.name);
+            publish(bus, networks.clone(), true, Some(status));
+            client.connect(&network, password, auto)
         }
-    }
+    };
+    let mut message = result.err().map(|e| e.to_string());
     match client.networks() {
         Ok(n) => *networks = n,
         Err(e) => {
@@ -557,11 +792,35 @@ fn handle(bus: &Sender<Event>, networks: &mut Vec<WifiNetwork>, cmd: Cmd) {
     publish(bus, networks.clone(), false, message);
 }
 
+/// Every command ends by refreshing, so queued refreshes are redundant, as is
+/// a second scan. Other requests are always kept, in order.
+fn enqueue(queue: &mut VecDeque<Cmd>, cmd: Cmd) {
+    match cmd {
+        Cmd::Refresh if !queue.is_empty() => {}
+        Cmd::Scan if queue.iter().any(|c| matches!(c, Cmd::Scan)) => {}
+        cmd => {
+            queue.retain(|c| !matches!(c, Cmd::Refresh));
+            queue.push_back(cmd);
+        }
+    }
+}
+
 pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<Cmd> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut networks = vec![];
-        while let Ok(cmd) = rx.recv() {
+        let mut queue = VecDeque::new();
+        loop {
+            if queue.is_empty() {
+                let Ok(cmd) = rx.recv() else { break };
+                enqueue(&mut queue, cmd);
+            }
+            for cmd in rx.try_iter() {
+                enqueue(&mut queue, cmd);
+            }
+            let Some(cmd) = queue.pop_front() else {
+                continue;
+            };
             // A panic inside one command must not kill the worker, otherwise
             // every later request would be silently dropped.
             let outcome = catch_unwind(AssertUnwindSafe(|| handle(&bus, &mut networks, cmd)));
@@ -682,5 +941,53 @@ mod tests {
         let out = dedup_networks(vec![strong, other, weak]);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].signal, 90);
+    }
+
+    #[test]
+    fn saved_entry_wins_over_its_unsaved_twin() {
+        let mut unsaved = net("Home", WifiSecurity::Wpa2Personal);
+        unsaved.signal = 90;
+        let mut saved = net("Home", WifiSecurity::Wpa2Personal);
+        saved.profile = Some("Home".into());
+        let out = arrange(vec![unsaved, saved]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].profile.as_deref(), Some("Home"));
+    }
+
+    #[test]
+    fn secret_buffer_is_terminated_and_never_grows() {
+        let text = "a€😀";
+        let out = secret_wide(text);
+        assert_eq!(out.last(), Some(&0));
+        assert_eq!(from_wide(&out), text);
+        assert_eq!(out.capacity(), text.len() + 1);
+    }
+
+    #[test]
+    fn waiting_skips_other_notices_and_times_out() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Notice::ScanDone(2)).unwrap();
+        tx.send(Notice::Disconnected(1)).unwrap();
+        let wanted = |n: Option<Notice>| (n == Some(Notice::Disconnected(1))).then_some(());
+        assert_eq!(wait_for(&rx, POLL, wanted), Some(()));
+        assert_eq!(wait_for(&rx, Duration::from_millis(20), wanted), None);
+    }
+
+    #[test]
+    fn redundant_commands_are_merged() {
+        let mut queue = VecDeque::new();
+        for cmd in [
+            Cmd::Refresh,
+            Cmd::Scan,
+            Cmd::Refresh,
+            Cmd::Disconnect(1),
+            Cmd::Scan,
+        ] {
+            enqueue(&mut queue, cmd);
+        }
+        assert!(matches!(
+            Vec::from(queue).as_slice(),
+            [Cmd::Scan, Cmd::Disconnect(1)]
+        ));
     }
 }

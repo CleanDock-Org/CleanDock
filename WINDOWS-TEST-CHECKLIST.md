@@ -1,3 +1,23 @@
+## Adaptive rendering and dock workflows
+
+- [ ] In Motion & Performance (Animations & Performance), test Match display refresh rate and the manual cap with 24/60/120/144/165/240 Hz modes. Compare actual frame times and the detected display mode; change the refresh rate while CleanDock is running. Try 60 + 144 Hz monitors, disconnect one, and confirm the shared scheduled ceiling updates to the slowest active display, with a conservative 30 FPS fallback when unavailable. Test VSync with variable refresh rate.
+- [ ] Compare idle and active CPU/GPU, memory, frame times and wakeups before/after with one, two and three docks. Test rapid app/notification updates, hidden docks, long idle, low-resource, battery saver, reduced motion and fullscreen gaming.
+- [ ] Test all magnification curves, shadows, moving glass highlight, indicator fade, attention badges and smart separators in both themes and on all edges. Reset each preference and use Settings search.
+- [ ] Verify pinned and running ordering, restart with remember-order on/off, and minimized-window limits. Use Downloads and nested stacks, sort modes, grid/list/fan at small screen sizes and missing files. Drop a regular file with copying enabled; confirm source remains, same-name files are not overwritten, directories/reparse points/oversize files are rejected, and failed copies report a clear error. Close or switch folder stacks while a request is in flight.
+- [ ] Test restore/minimize grouped windows, save a normal window placement, choose restore manually and opt in to restoring newly detected windows. Verify initial startup never moves already-open windows, verify unavailable display fallback, move and tile on mixed-DPI monitors, and test closed, maximized, minimized, elevated and other-desktop windows.
+- [ ] Test previous/next virtual desktop actions and launcher filters/grouping. With a disposable local executable, enable and disable per-app sign-in shortcuts; verify only the matching CleanDock shortcut is managed, no arguments are used, and unrelated startup items remain untouched. Verify actual sign-in and removal behavior.
+- [ ] Import older preferences; compare pins, custom shortcuts, taskbar mode and monitor profiles. Verify safe mode and rollback. Run cargo fmt --all, cargo check --locked --all-targets --target x86_64-pc-windows-msvc, cargo test --locked --target x86_64-pc-windows-msvc and test the installed build before publishing.
+
+## Glass and desktop experience
+
+- [ ] Compare Clear glass, Soft glass, Solid, classic and retro styles at 100–200% DPI; test edge strength, optical depth, accent tint, transparency, custom tint, native acrylic unavailable, overlaying windows, taskbar restore, and sleep/wake. Verify there are no persistent blank surfaces or blocked clicks; inspect fallback readability over contrasting wallpapers.
+- [ ] Save a custom appearance, modify settings, restore the preset, restart and verify appearance persists without changing pinned apps or taskbar mode. Import an older settings profile, test reset controls and search for the new settings.
+- [ ] Test gap 0, 6 and 36 points on each edge and multiple mixed-DPI displays. Change per-display icon size, opacity, glass and gaps; assign pins to each slot, disconnect/reconnect and verify the main dock fallback. Verify reserved work area after editing margins.
+- [ ] Test click rules, scroll-to-cycle, middle and Shift click, grouped-window previews, minimizing app windows/other apps, temporary pins, permanent pins, undo, per-app separators and file-drag focus. Confirm ordinary clicks and overflow scrolling work when optional features are disabled.
+- [ ] Check aliases, CleanDock and Windows settings search results, recent and frequently used ordering, task view/Show desktop, focus profiles and all motion controls. Verify low-resource and reduced-motion settings take precedence over animation options.
+- [ ] Measure idle and interaction CPU/GPU usage, frame times, and memory before/after with one, two and three docks. Test fullscreen, hidden dock, sustained window changes and notifications. Do not claim measured improvements without results.
+- [ ] Run cargo fmt --all, cargo check --locked --all-targets --target x86_64-pc-windows-msvc, and cargo test --locked --target x86_64-pc-windows-msvc; package and test the installed version before releasing.
+
 ## Dock experience and customization
 
 - [ ] On Windows 11, verify all new controls in both themes and Settings layouts, save/restart and individual resets. Load a pre-update profile and confirm existing pins, shortcuts, mode and display positions survive.
@@ -114,7 +134,7 @@ Save your previous Windows taskbar auto-hide preference before testing.
 - [ ] Hold the grip and move the dock across the monitor; drag pinned apps to reorder and remove. Release near each monitor edge. Verify no transparent surface traps subsequent input.
 - [ ] Compare Compact rendering enabled/disabled; verify the fallback stays functional and persists after restart.
 - [ ] Open and close the pinned gear, find CleanDock Settings in launcher search, and press Enter. Verify the tile remains pinned after resetting appearance, moving the dock and upgrading from earlier preferences.
-- [ ] Verify the Windows logo opens the custom launcher and Ctrl + K works in both modes; native Windows-key suppression follows Replacement mode. 
+- [ ] Verify the Windows logo opens the custom launcher and Ctrl + K works in both modes; native Windows-key suppression follows Replacement mode.
 - [ ] Test missing stable public release and inaccessible repository; verify the update screen gives an actionable message and does not falsely claim the app is up to date.
 ## Smart dock & desktop features (schema 5)
 - Start with existing schema-4 config (including old edge reservation). Verify smart hide is default and the maximized app reaches the screen edge without a CleanDock-sized band.
@@ -194,3 +214,25 @@ Save your previous Windows taskbar auto-hide preference before testing.
 - [ ] Test configurable preview hover delay, the auto-hide policy, fullscreen gaming optimization and recovery after leaving fullscreen. Compare Task Manager CPU/GPU and memory with one, two and three docks; verify no duplicate service workers, no constant window movement, and no persistent preview windows.
 - [ ] Run the existing taskbar integration and update/installer checklists before releasing. Confirm all Rust checks and tests pass on Windows.
 - [ ] App Updates: verify Last checked starts empty on a clean profile, records completed successful and failed checks, persists across restart, resets on channel change, and is not overwritten by download progress. Check the version, manual button, notification and automatic check switches, available-release install and changelog navigation.
+
+## Theme-specific General and configurable artwork
+
+- [ ] Supply deliberately different General light/dark ICOs in config/artwork.ini. Switch light/dark/system themes in both Settings layouts while the app runs; check the sidebar and General landing page show the correct artwork without stale cached textures.
+- [ ] Leave multiple source paths unconfigured in a disposable checkout. Run cargo check --locked --all-targets and cargo run; check warnings identify every missing mapping, UI fallbacks work and a missing application icon uses the default Windows icon.
+- [ ] In VS Code, run the CleanDock: Check artwork task. Verify Problems entries point to the exact config/artwork.ini lines; fix the mappings and rerun to check warnings clear.
+- [ ] Rename each source ICO in a disposable checkout and update only its right-hand path in config/artwork.ini. Rebuild without changing stable identifiers. Confirm the new ICOs load.
+- [ ] With any placeholder remaining, packaging must fail. Fill every mapping with valid ICOs and run the Windows build/tests and .\build.ps1 -Package. Verify the resulting executable, setup engine and installed shortcuts have the chosen application icon and the installed icon stays named cleandock.ico.
+## TopBar and Control Center (unverified)
+
+- [ ] Upgrade from a saved top-mounted dock: TopBar is enabled, dock moves to bottom; disable TopBar and select Top again.
+- [ ] Enable two/three monitors, including a display left of or above the primary with mixed DPI. Verify every enabled TopBar aligns with the actual physical monitor bounds after hot-plug, sleep/wake, and resolution/scale changes.
+- [ ] Test every TopBar item in both themes: File opens File Explorer; media targets the displayed session; Wi-Fi opens network controls; battery percent toggle, ARC on battery-free hardware, search, Control Center, date and time.
+- [ ] Verify lower dock no longer shows duplicate clock/system controls, notification and system tray still function, media fallback works, and no empty Control Center modules remain when optional controls are disabled.
+- [ ] Verify TopBar hides in exclusive/borderless full-screen apps by default, returns on exit, closes in safe mode and does not prevent native taskbar restoration.
+- [ ] Verify saved separator marks, automatic layout, custom-only layout, first-app separator, default reset, and layout lock on all configured docks.
+- [ ] Read release notes at 100%, 150%, and 200% scaling in both themes; check wrap, keyboard focus, filters, installed/available/history views and copy Markdown.
+- [ ] Package the installer with strict artwork validation; test light/dark About and App Updates icons after installation as well as cargo run.
+
+- [ ] Desktop-only TopBar: verify desktop at sign-in, File Explorer, maximized and small apps, Alt+Tab, Win+D, native Start, Settings, launcher and Control Center focus, secondary displays, low resource mode, and disabling the new preference. Verify bars disappear on app focus and return on actual desktop focus.
+
+- [ ] Verify TopBar is transparent in both themes on light and dark wallpapers, with no full-width strip or bottom line. Click/drag desktop items in the empty middle; verify all visible buttons still respond at mixed DPI. Verify the bottom notification bell and badges open the notification center.

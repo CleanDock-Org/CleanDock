@@ -8,8 +8,6 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use std::{
-    fs,
-    io::Write,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -20,11 +18,10 @@ use std::{
 };
 use tokio::sync::broadcast::Sender;
 use windows::{
-    core::{w, PCWSTR, PWSTR},
+    core::{w, PWSTR},
     Win32::{
         Foundation::*,
         Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_CLOAKED},
-        Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH},
         System::{SystemInformation::GetWindowsDirectoryW, Threading::*},
         UI::WindowsAndMessaging::*,
     },
@@ -42,7 +39,7 @@ fn path() -> PathBuf {
 }
 
 fn read_journal() -> Result<VisibilityJournal> {
-    match fs::read(path()) {
+    match crate::protected_storage::read(&path(), 256 * 1024) {
         Ok(bytes) => serde_json::from_slice(&bytes).context("invalid taskbar visibility journal"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(VisibilityJournal::default()),
         Err(e) => Err(e.into()),
@@ -50,23 +47,12 @@ fn read_journal() -> Result<VisibilityJournal> {
 }
 
 fn write_journal(journal: &VisibilityJournal) -> Result<()> {
-    let p = path();
-    fs::create_dir_all(p.parent().context("taskbar journal directory")?)?;
-    let tmp = p.with_extension("json.tmp");
-    let mut file = fs::File::create(&tmp)?;
-    file.write_all(&serde_json::to_vec(journal)?)?;
-    file.sync_all()?;
-    drop(file);
-    let from = super::wide(&tmp);
-    let to = super::wide(&p);
-    unsafe {
-        MoveFileExW(
-            PCWSTR(from.as_ptr()),
-            PCWSTR(to.as_ptr()),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )?;
-    }
-    Ok(())
+    let data = serde_json::to_vec(journal)?;
+    ensure!(
+        data.len() <= 256 * 1024,
+        "Taskbar visibility recovery journal is too large"
+    );
+    crate::settings::write_atomic(&path(), &data)
 }
 
 fn taskbar_class(hwnd: HWND) -> bool {
@@ -95,6 +81,10 @@ fn explorer_path() -> Result<String> {
 }
 
 // Validate the class and executable path; class name alone is not sufficient.
+pub(super) fn verified_shell_taskbar(hwnd: HWND) -> Result<bool> {
+    Ok(identify(hwnd)?.is_some())
+}
+
 fn identify(hwnd: HWND) -> Result<Option<WindowIdentity>> {
     if hwnd.0.is_null() || !taskbar_class(hwnd) {
         return Ok(None);
@@ -411,7 +401,7 @@ pub fn restore() -> Result<()> {
 }
 
 fn remove_journal() -> Result<()> {
-    match fs::remove_file(path()) {
+    match crate::protected_storage::remove_file(&path()) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),

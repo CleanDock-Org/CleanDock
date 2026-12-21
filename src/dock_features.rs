@@ -101,6 +101,34 @@ pub fn magnification(distance: f32, radius_pixels: f32, strength: f32) -> f32 {
     1.0 + strength.max(0.0) * (-(distance / radius_pixels.max(1.0)).powi(2)).exp()
 }
 
+/// Limit the animation budget to the actual active display mode. Round *up*
+/// to nanoseconds so an integer refresh rate is never exceeded by scheduling.
+pub fn frame_budget(display_hz: u32, requested_hz: u32, constrained: bool) -> Duration {
+    let display = if display_hz > 1 {
+        display_hz.min(crate::settings::MAX_REFRESH_HZ)
+    } else {
+        crate::settings::UNKNOWN_REFRESH_HZ
+    };
+    let hz = if requested_hz == 0 {
+        display
+    } else {
+        display.min(requested_hz)
+    };
+    let hz = if constrained { hz.min(30) } else { hz }.max(1);
+    Duration::from_nanos(1_000_000_000_u64.div_ceil(u64::from(hz)))
+}
+
+/// Three bounded curves; the existing Gaussian remains the default.
+pub fn magnification_curve(distance: f32, radius: f32, strength: f32, curve: u8) -> f32 {
+    let x = (distance.abs() / radius.max(1.0)).clamp(0.0, 100.0);
+    let falloff = match curve {
+        1 => (x.min(1.0) * std::f32::consts::PI).cos() * 0.5 + 0.5,
+        2 => (1.0 - x.min(1.0)).powi(2),
+        _ => return magnification(distance, radius, strength),
+    };
+    1.0 + strength.max(0.0) * falloff
+}
+
 /// Positive distance from the dock towards the desktop, regardless of edge.
 pub fn removal_distance(rect: Rect, edge: DockEdge, cursor: Pos2) -> f32 {
     match edge {
@@ -404,4 +432,33 @@ fn window_group_count_is_bounded_and_only_for_multiple_windows() {
     assert_eq!(window_group_label(1), None);
     assert_eq!(window_group_label(2).as_deref(), Some("2"));
     assert_eq!(window_group_label(1000).as_deref(), Some("99+"));
+}
+
+#[cfg(test)]
+#[test]
+fn display_frame_budget_never_exceeds_refresh() {
+    for hz in [24, 30, 59, 60, 75, 120, 144, 165, 240, 360, 500] {
+        for requested in [0, 15, 60, 144, 1000] {
+            let effective = if requested == 0 {
+                hz
+            } else {
+                hz.min(requested)
+            };
+            let budget = frame_budget(hz, requested, false);
+            assert!(budget.as_nanos() * u128::from(effective) >= 1_000_000_000);
+        }
+    }
+    assert_eq!(frame_budget(120, 0, true), frame_budget(30, 0, false));
+    assert_eq!(frame_budget(0, 0, false), frame_budget(30, 0, false));
+}
+#[cfg(test)]
+#[test]
+fn all_magnification_curves_are_bounded() {
+    for mode in 0..=2 {
+        assert!((magnification_curve(0.0, 80.0, 0.6, mode) - 1.6).abs() < 0.001);
+        assert!(magnification_curve(400.0, 80.0, 0.6, mode) < 1.01);
+        assert!(
+            magnification_curve(25.0, 80.0, 0.6, mode) > magnification_curve(70.0, 80.0, 0.6, mode)
+        );
+    }
 }

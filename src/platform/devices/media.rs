@@ -197,9 +197,66 @@ fn fallback_source_name(id: &str) -> String {
     "Media player".into()
 }
 
+/// Prepare a single bounded display line without changing the raw metadata
+/// used by hover text. Keep the attribution separator reserved for the source.
+fn attribution_part(value: &str, fallback: &str, source: bool) -> String {
+    let Some(line) = value.lines().map(str::trim).find(|line| !line.is_empty()) else {
+        return fallback.to_owned();
+    };
+    let mut chars = line.chars().map(|ch| {
+        if ch.is_control() { ' ' } else if source && ch == '•' { '·' } else { ch }
+    });
+    let mut result: String = chars.by_ref().take(128).collect();
+    if chars.next().is_some() {
+        result.push('…');
+    }
+    if result.trim().is_empty() { fallback.to_owned() } else { result }
+}
+
+/// Keep the playback application at the end of the artist line. The caller
+/// supplies either a pixel-width or UTF-16-budget measurement. If even the
+/// short attribution cannot fit, prioritize the app name before shortening it.
+pub(crate) fn fit_artist_source(
+    artist: &str,
+    source: &str,
+    mut fits: impl FnMut(&str) -> bool,
+) -> String {
+    let artist = attribution_part(artist, "Unknown artist", false);
+    let source = attribution_part(source, "Unknown app", true);
+    let complete = format!("{artist} • {source}");
+    if fits(&complete) { return complete; }
+
+    let minimum = format!("… • {source}");
+    if fits(&minimum) {
+        let chars: Vec<char> = artist.chars().collect();
+        let candidate = |n: usize| {
+            let prefix: String = chars[..n].iter().collect();
+            format!("{prefix}… • {source}")
+        };
+        let (mut lo, mut hi) = (0, chars.len().saturating_sub(1));
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if fits(&candidate(mid)) { lo = mid; } else { hi = mid - 1; }
+        }
+        return candidate(lo);
+    }
+    if fits(&source) { return source; }
+    if !fits("…") { return String::new(); }
+    let chars: Vec<char> = source.chars().collect();
+    let candidate = |n: usize| {
+        let prefix: String = chars[..n].iter().collect();
+        format!("{prefix}…")
+    };
+    let (mut lo, mut hi) = (0, chars.len().saturating_sub(1));
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(&candidate(mid)) { lo = mid; } else { hi = mid - 1; }
+    }
+    candidate(lo)
+}
+
 impl NowPlaying {
-    /// Match exact player identities in tests, never arbitrary substrings.
-    #[cfg(test)]
+    /// Match the session's exact player identity, never arbitrary substrings.
     pub fn matches_executable(&self, exe: &Path) -> bool {
         let Some(name) = exe.file_name().and_then(|s| s.to_str()) else {
             return false;
@@ -211,6 +268,58 @@ impl NowPlaying {
             return name.eq_ignore_ascii_case(expected);
         }
         !self.source_id.is_empty() && name.eq_ignore_ascii_case(&self.source_id)
+    }
+
+    /// A registered app identity outranks a desktop executable alias.
+    pub fn matches_app_id(&self, id: &str) -> bool {
+        !self.source_id.is_empty() && self.source_id.eq_ignore_ascii_case(id)
+    }
+
+    /// Return a priority for a detected window. Do not match a different
+    /// packaged app solely because it shares an executable name.
+    pub fn window_match_rank(&self, window: &crate::types::AppWindow) -> u8 {
+        if window.app_id.as_deref().is_some_and(|id| self.matches_app_id(id)) {
+            return 2;
+        }
+        if self.source_id.contains('!') && window.app_id.is_some() {
+            return 0;
+        }
+        u8::from(self.matches_executable(&window.exe))
+    }
+
+    /// A launch target must come from the installed-app catalogue, not an
+    /// executable path or arbitrary shell command supplied by SMTC metadata.
+    pub fn launcher_match_rank(&self, target: &Path) -> u8 {
+        let key = crate::types::key_of(target);
+        if let Some(id) = key.strip_prefix("shell:appsfolder\\") {
+            return if self.matches_app_id(id) { 2 } else { 0 };
+        }
+        let bytes = key.as_bytes();
+        let local_drive = bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\';
+        if local_drive && target.is_absolute()
+            && target.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            && self.matches_executable(target)
+        {
+            return 1;
+        }
+        0
+    }
+
+    /// A bare, syntactically valid Windows app ID can be resolved by the
+    /// AppsFolder namespace. Never accept navigation or command syntax here.
+    pub fn registered_shell_target(&self) -> Option<std::path::PathBuf> {
+        let id = &self.source_id;
+        if id.is_empty() || id.len() > 255
+            || !id.as_bytes()[0].is_ascii_alphanumeric()
+            || !id.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-!".contains(&c))
+            || id.contains("..")
+        {
+            return None;
+        }
+        Some(std::path::PathBuf::from(format!("shell:AppsFolder\\{id}")))
     }
 }
 
@@ -839,6 +948,52 @@ mod tests {
         };
         assert!(media.matches_executable(Path::new("c:\\apps\\player.exe")));
         assert!(!media.matches_executable(Path::new("D:\\Other\\player.exe")));
+    }
+
+    #[test]
+    fn artist_source_attribution_preserves_the_app_when_artist_is_long() {
+        let fit = |s: &str| s.encode_utf16().count() <= 24;
+        assert_eq!(fit_artist_source("Artist", "Spotify", fit), "Artist • Spotify");
+        let result = fit_artist_source(&"Long artist name ".repeat(20), "Spotify", fit);
+        assert!(result.ends_with("… • Spotify") && fit(&result));
+        assert_eq!(fit_artist_source("Artist", "Spotify", |s| s.chars().count() <= 7), "Spotify");
+        assert_eq!(fit_artist_source("Artist", "Spotify", |s| s.chars().count() <= 4), "Spo…");
+        let result = fit_artist_source(&"🎵".repeat(80), "Browser", fit);
+        assert!(result.ends_with(" • Browser") && fit(&result) && !result.contains('�'));
+        assert_eq!(fit_artist_source("", "Spotify", |_| true), "Unknown artist • Spotify");
+        assert_eq!(fit_artist_source("Artist", "", |_| true), "Artist • Unknown app");
+    }
+
+    #[test]
+    fn source_activation_prefers_exact_app_identity_and_rejects_unrelated_apps() {
+        let media = NowPlaying {
+            source_id: "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify".into(),
+            ..Default::default()
+        };
+        let mut window = crate::types::AppWindow {
+            hwnd: 1, owner_pid: 1, owner_thread: 1, monitor_handle: 1,
+            current_desktop: true, title: "Spotify".into(),
+            exe: "C:\\Apps\\spotify.exe".into(),
+            app_id: Some("another.Package_123!App".into()), minimized: false,
+        };
+        assert_eq!(media.window_match_rank(&window), 0);
+        window.app_id = None;
+        assert_eq!(media.window_match_rank(&window), 1);
+        window.app_id = Some(media.source_id.to_lowercase());
+        assert_eq!(media.window_match_rank(&window), 2);
+        assert_eq!(media.launcher_match_rank(Path::new(
+            "shell:AppsFolder\\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify")), 2);
+        assert_eq!(media.launcher_match_rank(Path::new("C:\\Apps\\spotify.exe")), 1);
+        assert_eq!(media.launcher_match_rank(Path::new("C:\\Apps\\not-spotify.exe")), 0);
+        assert_eq!(media.launcher_match_rank(Path::new("spotify.exe")), 0);
+        assert_eq!(media.launcher_match_rank(Path::new(r"\\server\share\spotify.exe")), 0);
+        assert_eq!(media.registered_shell_target().unwrap(),
+            Path::new("shell:AppsFolder\\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
+        for id in ["", "../Spotify", "shell:AppsFolder\\Other!App", "C:\\Apps\\spotify.exe",
+            "spotify.exe -arg", "abc..def", "http://example.com"] {
+            let media = NowPlaying { source_id: id.into(), ..Default::default() };
+            assert!(media.registered_shell_target().is_none(), "{id}");
+        }
     }
 
     #[test]

@@ -128,6 +128,7 @@ pub struct PanelInput {
     pub search_kind: SearchKind,
     pub autofocus: bool,
     pub power_menu_open: bool,
+    pub frequent: HashMap<String, u32>,
     pub wifi_choice: Option<WifiNetwork>,
     pub password: Zeroizing<String>,
     pub auto_connect: bool,
@@ -205,6 +206,7 @@ pub enum Command {
     ShowWhatsNew,
     BackupPreferences,
     RestoreBackup,
+    RestoreRecoverySnapshot,
     ImportProfile,
     OpenStack(PathBuf),
     ClearBadge(String),
@@ -507,6 +509,168 @@ fn sub_ui(ui: &mut Ui, rect: Rect) -> Ui {
 /// Focus ring for custom-painted widgets, which egui does not outline itself.
 fn focus_ring(painter: &Painter, rect: Rect, rounding: f32, p: Palette) {
     painter.rect_stroke(rect, rounding, Stroke::new(1.5_f32, p.accent));
+}
+
+/// A compact, GPU-painted glass material. No wallpaper capture, screen-sized
+/// texture, or software blur. The existing native acrylic surface supplies
+/// true background blur when supported; these layers also work without it.
+pub(crate) fn paced_fraction(
+    ctx: &Context,
+    id: Id,
+    target: bool,
+    enabled: bool,
+    interval: std::time::Duration,
+) -> f32 {
+    let target = if target { 1.0_f32 } else { 0.0 };
+    let dt = ctx.input(|input| input.stable_dt).clamp(0.001, 0.1);
+    let prior = ctx.data_mut(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    let mut next = if enabled {
+        prior + (target - prior) * (1.0 - (-dt * 24.0).exp())
+    } else {
+        target
+    };
+    if (target - next).abs() < 0.015 {
+        next = target;
+    } else {
+        ctx.request_repaint_after(interval);
+    }
+    ctx.data_mut(|d| d.insert_temp(id, next));
+    next
+}
+pub(crate) fn glass_pointer_light(
+    p: &Painter,
+    r: Rect,
+    radius: f32,
+    vertical: bool,
+    pointer: Pos2,
+) {
+    if !r.contains(pointer) {
+        return;
+    }
+    let inset = (radius * 0.55).max(3.0);
+    let (lo, hi, moving) = if vertical {
+        (r.top() + inset, r.bottom() - inset, pointer.y)
+    } else {
+        (r.left() + inset, r.right() - inset, pointer.x)
+    };
+    if hi <= lo {
+        return;
+    }
+    let position = moving.clamp(lo, hi);
+    // A short graduated highlight, not a blur or a full-surface texture.
+    for offset in -3_i32..=3 {
+        let x = (position + offset as f32 * 10.0).clamp(lo, hi);
+        let end = (x + 10.0).min(hi);
+        if end <= x {
+            continue;
+        }
+        let alpha = (1.0 - offset.abs() as f32 / 4.0) * 95.0;
+        let points = if vertical {
+            [pos2(r.left() + 2.5, x), pos2(r.left() + 2.5, end)]
+        } else {
+            [pos2(x, r.top() + 2.5), pos2(end, r.top() + 2.5)]
+        };
+        p.line_segment(
+            points,
+            Stroke::new(1.7_f32, Color32::from_white_alpha(alpha as u8)),
+        );
+    }
+}
+pub(crate) fn glass_surface(
+    p: &Painter,
+    rect: Rect,
+    radius: f32,
+    light: bool,
+    highlights: u8,
+    depth: u8,
+    vertical: bool,
+) {
+    if !rect.is_positive() {
+        return;
+    }
+    let strength = f32::from(highlights.min(100)) / 100.0;
+    let volume = f32::from(depth.min(100)) / 100.0;
+    let r = rect.shrink(1.0);
+    if !r.is_positive() {
+        return;
+    }
+    let round = (radius - 1.0).max(0.0).min(r.width().min(r.height()) * 0.5);
+    // A single convex mesh blends a bright edge into a darker lower edge.
+    // Four short arcs keep the gradient entirely inside the rounded surface.
+    let tint = |pt: Pos2| {
+        let t = if vertical {
+            (pt.x - r.left()) / r.width()
+        } else {
+            (pt.y - r.top()) / r.height()
+        };
+        let a =
+            ((1.0 - t.clamp(0.0, 1.0)).powi(2) * (if light { 80.0 } else { 78.0 }) * volume) as u8;
+        if t < 0.62 {
+            Color32::from_white_alpha(a)
+        } else {
+            Color32::from_black_alpha(((t - 0.62) * 90.0 * volume) as u8)
+        }
+    };
+    let mut mesh = eframe::egui::epaint::Mesh::default();
+    mesh.colored_vertex(r.center(), tint(r.center()));
+    let corners = [
+        (
+            pos2(r.right() - round, r.top() + round),
+            -std::f32::consts::FRAC_PI_2,
+        ),
+        (pos2(r.right() - round, r.bottom() - round), 0.0),
+        (
+            pos2(r.left() + round, r.bottom() - round),
+            std::f32::consts::FRAC_PI_2,
+        ),
+        (
+            pos2(r.left() + round, r.top() + round),
+            std::f32::consts::PI,
+        ),
+    ];
+    for (center, start) in corners {
+        for step in 0..=6 {
+            let angle = start + std::f32::consts::FRAC_PI_2 * step as f32 / 6.0;
+            let pt = center + vec2(angle.cos(), angle.sin()) * round;
+            mesh.colored_vertex(pt, tint(pt));
+        }
+    }
+    let count = mesh.vertices.len() as u32;
+    for i in 1..count {
+        mesh.add_triangle(0, i, if i + 1 == count { 1 } else { i + 1 });
+    }
+    p.add(Shape::mesh(mesh));
+    // Separate fine rim and internal reflection. Avoid thick opaque borders.
+    for (inset, alpha, width) in [
+        (0.7_f32, 195.0_f32, 0.9_f32),
+        (2.2, 95.0, 1.1),
+        (3.8, 32.0, 1.4),
+    ] {
+        let inner = rect.shrink(inset);
+        if inner.is_positive() {
+            p.rect_stroke(
+                inner,
+                (radius - inset).max(0.0),
+                Stroke::new(width, Color32::from_white_alpha((alpha * strength) as u8)),
+            );
+        }
+    }
+    let start = if vertical {
+        pos2(r.left() + 2.5, r.top() + round * 0.75)
+    } else {
+        pos2(r.left() + round * 0.75, r.top() + 2.5)
+    };
+    let end = if vertical {
+        pos2(start.x, r.bottom() - round * 0.75)
+    } else {
+        pos2(r.right() - round * 0.75, start.y)
+    };
+    if (end - start).length() > 1.0 {
+        p.line_segment(
+            [start, end],
+            Stroke::new(1.4_f32, Color32::from_white_alpha((215.0 * strength) as u8)),
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1028,18 +1192,90 @@ fn quick_icon_button(
 // Now playing
 // ---------------------------------------------------------------------------
 
-/// The reservation includes eight points of separation from the app icons.
-/// Narrow screens progressively hide metadata, then artwork/skip buttons,
-/// rather than consuming the space required by the dock's other controls.
-pub(crate) fn media_slot_width(room: f32) -> f32 {
-    if room >= 268.0 {
-        268.0
-    } else if room >= 144.0 {
-        144.0
-    } else if room >= 52.0 {
-        52.0
+const MEDIA_GAP: f32 = 8.0;
+const MEDIA_PLAY_SLOT: f32 = 52.0;
+const MEDIA_ART_SLOT: f32 = 144.0;
+const MEDIA_MAX_SLOT: f32 = 440.0;
+
+/// Measure the same fonts used to draw the player, in logical points.
+/// Cached by DockApp on track/artist/source or DPI changes, not every frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct MediaTextWidths {
+    pub dock_title: f32,
+    pub dock_artist: f32,
+    pub topbar: f32,
+}
+
+pub(crate) fn measure_media_text(
+    ctx: &Context,
+    media: &crate::platform::media::NowPlaying,
+) -> MediaTextWidths {
+    let title = media.title.lines().next()
+        .filter(|line| !line.trim().is_empty()).unwrap_or("Now playing");
+    let mut title_chars = title.chars().take(MAX_LABEL_CHARS + 1);
+    let mut title: String = title_chars.by_ref().take(MAX_LABEL_CHARS).collect();
+    if title_chars.next().is_some() { title.push('…'); }
+    let artist = crate::platform::media::fit_artist_source(
+        &media.artist, &media.source_name, |s| s.chars().count() <= MAX_LABEL_CHARS,
+    );
+    let top_artist = crate::platform::media::fit_artist_source(
+        &media.artist, &media.source_name, |s| s.encode_utf16().count() <= 62,
+    );
+    // Layout only: this painter never submits a visible shape.
+    let painter = Painter::new(
+        ctx.clone(),
+        LayerId::new(Order::Background, Id::new("media-text-measure")),
+        Rect::from_min_size(Pos2::ZERO, vec2(1.0, 1.0)),
+    );
+    let measure = |label: &str, size: f32| {
+        painter.layout_no_wrap(label.to_owned(), FontId::proportional(size), Color32::WHITE)
+            .size().x
+    };
+    MediaTextWidths {
+        dock_title: measure(&title, 13.0),
+        dock_artist: measure(&artist, 10.5),
+        // Native and compatibility TopBar render title/artist at 12/10 DIP.
+        topbar: measure(&title, 12.0).max(measure(&top_artist, 10.0)),
+    }
+}
+
+/// Preserve existing app slots before expanding metadata. If the dock is
+/// already crowded, reserve at most a play-only slot and keep overflow
+/// scrolling instead of letting a long song title displace more applications.
+pub(crate) fn media_room_for_icons(room: f32, app_slot: f32, count: usize) -> f32 {
+    if count == 0 { return room.max(0.0); }
+    let slot = app_slot.max(0.0);
+    let remaining = room - count as f32 * slot;
+    if remaining >= MEDIA_PLAY_SLOT {
+        remaining
     } else {
-        0.0
+        (room - slot).clamp(0.0, MEDIA_PLAY_SLOT)
+    }
+}
+
+/// The reservation includes eight points of separation from the app icons.
+/// Calculate the width of the actual artwork, buttons and measured text, then
+/// cap it by the available room. Use stable 8-point buckets to avoid tiny
+/// window resizes when metadata differs by only a few pixels.
+pub(crate) fn media_slot_width(room: f32, text_width: f32, height: f32) -> f32 {
+    if !room.is_finite() || !height.is_finite() || height < 26.0 || room < MEDIA_PLAY_SLOT {
+        return 0.0;
+    }
+    let room = room.floor();
+    let button = (height - 4.0).clamp(22.0, 29.0);
+    let artwork = (height - 8.0).min(36.0);
+    // Metadata bounds in MediaLayout: left = 4 + artwork + 7,
+    // right = width - 3 * button - 12. Include the outer dock gap.
+    let chrome = MEDIA_GAP + artwork + 3.0 * button + 23.0;
+    let minimum = (220.0 + MEDIA_GAP).max(chrome + 40.0);
+    if room >= minimum {
+        let text_width = if text_width.is_finite() { text_width.max(0.0) } else { 0.0 };
+        let desired = ((chrome + text_width + 6.0).max(minimum) / 8.0).ceil() * 8.0;
+        desired.min(MEDIA_MAX_SLOT).min(room)
+    } else if room >= MEDIA_ART_SLOT {
+        MEDIA_ART_SLOT
+    } else {
+        MEDIA_PLAY_SLOT
     }
 }
 
@@ -1054,6 +1290,13 @@ struct MediaLayout {
 impl MediaLayout {
     fn new(rect: Rect) -> Option<Self> {
         Self::with_artwork(rect, 36.)
+    }
+    fn open_area(&self) -> Option<Rect> {
+        let mut area = self.artwork?;
+        for details in [self.title, self.artist].into_iter().flatten() {
+            area = area.union(details);
+        }
+        Some(area)
     }
     fn with_artwork(rect: Rect, artwork_limit: f32) -> Option<Self> {
         if rect.width() < 42.0 || rect.height() < 26.0 {
@@ -1217,6 +1460,19 @@ fn transport_button(
     clicked
 }
 
+/// Report whether this dock slot actually paints a cover (play-only slots do not).
+pub(crate) fn media_strip_has_cover(rect: Rect) -> bool {
+    MediaLayout::new(rect).is_some_and(|layout| layout.artwork.is_some())
+}
+
+/// A dock-only artwork activation is intentionally distinct from SMTC
+/// transport commands; the application resolves the source identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaStripAction {
+    OpenSource,
+    Transport(crate::platform::media::Action),
+}
+
 /// Inline player: live artwork, fitted track details, and real media
 /// commands. A compact slot still exposes the current track on hover.
 pub fn media_strip(
@@ -1225,7 +1481,7 @@ pub fn media_strip(
     light: bool,
     media: &crate::platform::media::NowPlaying,
     artwork: Option<&TextureHandle>,
-) -> Option<crate::platform::media::Action> {
+) -> Option<MediaStripAction> {
     paint_media_strip(ui, rect, light, media, artwork, false)
 }
 
@@ -1236,7 +1492,7 @@ fn paint_media_strip(
     media: &crate::platform::media::NowPlaying,
     artwork: Option<&TextureHandle>,
     popup: bool,
-) -> Option<crate::platform::media::Action> {
+) -> Option<MediaStripAction> {
     use crate::platform::media::Action;
     let layout = if popup {
         MediaLayout::with_artwork(rect.shrink2(vec2(6., 4.)), 48.)?
@@ -1313,8 +1569,39 @@ fn paint_media_strip(
         fitted(painter, r, title, 13.0, palette.text);
     }
     if let Some(r) = layout.artist {
-        fitted(painter, r, artist, 10.5, palette.muted);
+        if popup {
+            fitted(painter, r, artist, 10.5, palette.muted);
+        } else {
+            let font = FontId::proportional(10.5);
+            let attribution = crate::platform::media::fit_artist_source(
+                &media.artist, &media.source_name,
+                |label| label.chars().count() <= MAX_LABEL_CHARS
+                    && painter.layout_no_wrap(label.to_owned(), font.clone(), palette.muted).size().x <= r.width(),
+            );
+            fitted(painter, r, &attribution, 10.5, palette.muted);
+        }
     }
+
+    // The artwork, title and artist/source line form one precise open-app
+    // area inside the player's child UI, excluding all playback controls.
+    // The popup keeps its previous behavior; the dock's right-click is
+    // handled by DockApp and must never activate the media application.
+    let open_source = !popup && layout.open_area().is_some_and(|area| {
+        let enabled = !media.source_id.is_empty();
+        let response = child.interact(
+            area,
+            Id::new("dock-media-open-source"),
+            if enabled { Sense::click() } else { Sense::hover() },
+        );
+        response.widget_info(|| {
+            WidgetInfo::labeled(WidgetType::Button, enabled, "Open media application")
+        });
+        let clicked = enabled && response.clicked();
+        if enabled {
+            response.on_hover_cursor(CursorIcon::PointingHand);
+        }
+        clicked
+    });
 
     let previous = layout.previous.is_some_and(|r| {
         transport_button(
@@ -1357,12 +1644,14 @@ fn paint_media_strip(
             "Next track",
         )
     });
-    if previous {
-        Some(Action::Previous)
+    if open_source {
+        Some(MediaStripAction::OpenSource)
+    } else if previous {
+        Some(MediaStripAction::Transport(Action::Previous))
     } else if play_pause {
-        Some(toggle)
+        Some(MediaStripAction::Transport(toggle))
     } else if next {
-        Some(Action::Next)
+        Some(MediaStripAction::Transport(Action::Next))
     } else {
         None
     }
@@ -1375,32 +1664,60 @@ struct QuickLayout {
     w: f32,
     y: f32,
     stacked: bool,
+    airplane: bool,
+    night: bool,
+    display: bool,
+    sound: bool,
 }
 impl QuickLayout {
     const PAD: f32 = 12.;
     const GAP: f32 = 8.;
-    const STACKED_EXTRA: f32 = 112.;
+    #[cfg(test)]
     fn height_for_width(width: f32) -> f32 {
-        QUICK_HEIGHT
-            + if width < 330. {
-                Self::STACKED_EXTRA
-            } else {
-                0.
-            }
+        Self::with_settings(
+            Rect::from_min_size(Pos2::ZERO, vec2(width, QUICK_HEIGHT)),
+            &Settings::default(),
+        )
+        .height()
     }
+    #[cfg(test)]
     fn new(rect: Rect) -> Self {
+        Self::with_settings(rect, &Settings::default())
+    }
+    fn with_settings(rect: Rect, settings: &Settings) -> Self {
         Self {
             x: rect.left() + Self::PAD,
             w: (rect.width() - 2. * Self::PAD).max(1.),
             y: rect.top(),
             stacked: rect.width() < 330.,
+            airplane: settings.cc_airplane,
+            night: settings.cc_night_light,
+            display: settings.cc_display,
+            sound: settings.cc_sound,
         }
+    }
+    fn quick_actions(&self) -> usize {
+        self.airplane as usize + self.night as usize
+    }
+    fn slider_top(&self) -> f32 {
+        154. + if self.stacked {
+            self.quick_actions() as f32 * 56.
+        } else {
+            0.
+        }
+    }
+    fn height(&self) -> f32 {
+        self.slider_top() + 70. * (self.display as usize + self.sound as usize) as f32 + 4.
     }
     fn header(&self) -> Rect {
         Rect::from_min_size(pos2(self.x, self.y + 10.), vec2(self.w, 24.))
     }
     fn tile_rect(&self, col: usize, row: usize) -> Rect {
-        let left_w = (self.w - Self::GAP) * 0.55;
+        let left_w = if self.quick_actions() == 0 {
+            self.w
+        } else {
+            (self.w - Self::GAP) * 0.55
+        };
         let (x, w, top, height, step) = match (self.stacked, row) {
             (true, 0) => (self.x, self.w, 42., 52., 52.),
             (true, _) => (self.x, self.w, 154., 48., 56.),
@@ -1416,13 +1733,8 @@ impl QuickLayout {
         Rect::from_min_size(pos2(x, self.y + top + col as f32 * step), vec2(w, height))
     }
     fn slider_card(&self, row: usize) -> Rect {
-        let top = 154.
-            + row as f32 * 70.
-            + if self.stacked {
-                Self::STACKED_EXTRA
-            } else {
-                0.
-            };
+        let slot = if row == 1 && !self.display { 0 } else { row };
+        let top = self.slider_top() + slot as f32 * 70.;
         Rect::from_min_size(pos2(self.x, self.y + top), vec2(self.w, 62.))
     }
     fn slider_rect(&self, row: usize) -> Rect {
@@ -1441,7 +1753,7 @@ impl QuickLayout {
         Rect::from_center_size(pos2(card.right() - 21., card.top() + 42.5), vec2(27., 27.))
     }
     fn media_rect(&self, bounds: Rect) -> Rect {
-        let top = bounds.top() + Self::height_for_width(bounds.width()) - 4.;
+        let top = bounds.top() + self.height() - 4.;
         Rect::from_min_size(pos2(self.x, top), vec2(self.w, QUICK_MEDIA_HEIGHT - 8.))
     }
 }
@@ -1492,6 +1804,16 @@ pub fn quick(ui: &mut Ui, rect: Rect, state: State<'_>, out: &mut Vec<Command>) 
     let _ = quick_with_media(ui, rect, state, false, false, None, None, out);
 }
 
+pub(crate) fn quick_panel_height(width: f32, settings: &Settings, show_media: bool) -> f32 {
+    QuickLayout::with_settings(
+        Rect::from_min_size(Pos2::ZERO, vec2(width, QUICK_HEIGHT)),
+        settings,
+    )
+    .height()
+        + if show_media { QUICK_MEDIA_HEIGHT } else { 0.0 }
+}
+
+#[cfg(test)]
 pub fn quick_with_media(
     ui: &mut Ui,
     rect: Rect,
@@ -1502,8 +1824,31 @@ pub fn quick_with_media(
     artwork: Option<&TextureHandle>,
     out: &mut Vec<Command>,
 ) -> Option<crate::platform::media::Action> {
-    let media_h = if show_media { QUICK_MEDIA_HEIGHT } else { 0. };
-    let height = QuickLayout::height_for_width(rect.width()) + media_h;
+    quick_with_preferences(
+        ui,
+        rect,
+        state,
+        &Settings::default(),
+        native_glass,
+        show_media,
+        media,
+        artwork,
+        out,
+    )
+}
+
+pub(crate) fn quick_with_preferences(
+    ui: &mut Ui,
+    rect: Rect,
+    state: State<'_>,
+    preferences: &Settings,
+    native_glass: bool,
+    show_media: bool,
+    media: Option<&crate::platform::media::NowPlaying>,
+    artwork: Option<&TextureHandle>,
+    out: &mut Vec<Command>,
+) -> Option<crate::platform::media::Action> {
+    let height = quick_panel_height(rect.width(), preferences, show_media);
     let light = state.light;
     let mut p = quick_palette(light);
     if native_glass {
@@ -1516,14 +1861,17 @@ pub fn quick_with_media(
     }
     paint_quick_shell(ui.painter(), rect, p);
     let mut render = |ui: &mut Ui, bounds: Rect| {
-        let l = QuickLayout::new(bounds);
+        let l = QuickLayout::with_settings(bounds, preferences);
         quick_content(ui, &l, &state, out);
         if !show_media {
             return None;
         }
         let card = l.media_rect(bounds);
         if let Some(media) = media {
-            paint_media_strip(ui, card, light, media, artwork, true)
+            match paint_media_strip(ui, card, light, media, artwork, true) {
+                Some(MediaStripAction::Transport(action)) => Some(action),
+                _ => None,
+            }
         } else {
             use crate::platform::media::Action;
             quick_module(ui.painter(), card, p);
@@ -1569,7 +1917,7 @@ pub fn quick_with_media(
         .auto_shrink([false, false])
         .show(&mut body, |ui| {
             let width = ui.available_width();
-            let height = QuickLayout::height_for_width(width) + media_h;
+            let height = quick_panel_height(width, preferences, show_media);
             let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             let mut child = sub_ui(ui, r);
             render(&mut child, r)
@@ -1609,8 +1957,9 @@ fn quick_content(ui: &mut Ui, l: &QuickLayout, state: &State<'_>, out: &mut Vec<
         "quick-settings",
         Icon::Gear,
         true,
-        "CleanDock Settings",
+        "Control Center settings",
     ) {
+        open_settings_link(ui.ctx(), SettingsTab::ControlCenter, ());
         out.push(Command::Settings);
     }
     quick_tiles(ui, p, l, state, out);
@@ -1749,7 +2098,10 @@ fn quick_tiles(
             uri::NIGHT_LIGHT,
         ),
     ] {
-        let rect = l.tile_rect(col, 1);
+        if (col == 0 && !l.airplane) || (col == 1 && !l.night) {
+            continue;
+        }
+        let rect = l.tile_rect(if col == 1 && !l.airplane { 0 } else { col }, 1);
         quick_module(ui.painter(), rect, p);
         let pending = state.native_switches.pending;
         let subtitle = if pending == Some(which) {
@@ -1933,6 +2285,9 @@ fn quick_sliders(
             "Choose audio output",
         ),
     ] {
+        if (row == 0 && !l.display) || (row == 1 && !l.sound) {
+            continue;
+        }
         let card = l.slider_card(row);
         quick_module(ui.painter(), card, p);
         let title_rect = Rect::from_min_max(
@@ -2006,8 +2361,12 @@ fn quick_sliders(
 // CleanDock settings
 // ---------------------------------------------------------------------------
 
-fn required_artwork() -> [(&'static str, &'static [u8]); 10] {
+fn required_artwork() -> [(&'static str, &'static [u8]); 14] {
     [
+        (
+            "Application",
+            include_bytes!(concat!(env!("OUT_DIR"), "/cleandock.ico")).as_slice(),
+        ),
         (
             "Start",
             include_bytes!(concat!(env!("OUT_DIR"), "/cleandock-startmenu.ico")).as_slice(),
@@ -2015,16 +2374,28 @@ fn required_artwork() -> [(&'static str, &'static [u8]); 10] {
         ("Settings light", settings_app_artwork(true).1),
         ("Settings dark", settings_app_artwork(false).1),
         (
-            SettingsTab::System.label(),
+            "General light",
             tab_artwork(SettingsTab::System, Palette::new(true)).1,
         ),
         (
-            SettingsTab::Updates.label(),
+            "General dark",
+            tab_artwork(SettingsTab::System, Palette::new(false)).1,
+        ),
+        (
+            "Updates light",
             tab_artwork(SettingsTab::Updates, Palette::new(true)).1,
         ),
         (
-            SettingsTab::About.label(),
+            "Updates dark",
+            tab_artwork(SettingsTab::Updates, Palette::new(false)).1,
+        ),
+        (
+            "About light",
             tab_artwork(SettingsTab::About, Palette::new(true)).1,
+        ),
+        (
+            "About dark",
+            tab_artwork(SettingsTab::About, Palette::new(false)).1,
         ),
         (
             "Check light",
@@ -2109,19 +2480,70 @@ fn paint_themed_settings_icon(painter: &Painter, rect: Rect, p: Palette, desktop
 // One artwork binding for both the sidebar and the category landing page.
 fn tab_artwork(tab: SettingsTab, p: Palette) -> (&'static str, &'static [u8]) {
     match tab {
-        SettingsTab::System => (
-            "general-artwork",
-            include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Icon.ico")),
-        ),
+        SettingsTab::System => {
+            if quick_light(p) {
+                (
+                    "general-artwork-light",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Light.ico")),
+                )
+            } else {
+                (
+                    "general-artwork-dark",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Dark.ico")),
+                )
+            }
+        }
         SettingsTab::Appearance => themed_settings_icon(p, true),
-        SettingsTab::Updates => (
-            "updates-artwork",
-            include_bytes!(concat!(env!("OUT_DIR"), "/SettingsSoftware-Icon.ico")),
-        ),
-        SettingsTab::About => (
-            "about-artwork",
-            include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")),
-        ),
+        SettingsTab::Updates => {
+            if quick_light(p) {
+                (
+                    "updates-artwork-light",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsSoftware-Light.ico")),
+                )
+            } else {
+                (
+                    "updates-artwork-dark",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsSoftware-Icon.ico")),
+                )
+            }
+        }
+        SettingsTab::About => {
+            if quick_light(p) {
+                (
+                    "about-artwork-light",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Light.ico")),
+                )
+            } else {
+                (
+                    "about-artwork-dark",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")),
+                )
+            }
+        }
+        SettingsTab::ControlCenter => ("control-center-glyph", &[]),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn general_artwork_follows_theme_in_both_settings_layouts() {
+    for modern in [false, true] {
+        let (light_key, light_bytes) =
+            tab_artwork(SettingsTab::System, Palette::for_settings(true, modern));
+        let (dark_key, dark_bytes) =
+            tab_artwork(SettingsTab::System, Palette::for_settings(false, modern));
+        assert_ne!(
+            light_key, dark_key,
+            "Each theme needs its own texture cache"
+        );
+        assert_eq!(
+            light_bytes,
+            include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Light.ico")).as_slice()
+        );
+        assert_eq!(
+            dark_bytes,
+            include_bytes!(concat!(env!("OUT_DIR"), "/SettingsGeneral-Dark.ico")).as_slice()
+        );
     }
 }
 
@@ -2324,6 +2746,7 @@ struct DisplayInfo {
     width: i32,
     height: i32,
     scale: u32,
+    refresh_hz: u32,
     primary: bool,
 }
 
@@ -2336,10 +2759,33 @@ pub(crate) fn set_display_info(ctx: &Context, monitors: &[crate::platform::monit
             width: m.full.right - m.full.left,
             height: m.full.bottom - m.full.top,
             scale: (m.scale() * 100.0).round() as u32,
+            refresh_hz: m.refresh_hz,
             primary: m.primary,
         })
         .collect();
     ctx.data_mut(|d| d.insert_temp(Id::new("cleandock-display-info"), displays));
+}
+/// Eframe submits related viewports together. Use the slowest active dock
+/// display so the shared animation loop cannot run faster than one of them.
+fn display_frame_ceiling(displays: &[DisplayInfo], settings: &Settings) -> u32 {
+    let normalize = |hz: u32| {
+        if hz > 1 {
+            hz.min(crate::settings::MAX_REFRESH_HZ)
+        } else {
+            crate::settings::UNKNOWN_REFRESH_HZ
+        }
+    };
+    let primary = displays
+        .get(settings.monitor)
+        .map_or(crate::settings::UNKNOWN_REFRESH_HZ, |d| {
+            normalize(d.refresh_hz)
+        });
+    displays
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != settings.monitor)
+        .take(usize::from(settings.dock_display_count.saturating_sub(1)))
+        .fold(primary, |limit, (_, d)| limit.min(normalize(d.refresh_hz)))
 }
 fn display_info(ctx: &Context) -> Vec<DisplayInfo> {
     ctx.data_mut(|d| {
@@ -2891,6 +3337,46 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
 
 /// A compact settings group. The old embedded settings view can use the
 /// same groups at its narrower width without maintaining duplicate controls.
+fn control_center_settings(ui: &mut Ui, p: Palette, next: &mut Settings) {
+    ui.label(
+        RichText::new(SettingsTab::ControlCenter.label())
+            .size(26.0)
+            .strong()
+            .color(p.text),
+    );
+    msg(
+        ui,
+        p,
+        "Wi-Fi and Bluetooth remain available. Choose the other controls shown in the panel.",
+    );
+    settings_card(ui, p, "Quick controls", |ui| {
+        resettable_switch(ui, p, &mut next.cc_airplane, true, "Airplane mode");
+        resettable_switch(ui, p, &mut next.cc_night_light, true, "Night light");
+        resettable_switch(ui, p, &mut next.cc_display, true, "Display brightness");
+        resettable_switch(ui, p, &mut next.cc_sound, true, "Sound and audio output");
+    });
+    settings_card(ui, p, "Media", |ui| {
+        resettable_detail_switch(
+            ui,
+            p,
+            &mut next.cc_always_media,
+            false,
+            "Always show media controls",
+            "When off, media still appears here whenever it isn't displayed in the dock.",
+            None,
+        );
+    });
+    settings_card(ui, p, "Appearance", |ui| {
+        resettable_switch(
+            ui,
+            p,
+            &mut next.control_center_blur,
+            true,
+            "Frosted glass for Control Center and notifications",
+        );
+    });
+}
+
 fn settings_card(ui: &mut Ui, p: Palette, title: &str, body: impl FnOnce(&mut Ui)) {
     if !title.is_empty() {
         ui.label(RichText::new(title).size(17.0).strong().color(p.text));
@@ -3353,6 +3839,15 @@ fn settings_search_route(tab: SettingsTab, query: &str) -> bool {
 
 fn route_settings_search(ctx: &Context, tab: SettingsTab, query: &str) {
     ctx.data_mut(|d| {
+        let query_lower = query.to_ascii_lowercase();
+        d.insert_temp(
+            Id::new("dock-icons-topbar"),
+            tab == SettingsTab::Appearance
+                && ["topbar", "top bar", "menu bar", "battery percentage"]
+                    .iter()
+                    .any(|q| query_lower.contains(*q)),
+        );
+
         d.insert_temp(
             Id::new(SettingsTab::System.id()),
             if tab == SettingsTab::System {
@@ -3672,6 +4167,7 @@ pub(crate) fn settings_window(
                                 SettingsTab::Appearance => Icon::Sliders,
                                 SettingsTab::Updates => Icon::Refresh,
                                 SettingsTab::About => Icon::Gear,
+                                SettingsTab::ControlCenter => Icon::Sliders,
                             };
                             let center = pos2(rect.left() + 19.0, rect.center().y);
                             let icon_color = match t {
@@ -3793,6 +4289,7 @@ pub(crate) fn settings_window(
                         SettingsTab::About => about_tab(ui, p, &next, out),
                         SettingsTab::Appearance => appearance_tab(ui, p, &mut next, monitors, out),
                         SettingsTab::Updates => updates_ui(ui, p, &mut next, update, out),
+                        SettingsTab::ControlCenter => control_center_settings(ui, p, &mut next),
                     }
                 });
         });
@@ -3887,6 +4384,7 @@ pub fn preferences(
                 SettingsTab::About => about_tab(ui, p, &next, out),
                 SettingsTab::Appearance => appearance_tab(ui, p, &mut next, monitors, out),
                 SettingsTab::Updates => updates_ui(ui, p, &mut next, update, out),
+                SettingsTab::ControlCenter => control_center_settings(ui, p, &mut next),
             }
         });
     if next != *settings {
@@ -5140,6 +5638,22 @@ fn launcher_recent(
     ui.add_space(5.0);
 }
 
+fn app_source_class(path: &Path) -> u8 {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        0
+    } else if path
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .starts_with("shell:appsfolder")
+    {
+        1
+    } else {
+        2
+    }
+}
 #[allow(clippy::too_many_arguments)]
 fn launcher_apps_section(
     ui: &mut Ui,
@@ -5171,13 +5685,31 @@ fn launcher_apps_section(
     if v.matching.is_empty() && !loading && !v.settings_match {
         msg(ui, p, "No matching applications.");
     }
+    let pinned_keys: std::collections::HashSet<_> = settings
+        .pinned
+        .iter()
+        .map(|pin| key_of(&pin.path))
+        .collect();
+    let mut previous_class = None;
     for e in v.matching {
-        let pinned = settings
-            .pinned
-            .iter()
-            .any(|pin| key_of(&pin.path) == key_of(&e.target));
+        let pinned = pinned_keys.contains(&key_of(&e.target));
         if query_empty && pinned {
             continue;
+        }
+        if query_empty && settings.launcher_group_sources {
+            let class = app_source_class(&e.target);
+            if previous_class != Some(class) {
+                launcher_heading(
+                    ui,
+                    p,
+                    match class {
+                        0 => "Desktop apps",
+                        1 => "Packaged apps",
+                        _ => "Other shortcuts",
+                    },
+                );
+                previous_class = Some(class);
+            }
         }
         launcher_row(
             ui,
@@ -5318,7 +5850,64 @@ pub fn launcher(
         });
     }
 
-    let matching = rank_apps(apps, &query);
+    let mut matching = rank_apps(apps, &query);
+    if !query.is_empty() {
+        // Aliases are explicit user-provided labels, never commands or paths.
+        let aliases: HashMap<_, _> = settings
+            .app_rules
+            .iter()
+            .filter(|r| !r.launch_alias.is_empty())
+            .map(|r| (key_of(&r.app), r.launch_alias.as_str()))
+            .collect();
+        if !aliases.is_empty() {
+            for app in apps {
+                if aliases
+                    .get(&key_of(&app.target))
+                    .is_some_and(|alias| crate::search_ranking::app_rank(alias, &query).is_some())
+                    && !matching.contains(&app)
+                {
+                    matching.push(app);
+                }
+            }
+        }
+    }
+    let excluded: std::collections::HashSet<_> = settings
+        .app_rules
+        .iter()
+        .filter(|r| r.hide_from_launcher)
+        .map(|r| key_of(&r.app))
+        .collect();
+    if !excluded.is_empty() {
+        matching.retain(|entry| !excluded.contains(&key_of(&entry.target)));
+    }
+    if settings.launcher_recent_first && query.is_empty() {
+        let recent: HashMap<_, _> = settings
+            .recent_apps
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (key_of(&p.path), i))
+            .collect();
+        matching.sort_by_key(|app| {
+            recent
+                .get(&key_of(&app.target))
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+    } else if settings.show_frequent_apps && query.is_empty() {
+        matching.sort_by_key(|app| {
+            std::cmp::Reverse(
+                input
+                    .frequent
+                    .get(&key_of(&app.target))
+                    .copied()
+                    .unwrap_or(0),
+            )
+        });
+    }
+
+    if settings.launcher_group_sources && query.is_empty() {
+        matching.sort_by_cached_key(|app| app_source_class(&app.target));
+    }
     let view = LauncherView {
         query: &query,
         kind: input.search_kind,
@@ -5356,6 +5945,61 @@ pub fn launcher(
             ] {
                 if label.to_lowercase().contains(&lower) && ui.button(label).clicked() {
                     out.push(cmd);
+                }
+            }
+        }
+        if !query.is_empty() && settings.launcher_settings_search && show_apps {
+            let q = query.to_lowercase();
+            let topbar = ["topbar", "top bar", "menu bar", "battery percentage"]
+                .iter()
+                .any(|name| q.contains(*name));
+            if topbar && ui.button("Settings · TopBar").clicked() {
+                open_settings_link(ui.ctx(), SettingsTab::Appearance, DesktopPage::Topbar);
+                out.push(Command::Settings);
+            }
+            if q.len() >= 2
+                && catalog::matches(SettingsTab::ControlCenter, &q)
+                && ui.button("Settings · Control Center").clicked()
+            {
+                open_settings_link(ui.ctx(), SettingsTab::ControlCenter, ());
+                out.push(Command::Settings);
+            }
+            for entry in catalog::DESKTOP {
+                if q.len() >= 2
+                    && (entry.label.to_lowercase().contains(&q)
+                        || entry.keywords.contains(q.as_str()))
+                {
+                    if ui.button(format!("Settings · {}", entry.label)).clicked() {
+                        open_settings_link(ui.ctx(), SettingsTab::Appearance, entry.page);
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(Id::new("dock-icons-topbar"), false));
+                        out.push(Command::Settings);
+                    }
+                }
+            }
+            for entry in catalog::GENERAL {
+                if q.len() >= 2
+                    && (entry.label.to_lowercase().contains(&q)
+                        || entry.keywords.contains(q.as_str()))
+                {
+                    if ui.button(format!("Settings · {}", entry.label)).clicked() {
+                        open_settings_link(ui.ctx(), SettingsTab::System, entry.page);
+                        out.push(Command::Settings);
+                    }
+                }
+            }
+        }
+        if !query.is_empty() && settings.launcher_windows_settings_search && show_apps {
+            let q = query.to_lowercase();
+            for (label, uri) in [
+                ("Windows display settings", uri::DISPLAY),
+                ("Windows sound settings", uri::SOUND),
+                ("Windows taskbar settings", uri::TASKBAR),
+                ("Windows accessibility settings", uri::ACCESSIBILITY),
+                ("Windows settings", uri::SETTINGS),
+            ] {
+                if q.len() >= 2 && label.to_lowercase().contains(&q) && ui.button(label).clicked() {
+                    out.push(Command::Uri(uri));
                 }
             }
         }
@@ -6437,13 +7081,14 @@ mod tests {
             title: "A very long song title ".repeat(20),
             artist: "Artist".into(),
             source_name: "Spotify".into(),
+            source_id: "Spotify.exe".into(),
             can_previous: true,
             can_play_pause: true,
             can_next: false,
             ..Default::default()
         };
         let mut actions = Vec::new();
-        let draw = |events, media: &NowPlaying, actions: &mut Vec<Action>| {
+        let draw = |events, media: &NowPlaying, actions: &mut Vec<MediaStripAction>| {
             let _ = ctx.run(
                 RawInput {
                     screen_rect: Some(rect.expand(10.)),
@@ -6463,6 +7108,25 @@ mod tests {
         };
         draw(vec![], &media, &mut actions);
         assert!(actions.is_empty());
+        let cover = layout.artwork.unwrap().center();
+        let title = layout.title.unwrap().center();
+        let artist = layout.artist.unwrap().center();
+        let open = layout.open_area().unwrap();
+        assert!(open.contains(cover) && open.contains(title) && open.contains(artist));
+        for position in [cover, title, artist, open.center()] {
+            click(position, |events| draw(events, &media, &mut actions));
+            assert_eq!(actions, [MediaStripAction::OpenSource]);
+            actions.clear();
+            let right = |pressed| Event::PointerButton {
+                pos: position,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            draw(vec![Event::PointerMoved(position), right(true)], &media, &mut actions);
+            draw(vec![right(false)], &media, &mut actions);
+            assert!(actions.is_empty(), "right-click must only move the dock player");
+        }
         click(layout.previous.unwrap().center(), |events| {
             draw(events, &media, &mut actions)
         });
@@ -6472,7 +7136,10 @@ mod tests {
         click(layout.next.unwrap().center(), |events| {
             draw(events, &media, &mut actions)
         });
-        assert_eq!(actions, [Action::Previous, Action::Play]);
+        assert_eq!(actions, [
+            MediaStripAction::Transport(Action::Previous),
+            MediaStripAction::Transport(Action::Play),
+        ]);
         media.playing = true;
         media.can_next = true;
         actions.clear();
@@ -6484,16 +7151,33 @@ mod tests {
         click(layout.next.unwrap().center(), |events| {
             draw(events, &media, &mut actions)
         });
-        assert_eq!(actions, [Action::Pause, Action::Next]);
+        assert_eq!(actions, [
+            MediaStripAction::Transport(Action::Pause),
+            MediaStripAction::Transport(Action::Next),
+        ]);
+        actions.clear();
+        media.source_id.clear();
+        draw(vec![], &media, &mut actions);
+        click(cover, |events| draw(events, &media, &mut actions));
+        assert!(actions.is_empty(), "unknown source must not emit an open action");
     }
 
     #[test]
     fn media_strip_compacts_without_overlap() {
         for height in [28.0, 48.0, 86.0] {
             for room in [52.0, 144.0, 268.0] {
-                let reserved = media_slot_width(room);
+                let reserved = media_slot_width(room, 115.0, height);
                 let rect = Rect::from_min_size(Pos2::ZERO, vec2(reserved - 8.0, height));
                 let layout = MediaLayout::new(rect).unwrap();
+                assert_eq!(media_strip_has_cover(rect), rect.width() >= 120.0);
+                if let Some(open) = layout.open_area() {
+                    assert!(rect.contains_rect(open));
+                    for control in [layout.previous, Some(layout.play_pause), layout.next]
+                        .into_iter().flatten()
+                    {
+                        assert!(!open.intersects(control), "media details must not intercept playback");
+                    }
+                }
                 let parts: Vec<Rect> = [
                     layout.artwork,
                     layout.title,
@@ -6513,8 +7197,77 @@ mod tests {
                 }
             }
         }
-        assert_eq!(media_slot_width(51.0), 0.0);
-        assert_eq!(media_slot_width(143.0), 52.0);
+        assert_eq!(media_slot_width(51.0, 100.0, 48.0), 0.0);
+        assert_eq!(media_slot_width(143.0, 100.0, 48.0), 52.0);
+    }
+
+    #[test]
+    fn adaptive_media_width_measures_metadata_and_respects_icon_budget() {
+        use crate::platform::media::NowPlaying;
+        let ctx = Context::default();
+        let mut short = MediaTextWidths::default();
+        let mut long = MediaTextWidths::default();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            short = measure_media_text(ctx, &NowPlaying {
+                title: "Hi".into(), artist: "A".into(), source_name: "Spotify".into(),
+                ..Default::default()
+            });
+            long = measure_media_text(ctx, &NowPlaying {
+                title: "This is a very long song title that needs additional room".into(),
+                artist: "A long artist name".into(), source_name: "Spotify".into(),
+                ..Default::default()
+            });
+        });
+        assert!(long.dock_title > short.dock_title && long.topbar > short.topbar);
+        let small = media_slot_width(1000.0, short.dock_title.max(short.dock_artist), 48.0);
+        let large = media_slot_width(1000.0, long.dock_title.max(long.dock_artist), 48.0);
+        assert!(large > small && large <= MEDIA_MAX_SLOT);
+
+        for room in (0..1000).step_by(3) {
+            for count in [0, 1, 4, 20, 100] {
+                let budget = media_room_for_icons(room as f32, 58.0, count);
+                for text in [0.0, 40.0, 160.0, 1000.0] {
+                    for height in [26.0, 48.0, 86.0] {
+                        let width = media_slot_width(budget, text, height);
+                        assert!(width >= 0.0 && width <= budget && width <= MEDIA_MAX_SLOT);
+                        if room as f32 >= count as f32 * 58.0 + 52.0 {
+                            assert!(width + count as f32 * 58.0 <= room as f32);
+                        }
+                        if width > 0.0 {
+                            let rect = Rect::from_min_size(Pos2::ZERO, vec2(width - MEDIA_GAP, height));
+                            let layout = MediaLayout::new(rect).unwrap();
+                            if let Some(open) = layout.open_area() {
+                                assert!(rect.contains_rect(open));
+                                for control in [layout.previous, Some(layout.play_pause), layout.next]
+                                    .into_iter().flatten()
+                                {
+                                    assert!(!open.intersects(control));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn custom_quick_controls_compact_without_overlapping() {
+        for w in [280.0, 366.0] {
+            let settings = Settings {
+                cc_airplane: false,
+                cc_night_light: false,
+                cc_display: false,
+                ..Settings::default()
+            };
+            let l = QuickLayout::with_settings(
+                Rect::from_min_size(Pos2::ZERO, vec2(w, 500.0)),
+                &settings,
+            );
+            assert!(l.height() < QuickLayout::height_for_width(w));
+            assert!(l.slider_card(1).top() > l.tile_rect(1, 0).bottom());
+            assert!(l.slider_card(1).bottom() < l.height());
+        }
     }
 
     #[test]
@@ -7639,6 +8392,10 @@ pub fn folder_stack(
     error: Option<&str>,
     list: bool,
     fan: bool,
+    columns: u8,
+    show_icons: bool,
+    icons: &HashMap<String, TextureHandle>,
+    animation_interval: std::time::Duration,
     progress: f32,
     out: &mut Vec<Command>,
 ) {
@@ -7682,8 +8439,12 @@ pub fn folder_stack(
             );
         }
         if progress < 1.0 {
-            ui.ctx().request_repaint();
+            ui.ctx().request_repaint_after(animation_interval);
         }
+        let columns = f32::from(columns.clamp(2, 5));
+        let grid_width = ((ui.available_width() - (columns - 1.0) * ui.spacing().item_spacing.x)
+            / columns)
+            .max(1.0);
         let draw_entries = |ui: &mut Ui| {
             for (index, entry) in entries.iter().enumerate() {
                 let reveal = (progress * 1.35 - (index.min(12) as f32 * 0.025)).clamp(0.0, 1.0);
@@ -7695,6 +8456,19 @@ pub fn folder_stack(
                 } else {
                     format!("{prefix}\n{name}")
                 };
+                // Shell's existing icon-only worker is shared with the dock. Never
+                // extract more than 24 stack icons per opening; no content capture.
+                let icon = if show_icons && destination_title.is_none() && index < 24 {
+                    let key = key_of(&entry.path);
+                    icons.get(&key).map(|texture| texture.id())
+                } else {
+                    None
+                };
+                let button = if let Some(id) = icon {
+                    Button::image_and_text(Image::new((id, vec2(20.0, 20.0))), label)
+                } else {
+                    Button::new(label)
+                };
                 let clicked = if fan {
                     // Staggered stack cards create a fan while preserving
                     // non-overlapping, keyboard-reachable targets.
@@ -7702,7 +8476,7 @@ pub fn folder_stack(
                         let indent = (index.min(6) as f32 * 5.0).min(ui.available_width() * 0.13);
                         ui.add_space(indent);
                         ui.add_enabled_ui(reveal >= 0.8, |ui| {
-                            ui.add_sized([ui.available_width().max(1.0), 40.0], Button::new(label))
+                            ui.add_sized([ui.available_width().max(1.0), 40.0], button)
                                 .on_hover_text(&entry.name)
                                 .clicked()
                         })
@@ -7713,10 +8487,10 @@ pub fn folder_stack(
                     let button_size = if list {
                         [ui.available_width().max(1.0), 34.0]
                     } else {
-                        [112.0_f32.min(ui.available_width().max(1.0)), 60.0]
+                        [grid_width.min(ui.available_width().max(1.0)), 60.0]
                     };
                     ui.add_enabled_ui(reveal >= 0.8, |ui| {
-                        ui.add_sized(button_size, Button::new(label))
+                        ui.add_sized(button_size, button)
                             .on_hover_text(&entry.name)
                             .clicked()
                     })
@@ -7762,7 +8536,7 @@ pub(crate) fn notification_height(
     (content + 118.0 + if quiet { 28.0 } else { 0.0 }).clamp(270.0, DETAIL_HEIGHT)
 }
 
-fn notification_bell(painter: &Painter, center: Pos2, color: Color32, scale: f32) {
+pub(crate) fn notification_bell(painter: &Painter, center: Pos2, color: Color32, scale: f32) {
     let point = |x: f32, y: f32| center + vec2(x, y) * scale;
     let stroke = Stroke::new(1.7 * scale, color);
     painter.add(Shape::line(

@@ -1,7 +1,8 @@
 //! Reversible replacement using the Windows AppBar API and optional window visibility guard.
 //! Never kill Explorer or rewrite its private Taskband/registry data.
+use crate::protected_storage as storage;
 use anyhow::{ensure, Context, Result};
-use std::{fs, io::Write, os::windows::process::CommandExt, process::Child, sync::Mutex};
+use std::{fs, os::windows::process::CommandExt, process::Child, sync::Mutex};
 use windows::{
     core::w,
     Win32::{
@@ -44,6 +45,10 @@ fn get_state() -> Result<u32> {
 
 fn set_state(s: u32) -> Result<()> {
     let mut a = abd()?;
+    ensure!(
+        super::taskbar_visibility::verified_shell_taskbar(a.hWnd)?,
+        "Native Windows taskbar identity could not be confirmed"
+    );
     a.lParam = LPARAM(s as isize);
     unsafe {
         SHAppBarMessage(ABM_SETSTATE, &mut a);
@@ -104,7 +109,7 @@ pub fn watch_parent(pid: u32) {
 }
 
 pub fn hide() -> Result<()> {
-    if flag().exists() {
+    if fs::symlink_metadata(flag()).is_ok() {
         recover()?;
     }
     let orig = get_state()?;
@@ -112,21 +117,9 @@ pub fn hide() -> Result<()> {
         orig & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP) == 0,
         "Unexpected Windows taskbar state; replacement was not enabled"
     );
-    fs::create_dir_all(crate::settings::dir())?;
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(flag())
-        .context("write recovery journal")?;
-    if let Err(e) = (|| -> std::io::Result<()> {
-        write!(f, "{orig}")?;
-        f.sync_all()
-    })() {
-        drop(f);
-        let _ = fs::remove_file(flag());
-        return Err(e.into());
-    }
-    drop(f);
+    // Persist the exact original state before changing any Windows preference.
+    storage::write_new(&flag(), orig.to_string().as_bytes())
+        .context("write protected recovery journal")?;
     if let Err(e) = start_watcher()
         .and_then(|_| set_state(orig | ABS_AUTOHIDE))
         .and_then(|_| {
@@ -154,7 +147,7 @@ pub fn relinquish() -> Result<()> {
         "Taskbar is still auto-hidden"
     );
     super::taskbar_visibility::restore()?;
-    match fs::remove_file(flag()) {
+    match storage::remove_file(&flag()) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
@@ -171,7 +164,7 @@ pub fn restore() -> Result<()> {
     let window_result = super::taskbar_visibility::restore();
     native_result?;
     window_result?;
-    match fs::remove_file(flag()) {
+    match storage::remove_file(&flag()) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
@@ -179,7 +172,7 @@ pub fn restore() -> Result<()> {
 }
 
 fn restore_original_state() -> Result<()> {
-    let raw = match fs::read_to_string(flag()) {
+    let raw = match storage::read_text(&flag(), 64) {
         Ok(v) => v,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.into()),
@@ -207,7 +200,11 @@ fn restore_original_state() -> Result<()> {
 pub fn set_edge_suppression(enabled: bool) -> Result<()> {
     if enabled {
         let armed = (|| {
-            ensure!(flag().exists(), "Taskbar recovery is not armed");
+            let state: u32 = storage::read_text(&flag(), 64)?.trim().parse()?;
+            ensure!(
+                state & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP) == 0,
+                "Invalid taskbar recovery state"
+            );
             start_watcher()
         })();
         if let Err(e) = armed {
@@ -223,11 +220,11 @@ pub fn set_edge_suppression(enabled: bool) -> Result<()> {
 /// Preserve the pre-replacement preference journal rather than capturing the
 /// new shell's transient default as the user's original setting.
 pub fn resume_replacement() -> Result<()> {
-    if !flag().exists() {
+    if fs::symlink_metadata(flag()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
         return hide();
     }
     super::taskbar_visibility::restore()?;
-    let original: u32 = fs::read_to_string(flag())?
+    let original: u32 = storage::read_text(&flag(), 64)?
         .trim()
         .parse()
         .context("Invalid taskbar recovery journal")?;
@@ -256,7 +253,11 @@ pub fn recovery_pending() -> bool {
 }
 
 pub fn ensure_watcher() -> Result<()> {
-    ensure!(flag().exists(), "Taskbar recovery is not armed");
+    let state: u32 = storage::read_text(&flag(), 64)?.trim().parse()?;
+    ensure!(
+        state & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP) == 0,
+        "Invalid taskbar recovery state"
+    );
     start_watcher()
 }
 

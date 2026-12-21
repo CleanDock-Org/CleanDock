@@ -85,26 +85,17 @@ fn parse_marker(text: &str) -> Option<Marker> {
 }
 
 fn read_marker() -> Option<Marker> {
-    parse_marker(&fs::read_to_string(marker()).ok()?)
+    parse_marker(&crate::protected_storage::read_text(&marker(), 64 * 1024).ok()?)
 }
 
 /// Write via a sibling temp file and rename so a crash or power loss can never
 /// leave a truncated marker that reads as "enabled, task unknown".
 fn write_marker(task: &str, exe: &Path) -> io::Result<()> {
-    let path = marker();
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, format_marker(task, exe))?;
-    match fs::rename(&tmp, &path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+    crate::protected_storage::write_atomic(&marker(), format_marker(task, exe).as_bytes())
 }
 
 fn remove_marker() -> io::Result<()> {
-    match fs::remove_file(marker()) {
+    match crate::protected_storage::remove_file(&marker()) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
@@ -371,12 +362,20 @@ struct TempFile(PathBuf);
 
 impl Drop for TempFile {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = crate::protected_storage::remove_file(&self.0);
     }
 }
 
 fn is_startup_xml(name: &str) -> bool {
-    name.starts_with("startup-") && name.ends_with(".xml")
+    name.strip_prefix("startup-")
+        .and_then(|s| s.strip_suffix(".xml"))
+        .and_then(|s| s.split_once('-'))
+        .is_some_and(|(pid, nonce)| {
+            !pid.is_empty()
+                && pid.parse::<u32>().is_ok()
+                && !nonce.is_empty()
+                && nonce.parse::<u128>().is_ok()
+        })
 }
 
 /// Remove XML left behind by a registration that crashed mid-way. Recent
@@ -397,7 +396,7 @@ fn sweep_stale_xml(dir: &Path) {
             .and_then(|t| SystemTime::now().duration_since(t).ok())
             .is_some_and(|age| age > STALE_XML_AGE);
         if stale {
-            let _ = fs::remove_file(entry.path());
+            let _ = crate::protected_storage::remove_file(&entry.path());
         }
     }
 }
@@ -412,11 +411,10 @@ fn register() -> Result<()> {
     let exe = launch_target()?;
 
     let dir = crate::settings::dir();
-    fs::create_dir_all(&dir)?;
+    let _dir_guard = crate::protected_storage::directory(&dir, true)?;
     sweep_stale_xml(&dir);
 
     // The guard exists before the write so a partial file is still cleaned up.
-    use std::io::Write;
     let path = dir.join(format!(
         "startup-{}-{}.xml",
         std::process::id(),
@@ -424,14 +422,10 @@ fn register() -> Result<()> {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos()
     ));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
+    crate::protected_storage::write_new(&path, &encode_utf16_bom(&task_xml(&sid, &exe)))
+        .context("Could not write the protected startup task definition")?;
     let xml = TempFile(path);
-    file.write_all(&encode_utf16_bom(&task_xml(&sid, &exe)))
-        .context("Could not write the startup task definition")?;
-    drop(file);
+    let (_xml_guard, held_definition) = crate::protected_storage::open_read(&xml.0)?;
     let xml_path = xml.0.to_str().context("Invalid startup XML path")?;
 
     let existed = task_exists(&task)?;
@@ -440,6 +434,7 @@ fn register() -> Result<()> {
         "Task Scheduler rejected registration",
     )?;
 
+    drop(held_definition);
     // Record the task only after Windows accepted it. Remove the old Run
     // entry last; a failed migration must not silently disable startup, and a
     // failed removal is retried by the next `migrate`.
@@ -639,7 +634,8 @@ mod tests {
 
     #[test]
     fn only_our_temp_xml_files_are_swept() {
-        assert!(is_startup_xml("startup-1234.xml"));
+        assert!(is_startup_xml("startup-1234-5678.xml"));
+        assert!(!is_startup_xml("startup-1234.xml"));
         assert!(!is_startup_xml("startup-task.txt"));
         assert!(!is_startup_xml("settings.xml"));
     }

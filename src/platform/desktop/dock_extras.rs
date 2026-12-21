@@ -1,5 +1,5 @@
-//! Optional, read-only shell and filesystem metadata. Work is bounded and
-//! performed away from the renderer; no file content or notification audio.
+//! Optional shell and filesystem metadata, plus explicit folder-stack copies.
+//! Work is bounded and performed away from the renderer. No content indexing.
 use std::{
     io::Read,
     os::windows::fs::MetadataExt,
@@ -11,7 +11,7 @@ use windows::{
     core::PCWSTR,
     Win32::{
         Foundation::HWND,
-        UI::Shell::{SHEmptyRecycleBinW, SHQueryRecycleBinW, SHQUERYRBINFO},
+        UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO},
     },
 };
 
@@ -22,14 +22,16 @@ pub struct Entry {
     pub folder: bool,
 }
 pub enum Command {
-    Folder(PathBuf),
+    Folder(u64, PathBuf, u8),
+    CopyToFolder(PathBuf, PathBuf),
     Inspect(Vec<PathBuf>),
     Recent,
     Recycle(bool),
     AppRecent(u64, Option<String>, Option<crate::types::AppWindow>),
 }
 pub enum Update {
-    Folder(PathBuf, Result<Vec<Entry>, String>),
+    Folder(u64, PathBuf, Result<Vec<Entry>, String>),
+    Copied(PathBuf, Result<(), String>),
     Folders(Vec<PathBuf>),
     Recent(Vec<Entry>),
     Recycle(Option<u64>),
@@ -61,7 +63,7 @@ fn recent_folder(path: &Path) -> bool {
     file.read_exact(&mut header).is_ok() && recent_folder_header(&header)
 }
 
-fn entries(path: &std::path::Path, recent: bool) -> Result<Vec<Entry>, String> {
+fn entries(path: &std::path::Path, recent: bool, sort: u8) -> Result<Vec<Entry>, String> {
     let mut list = Vec::new();
     for entry in std::fs::read_dir(path)
         .map_err(|e| e.to_string())?
@@ -84,10 +86,16 @@ fn entries(path: &std::path::Path, recent: bool) -> Result<Vec<Entry>, String> {
         }
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-        let modified = if recent {
+        let modified = if recent || sort == 1 || sort == 2 {
             entry
                 .metadata()
-                .and_then(|m| m.modified())
+                .and_then(|m| {
+                    if !recent && sort == 2 {
+                        m.created()
+                    } else {
+                        m.modified()
+                    }
+                })
                 .unwrap_or(SystemTime::UNIX_EPOCH)
         } else {
             SystemTime::UNIX_EPOCH
@@ -97,7 +105,26 @@ fn entries(path: &std::path::Path, recent: bool) -> Result<Vec<Entry>, String> {
     if recent {
         list.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
     } else {
-        list.sort_by_key(|(e, _)| (!e.folder, e.name.to_lowercase()));
+        match sort {
+            1 | 2 => list.sort_by_cached_key(|(e, modified)| {
+                (
+                    !e.folder,
+                    std::cmp::Reverse(*modified),
+                    e.name.to_lowercase(),
+                )
+            }),
+            3 => list.sort_by_cached_key(|(e, _)| {
+                (
+                    !e.folder,
+                    e.path
+                        .extension()
+                        .map(|v| v.to_string_lossy().to_lowercase())
+                        .unwrap_or_default(),
+                    e.name.to_lowercase(),
+                )
+            }),
+            _ => list.sort_by_cached_key(|(e, _)| (!e.folder, e.name.to_lowercase())),
+        }
     }
     Ok(list
         .into_iter()
@@ -258,6 +285,33 @@ fn supported_recent_document(path: &Path) -> bool {
         })
 }
 
+/// Explicit drag-and-drop copies only regular files, never moves or overwrites.
+fn copy_to_folder(folder: &Path, source: &Path) -> Result<(), String> {
+    const MAX_BYTES: u64 = 512 * 1024 * 1024;
+    // Personal folders only: never write through folder stacks into Windows,
+    // Program Files, other profiles or AppData (including startup and recovery).
+    let home = dirs::home_dir().ok_or("Windows user profile is unavailable")?;
+    let _home_guard =
+        crate::protected_storage::directory(&home, false).map_err(|e| e.to_string())?;
+    let _folder_guard =
+        crate::protected_storage::directory(folder, false).map_err(|e| e.to_string())?;
+    let home = std::fs::canonicalize(home).map_err(|e| e.to_string())?;
+    let folder_canonical = std::fs::canonicalize(folder).map_err(|e| e.to_string())?;
+    let relative = folder_canonical
+        .strip_prefix(&home)
+        .map_err(|_| "Copies are restricted to personal folders in your Windows profile.")?;
+    if relative
+        .components()
+        .next()
+        .is_some_and(|c| c.as_os_str().eq_ignore_ascii_case("AppData"))
+    {
+        return Err("Copying into application data or startup directories is blocked. Use Explorer if necessary.".into());
+    }
+    let name = source.file_name().ok_or("The dropped file has no name.")?;
+    crate::protected_storage::copy_new(source, &folder.join(name), MAX_BYTES)
+        .map_err(|e| format!("Copy not completed (existing files are never replaced): {e}"))
+}
+
 fn recycle_count() -> Option<u64> {
     let mut info = SHQUERYRBINFO::default();
     info.cbSize = std::mem::size_of::<SHQUERYRBINFO>() as u32;
@@ -265,10 +319,6 @@ fn recycle_count() -> Option<u64> {
         SHQueryRecycleBinW(PCWSTR::null(), &mut info).ok()?;
     }
     Some(info.i64NumItems.max(0) as u64)
-}
-/// Windows owns the confirmation dialog and actual deletion.
-pub fn empty_recycle(hwnd: HWND) -> bool {
-    unsafe { SHEmptyRecycleBinW(hwnd, PCWSTR::null(), 0).is_ok() }
 }
 pub fn spawn(ctx: eframe::egui::Context) -> (Sender<Command>, Receiver<Update>) {
     let (tx, rx) = mpsc::channel();
@@ -278,14 +328,21 @@ pub fn spawn(ctx: eframe::egui::Context) -> (Sender<Command>, Receiver<Update>) 
         loop {
             let message = rx.recv_timeout(Duration::from_secs(15));
             let update = match message {
-                Ok(Command::Folder(path)) => Update::Folder(path.clone(), entries(&path, false)),
+                Ok(Command::Folder(request, path, sort)) => {
+                    Update::Folder(request, path.clone(), entries(&path, false, sort))
+                }
+                Ok(Command::CopyToFolder(folder, source)) => {
+                    let result = copy_to_folder(&folder, &source);
+                    Update::Copied(folder, result)
+                }
                 Ok(Command::Inspect(paths)) => {
                     Update::Folders(paths.into_iter().take(256).filter(|p| p.is_dir()).collect())
                 }
                 Ok(Command::Recent) => Update::Recent(
                     std::env::var_os("APPDATA")
                         .and_then(|p| {
-                            entries(&PathBuf::from(p).join("Microsoft/Windows/Recent"), true).ok()
+                            entries(&PathBuf::from(p).join("Microsoft/Windows/Recent"), true, 0)
+                                .ok()
                         })
                         .unwrap_or_default(),
                 ),

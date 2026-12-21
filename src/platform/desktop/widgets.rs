@@ -159,7 +159,8 @@ fn send_win_w() -> bool {
 
 // Opens Settings > Personalization > Taskbar, where the Widgets toggle lives.
 fn open_taskbar_settings() -> bool {
-    Command::new("explorer")
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    Command::new(std::path::PathBuf::from(root).join("explorer.exe"))
         .arg("ms-settings:taskbar")
         .spawn()
         .is_ok()

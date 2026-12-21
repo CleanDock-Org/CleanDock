@@ -207,6 +207,122 @@ fn read_state(item: &IUIAutomationElement) -> Result<bool> {
     }
 }
 
+// Airplane mode powers radios up or down, so its tile reacts more slowly than
+// an ordinary switch and can be briefly disabled, rebuilt or reverted.
+
+/// Longest wait for a busy tile to accept input, within the overall deadline.
+const AIRPLANE_READY: Duration = Duration::from_secs(2);
+/// Longest wait for Windows to finish switching the radios.
+const AIRPLANE_CONFIRM: Duration = Duration::from_secs(6);
+/// The new state must stay this long, so a change that bounces back is caught.
+const AIRPLANE_HOLD: Duration = Duration::from_millis(600);
+
+/// Tracks whether the requested state has been reached and has stayed.
+struct Settle {
+    want: bool,
+    since: Option<Instant>,
+    last: Option<bool>,
+}
+
+impl Settle {
+    fn new(want: bool) -> Self {
+        Self {
+            want,
+            since: None,
+            last: None,
+        }
+    }
+
+    /// `state` is `None` while the tile cannot be read.
+    fn observe(&mut self, now: Instant, state: Option<bool>) -> bool {
+        if state.is_some() {
+            self.last = state;
+        }
+        if state != Some(self.want) {
+            self.since = None;
+            return false;
+        }
+        now.duration_since(*self.since.get_or_insert(now)) >= AIRPLANE_HOLD
+    }
+}
+
+fn airplane_failure(want: bool, last: Option<bool>, rejected: Option<&str>) -> String {
+    let name = |on: bool| if on { "On" } else { "Off" };
+    match (last, rejected) {
+        (Some(on), Some(error)) if on != want => {
+            format!(
+                "Windows rejected the change; it is still {} ({error})",
+                name(on)
+            )
+        }
+        (Some(on), None) if on != want => format!(
+            "Windows kept it {}. Check for a physical wireless switch",
+            name(on)
+        ),
+        _ => "The change could not be confirmed. Check Quick Settings".into(),
+    }
+}
+
+/// Waits, without acting, until the airplane tile is enabled with a definite
+/// state. Returns the freshest element.
+fn airplane_ready(
+    automation: &IUIAutomation,
+    root: &IUIAutomationElement,
+    h: HWND,
+    pid: u32,
+    deadline: Instant,
+) -> Result<IUIAutomationElement> {
+    let until = deadline.min(Instant::now() + AIRPLANE_READY);
+    loop {
+        ensure!(still_foreground(h, pid), "Quick Settings changed");
+        if let Ok(Some(item)) = exact_element(automation, root, Switch::Airplane.id(), pid) {
+            let enabled = unsafe { item.CurrentIsEnabled() }.is_ok_and(|b| b.as_bool());
+            if enabled && read_state(&item).is_ok() {
+                return Ok(item);
+            }
+        }
+        ensure!(
+            Instant::now() < until,
+            "Windows has disabled this switch or is still changing it"
+        );
+        thread::sleep(Duration::from_millis(80));
+    }
+}
+
+/// Watches the tile after the single toggle request. Reading is harmless, so
+/// losing focus is tolerated as long as the same verified flyout is visible.
+/// `rejected` is the toggle call's error: a slow radio change can outlast the
+/// call's timeout and still succeed, so the tile has the final say.
+fn confirm_airplane(
+    automation: &IUIAutomation,
+    root: &IUIAutomationElement,
+    h: HWND,
+    pid: u32,
+    want: bool,
+    rejected: Option<String>,
+) -> Result<()> {
+    let mut settle = Settle::new(want);
+    let until = Instant::now() + AIRPLANE_CONFIRM;
+    while Instant::now() < until {
+        thread::sleep(Duration::from_millis(80));
+        // Once the flyout is gone, an old reading says nothing about the result.
+        if shell_pid(h) != Some(pid) {
+            settle.last = None;
+            break;
+        }
+        let state = exact_element(automation, root, Switch::Airplane.id(), pid)
+            .ok()
+            .flatten()
+            .and_then(|item| read_state(&item).ok());
+        if settle.observe(Instant::now(), state) {
+            return Ok(());
+        }
+    }
+    // A matching state that has not held long enough is not a confirmation.
+    let last = settle.last.filter(|on| *on != want);
+    anyhow::bail!(airplane_failure(want, last, rejected.as_deref()))
+}
+
 /// No actions on a generic shell window. At least one invariant Quick Settings
 /// ID is required, and the target must have its own unique exact ID.
 fn find_flyout(
@@ -303,6 +419,9 @@ fn toggle(automation: &IUIAutomation, which: Switch) -> (Result<bool>, Option<(S
         };
         let mut target =
             target.context("The requested tile is missing from Windows Quick Settings")?;
+        if which == Switch::Airplane {
+            target = airplane_ready(automation, &root, h, pid, deadline)?;
+        }
         unsafe {
             if target.CurrentIsOffscreen()?.as_bool() {
                 // Scroll only this already-identified element into view, if its
@@ -339,9 +458,23 @@ fn toggle(automation: &IUIAutomation, which: Switch) -> (Result<bool>, Option<(S
                 "Quick Settings changed before the toggle"
             );
             // Exactly one request. No guessed states, fallback Invoke or blind click.
-            pattern
-                .Toggle()
-                .context("Windows rejected the toggle; state not confirmed")?;
+            let toggled = pattern.Toggle();
+            if which == Switch::Airplane {
+                let rejected = toggled.err().map(|e| e.to_string());
+                confirm_airplane(automation, &root, h, pid, !before, rejected)?;
+                // The other tile is optional. Do not change it.
+                if still_foreground(h, pid) {
+                    if let Ok(Some(item)) =
+                        exact_element(automation, &root, which.other().id(), pid)
+                    {
+                        if let Ok(on) = read_state(&item) {
+                            other = Some((which.other(), on));
+                        }
+                    }
+                }
+                return Ok(!before);
+            }
+            toggled.context("Windows rejected the toggle; state not confirmed")?;
             let confirmation = Instant::now() + Duration::from_millis(1300);
             loop {
                 thread::sleep(Duration::from_millis(80));
@@ -466,5 +599,27 @@ mod tests {
             win
         ));
         assert_ne!(Switch::Airplane.id(), Switch::NightLight.id());
+    }
+
+    #[test]
+    fn airplane_state_must_hold_before_it_counts() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut settle = Settle::new(true);
+        assert!(!settle.observe(at(0), Some(true)));
+        // Bouncing back, or becoming unreadable, restarts the hold.
+        assert!(!settle.observe(at(300), Some(false)));
+        assert!(!settle.observe(at(400), Some(true)));
+        assert!(!settle.observe(at(900), None));
+        assert!(!settle.observe(at(1000), Some(true)));
+        assert!(!settle.observe(at(1500), Some(true)));
+        assert!(settle.observe(at(1600), Some(true)));
+    }
+
+    #[test]
+    fn airplane_failures_say_what_happened() {
+        assert!(airplane_failure(true, Some(false), None).contains("kept it Off"));
+        assert!(airplane_failure(false, Some(true), Some("timeout")).contains("still On"));
+        assert!(airplane_failure(true, None, None).contains("could not be confirmed"));
     }
 }

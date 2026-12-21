@@ -5,17 +5,18 @@
 //! * Self-healing: a single invalid value never costs the user the rest of
 //!   their file; only the bad values are reset (see [`LoadOutcome`]).
 //! * Safe to lose power during a save: the file is replaced atomically.
+use crate::protected_storage as storage;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, Serializer};
+use sha2::{Digest, Sha256};
 use std::{
-    fs,
-    io::{self, Write},
+    fs, io,
     ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
 };
 
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// Version assumed for a file that has no `version` key at all, i.e. one
 /// written before versioning existed. Without this, serde would fill the gap
@@ -38,6 +39,11 @@ pub const EFFECT_PERCENT: RangeInclusive<u8> = 0..=100;
 pub const EDGE_SENSITIVITY: RangeInclusive<u8> = 1..=16;
 pub const PREVIEW_DELAY_MS: RangeInclusive<u32> = 0..=1500;
 pub const RECENT_LIMIT: RangeInclusive<u8> = 1..=12;
+pub const DOCK_MARGIN: RangeInclusive<f32> = 0.0..=36.0;
+pub const TOOLTIP_SIZE: RangeInclusive<f32> = 11.0..=18.0;
+/// Unknown refresh rates use a conservative animation budget.
+pub const UNKNOWN_REFRESH_HZ: u32 = 30;
+pub const MAX_REFRESH_HZ: u32 = 1000;
 
 const DEFAULT_ICON_SIZE: f32 = 48.0;
 const DEFAULT_MAGNIFICATION: f32 = 1.35;
@@ -50,6 +56,104 @@ const MAX_BACKUPS: u32 = 99;
 
 /// Serializes saves so two threads never fight over the same temp file.
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
+const MAX_PROFILE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_RECOVERY_BYTES: usize = MAX_PROFILE_BYTES * 6 + 1024;
+// A revision is established only after the real profile has been loaded.
+// All subsequent saves refuse to replace externally changed bytes.
+static PROFILE_REVISION: Mutex<Option<Option<[u8; 32]>>> = Mutex::new(None);
+
+fn revision(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+fn disk_profile(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match storage::read(path, MAX_PROFILE_BYTES) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+fn disk_revision(path: &Path) -> io::Result<Option<[u8; 32]>> {
+    Ok(disk_profile(path)?.as_deref().map(revision))
+}
+
+#[derive(Serialize, Deserialize)]
+struct RecoverySnapshot {
+    generation: u64,
+    sha256: String,
+    profile: String,
+}
+
+fn recovery_slot(path: &Path, index: usize) -> PathBuf {
+    path.with_extension(format!("recovery-{index}.json"))
+}
+
+fn valid_recovery_profile(profile: &str) -> Option<Settings> {
+    if profile.len() > MAX_PROFILE_BYTES {
+        return None;
+    }
+    let decoded = toml::from_str::<Settings>(profile).ok()?;
+    (decoded.version <= SCHEMA_VERSION).then(|| decoded.validate())
+}
+
+fn decode_recovery(raw: &[u8]) -> Option<RecoverySnapshot> {
+    let snapshot: RecoverySnapshot = serde_json::from_slice(raw).ok()?;
+    if snapshot.generation == 0
+        || snapshot.sha256 != format!("{:x}", Sha256::digest(snapshot.profile.as_bytes()))
+    {
+        return None;
+    }
+    valid_recovery_profile(&snapshot.profile)?;
+    Some(snapshot)
+}
+fn read_recovery(path: &Path, index: usize) -> Option<RecoverySnapshot> {
+    let slot = recovery_slot(path, index);
+    let raw = storage::read(&slot, MAX_RECOVERY_BYTES).ok()?;
+    decode_recovery(&raw)
+}
+
+fn latest_recovery(path: &Path) -> Option<RecoverySnapshot> {
+    (0..2)
+        .filter_map(|i| read_recovery(path, i))
+        .max_by_key(|s| s.generation)
+}
+
+// Two independently checksummed generations. A failed write cannot replace
+// the other slot. Never rotate corrupt or unsupported profile data into them.
+fn checkpoint(path: &Path, raw: &[u8]) -> Result<()> {
+    let profile = std::str::from_utf8(raw)?;
+    if valid_recovery_profile(profile).is_none() {
+        return Ok(());
+    }
+    let slots = [read_recovery(path, 0), read_recovery(path, 1)];
+    let latest = slots.iter().flatten().max_by_key(|s| s.generation);
+    let hash = format!("{:x}", Sha256::digest(raw));
+    if latest.is_some_and(|s| s.sha256 == hash) {
+        return Ok(());
+    }
+    let generation = latest
+        .map_or(0, |s| s.generation)
+        .checked_add(1)
+        .context("Recovery generation limit reached")?;
+    let index = if slots[0].as_ref().map_or(0, |s| s.generation)
+        <= slots[1].as_ref().map_or(0, |s| s.generation)
+    {
+        0
+    } else {
+        1
+    };
+    let snapshot = RecoverySnapshot {
+        generation,
+        sha256: hash,
+        profile: profile.to_owned(),
+    };
+    let data = serde_json::to_vec(&snapshot)?;
+    anyhow::ensure!(
+        data.len() <= MAX_RECOVERY_BYTES,
+        "Recovery snapshot is too large"
+    );
+    write_atomic(&recovery_slot(path, index), &data)
+}
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Mode {
@@ -206,6 +310,36 @@ pub struct AppRule {
     pub separator_before: bool,
     pub tray_shortcut: bool,
     pub accept_files: bool,
+    /// 0 = all docks, 1 = main, 2/3 = additional configured slots.
+    pub pin_display: u8,
+    pub magnification: Option<f32>,
+    /// 0 = normal, 1 = activate/cycle, 2 = launch another instance.
+    pub click_action: u8,
+    pub launch_alias: String,
+    pub hide_from_launcher: bool,
+    pub saved_window: Option<SavedWindow>,
+    pub restore_window_on_open: bool,
+}
+
+/// Normalized work-area placement, only recorded on an explicit user action.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SavedWindow {
+    pub device: String,
+    pub bounds: [f32; 4],
+}
+impl SavedWindow {
+    pub fn valid(&self) -> bool {
+        let [x, y, w, h] = self.bounds;
+        !self.device.is_empty()
+            && self.device.len() <= 512
+            && self.bounds.iter().all(|v| v.is_finite())
+            && x >= 0.0
+            && y >= 0.0
+            && w >= 0.03
+            && h >= 0.03
+            && x + w <= 1.001
+            && y + h <= 1.001
+    }
 }
 
 /// Extra displays have their own edge/alignment, with shared pinned apps.
@@ -214,12 +348,20 @@ pub struct AppRule {
 pub struct ExtraDisplay {
     pub edge: DockEdge,
     pub alignment: f32,
+    pub icon_size: Option<f32>,
+    pub opacity: Option<u8>,
+    pub margin: Option<f32>,
+    pub glass: Option<bool>,
 }
 impl Default for ExtraDisplay {
     fn default() -> Self {
         Self {
             edge: DockEdge::Bottom,
             alignment: 0.5,
+            icon_size: None,
+            opacity: None,
+            margin: None,
+            glass: None,
         }
     }
 }
@@ -230,9 +372,97 @@ pub struct ExtraDisplayProfile {
     pub placement: ExtraDisplay,
 }
 
+/// One user-saved appearance, independent of pins and taskbar integration.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AppearancePreset {
+    pub style: DockStyle,
+    pub icon_size: f32,
+    pub dock_size: f32,
+    pub spacing: f32,
+    pub roundness: u8,
+    pub opacity: u8,
+    pub margin: f32,
+    pub glass: bool,
+    pub transparency: u8,
+    pub highlights: u8,
+    pub depth: u8,
+    pub tint: [u8; 3],
+    pub custom_tint: bool,
+    pub system_accent: bool,
+    pub dynamic_transparency: bool,
+    pub blur: bool,
+    pub shadow: u8,
+}
+
+impl AppearancePreset {
+    pub fn capture(s: &Settings) -> Self {
+        Self {
+            style: s.dock_style,
+            icon_size: s.icon_size,
+            dock_size: s.dock_size,
+            spacing: s.icon_spacing,
+            roundness: s.dock_roundness,
+            opacity: s.opacity,
+            margin: s.dock_margin,
+            glass: s.liquid_glass,
+            transparency: s.glass_transparency,
+            highlights: s.glass_highlights,
+            depth: s.glass_depth,
+            tint: s.tint,
+            custom_tint: s.custom_tint,
+            system_accent: s.system_accent_glass,
+            dynamic_transparency: s.dynamic_transparency,
+            blur: s.dock_glass_blur,
+            shadow: s.dock_shadow,
+        }
+    }
+    pub fn apply(&self, s: &mut Settings) {
+        s.dock_style = self.style;
+        s.icon_size = clamp_finite(self.icon_size, &ICON_SIZE, DEFAULT_ICON_SIZE);
+        s.dock_size = clamp_finite(self.dock_size, &(32.0..=99.0), 60.0);
+        s.icon_spacing = clamp_finite(self.spacing, &ICON_SPACING, DEFAULT_ICON_SPACING);
+        s.dock_roundness = self.roundness.min(100);
+        s.opacity = self.opacity.clamp(*OPACITY.start(), *OPACITY.end());
+        s.dock_margin = self.margin;
+        s.liquid_glass = self.glass;
+        s.glass_transparency = self.transparency;
+        s.glass_highlights = self.highlights;
+        s.glass_depth = self.depth;
+        s.tint = self.tint;
+        s.custom_tint = self.custom_tint;
+        s.system_accent_glass = self.system_accent;
+        s.dynamic_transparency = self.dynamic_transparency;
+        s.dock_glass_blur = self.blur;
+        s.dock_shadow = self.shadow;
+        s.ensure_dock_fit();
+        s.normalize_dock_options();
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    pub top_bar_enabled: bool,
+    pub top_bar_native_beta: bool,
+    pub top_bar_desktop_only: bool,
+    pub top_bar_file: bool,
+    pub top_bar_media: bool,
+    // Persist player location separately from the legacy playback shortcut.
+    pub media_on_topbar: bool,
+    pub top_bar_wifi: bool,
+    pub top_bar_battery: bool,
+    // TopBar battery click preferences, persisted across restarts.
+    pub top_bar_battery_percent: bool,
+    pub top_bar_battery_percent_inside: bool,
+    pub top_bar_search: bool,
+    pub top_bar_date: bool,
+    pub top_bar_all_displays: bool,
+    pub top_bar_fullscreen: bool,
+    pub cc_airplane: bool,
+    pub cc_night_light: bool,
+    pub cc_display: bool,
+    pub cc_sound: bool,
+    pub cc_always_media: bool,
     #[serde(default = "legacy_version")]
     pub version: u32,
     pub mode: Mode,
@@ -266,6 +496,57 @@ pub struct Settings {
     pub recent_jump_lists: bool,
     pub desktop_reveal_action: bool,
     pub focus_indicator: bool,
+    pub dock_margin: f32,
+    pub glass_highlights: u8,
+    pub glass_depth: u8,
+    pub system_accent_glass: bool,
+    pub dynamic_transparency: bool,
+    pub tooltip_size: f32,
+    pub tooltip_opacity: u8,
+    pub animate_tooltips: bool,
+    pub elastic_magnification: bool,
+    pub animate_icon_entrance: bool,
+    pub animate_icon_exit: bool,
+    pub smooth_icon_positions: bool,
+    pub animate_reveal: bool,
+    pub scroll_switch_windows: bool,
+    pub context_window_actions: bool,
+    pub middle_click_launch: bool,
+    pub shift_click_launch: bool,
+    pub temporary_pins_enabled: bool,
+    pub undo_unpin: bool,
+    pub show_frequent_apps: bool,
+    pub file_drop_focus: bool,
+    pub launcher_settings_search: bool,
+    pub launcher_windows_settings_search: bool,
+    pub launcher_recent_first: bool,
+    pub focus_profile: u8,
+    pub task_view_action: u8,
+    /// Zero chooses the active display refresh limit automatically.
+    pub frame_rate_limit: u32,
+    pub adaptive_rendering: bool,
+    pub adaptive_effects: bool,
+    pub indicator_motion: bool,
+    pub badge_motion: bool,
+    pub magnification_curve: u8,
+    pub icon_shadows: bool,
+    pub directional_glass: bool,
+    pub smart_separators: bool,
+    pub minimized_window_limit: u8,
+    pub minimized_window_tiles: bool,
+    pub stack_sort: u8,
+    pub stack_columns: u8,
+    pub stack_icons: bool,
+    pub stack_drop_copy: bool,
+    pub downloads_stack: bool,
+    pub restore_group_actions: bool,
+    pub workspace_menu: bool,
+    pub window_placement_actions: bool,
+    pub startup_app_actions: bool,
+    pub launcher_group_sources: bool,
+    pub remember_running_order: bool,
+    pub remembered_running_order: Vec<String>,
+    pub saved_appearance: Option<AppearancePreset>,
     pub monitor: usize,
     /// Stable display identity; index remains a fallback for old settings.
     pub monitor_device: String,
@@ -357,6 +638,8 @@ pub struct Settings {
     /// Local timestamp of the most recent completed check (including failure).
     pub last_update_check: String,
     pub show_welcome: bool,
+    /// Prevent accidental changes from dock and launcher interaction.
+    pub lock_dock_layout: bool,
     pub pinned: Vec<PinnedApp>,
 }
 
@@ -415,6 +698,75 @@ impl Default for Settings {
             recent_jump_lists: true,
             desktop_reveal_action: true,
             focus_indicator: true,
+            dock_margin: 6.0,
+            glass_highlights: 75,
+            glass_depth: 65,
+            system_accent_glass: false,
+            dynamic_transparency: true,
+            tooltip_size: 13.0,
+            tooltip_opacity: 92,
+            animate_tooltips: true,
+            elastic_magnification: true,
+            animate_icon_entrance: true,
+            animate_icon_exit: true,
+            smooth_icon_positions: true,
+            animate_reveal: true,
+            scroll_switch_windows: false,
+            context_window_actions: true,
+            middle_click_launch: true,
+            shift_click_launch: true,
+            temporary_pins_enabled: true,
+            undo_unpin: true,
+            show_frequent_apps: false,
+            file_drop_focus: false,
+            launcher_settings_search: true,
+            launcher_windows_settings_search: true,
+            launcher_recent_first: false,
+            focus_profile: 0,
+            task_view_action: 0,
+            frame_rate_limit: 0,
+            adaptive_rendering: true,
+            adaptive_effects: true,
+            indicator_motion: true,
+            badge_motion: true,
+            magnification_curve: 0,
+            icon_shadows: false,
+            directional_glass: false,
+            top_bar_enabled: true,
+            top_bar_native_beta: false,
+            top_bar_desktop_only: false,
+            top_bar_file: true,
+            top_bar_media: true,
+            media_on_topbar: false,
+            top_bar_wifi: true,
+            top_bar_battery: true,
+            top_bar_battery_percent: true,
+            top_bar_battery_percent_inside: false,
+            top_bar_search: true,
+            top_bar_date: true,
+            top_bar_all_displays: true,
+            top_bar_fullscreen: false,
+            cc_airplane: true,
+            cc_night_light: true,
+            cc_display: true,
+            cc_sound: true,
+            cc_always_media: false,
+            smart_separators: true,
+            minimized_window_limit: 8,
+            minimized_window_tiles: true,
+            stack_sort: 0,
+            stack_columns: 3,
+            stack_icons: true,
+            stack_drop_copy: false,
+            downloads_stack: false,
+            restore_group_actions: true,
+            workspace_menu: true,
+            window_placement_actions: true,
+            startup_app_actions: false,
+            launcher_group_sources: false,
+            remember_running_order: false,
+            remembered_running_order: Vec::new(),
+            saved_appearance: None,
             monitor: 0,
             monitor_device: String::new(),
             dock_display_count: 1,
@@ -500,6 +852,7 @@ impl Default for Settings {
             beta_updates: false,
             last_update_check: String::new(),
             show_welcome: true,
+            lock_dock_layout: false,
             pinned: default_pins(),
         }
     }
@@ -521,54 +874,17 @@ fn clamp_finite(v: f32, range: &RangeInclusive<f32>, fallback: f32) -> f32 {
     }
 }
 
-/// Atomically replace `to` with `from`.
-#[cfg(windows)]
-fn replace_file(from: &Path, to: &Path) -> Result<()> {
-    // MoveFileEx can replace an existing destination on Windows atomically.
-    let from = crate::platform::wide(from);
-    let to = crate::platform::wide(to);
-    unsafe {
-        use windows::{core::PCWSTR, Win32::Storage::FileSystem::*};
-        MoveFileExW(
-            PCWSTR(from.as_ptr()),
-            PCWSTR(to.as_ptr()),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-        .context("atomic settings replace")?;
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn replace_file(from: &Path, to: &Path) -> Result<()> {
-    fs::rename(from, to).context("atomic settings replace")
-}
-
-/// Write `bytes` to `path` so that readers see either the old or the new
-/// file, never a partial one.
+/// Shared guarded writer for app-owned preferences and runtime journals.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let _guard = SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let dir = path.parent().context("settings path has no parent")?;
-    fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-    let tmp = path.with_extension("toml.tmp");
-    let result = (|| -> Result<()> {
-        let mut f = fs::File::create(&tmp).context("create tmp")?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        drop(f);
-        replace_file(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+    storage::write_atomic(path, bytes).context("Protected atomic write")
 }
 
 /// First unused `settings.toml.bad`, `settings.toml.bad.1`, … so an earlier
 /// backup is never overwritten by a later one.
 fn backup_path(p: &Path) -> Option<PathBuf> {
     let base = p.with_extension("toml.bad");
-    if !base.exists() {
+    if fs::symlink_metadata(&base).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
         return Some(base);
     }
     (1..=MAX_BACKUPS)
@@ -577,7 +893,9 @@ fn backup_path(p: &Path) -> Option<PathBuf> {
             name.push(format!(".{n}"));
             PathBuf::from(name)
         })
-        .find(|candidate| !candidate.exists())
+        .find(|candidate| {
+            fs::symlink_metadata(candidate).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        })
 }
 
 /// Run a file operation into a fresh backup path, logging (not failing) on error.
@@ -618,6 +936,8 @@ pub enum LoadOutcome {
         reason: String,
         backup: Option<PathBuf>,
     },
+    /// Original unreadable bytes were preserved; a verified local snapshot was loaded.
+    Recovered { backup: PathBuf },
     /// The file exists but could not be read (locked, permissions). It was left
     /// untouched and defaults are in use; saving would overwrite it.
     Unreadable(String),
@@ -648,6 +968,10 @@ impl LoadOutcome {
             Self::Reset { reason, backup } => Some(format!(
                 "Your settings file could not be used ({reason}), so defaults are active.{}",
                 kept(backup)
+            )),
+            Self::Recovered { backup } => Some(format!(
+                "Preferences recovered from an integrity-checked local snapshot. The damaged original was preserved as {}. Replacement mode is off.",
+                backup.display()
             )),
             Self::Unreadable(error) => Some(format!(
                 "Your settings file could not be read ({error}); safe mode will not overwrite it."
@@ -745,7 +1069,8 @@ impl Settings {
         self.extra_displays.get(slot).copied().unwrap_or_default()
     }
 
-    pub fn set_extra_placement(&mut self, device: &str, slot: usize, placement: ExtraDisplay) {
+    pub fn set_extra_placement(&mut self, device: &str, slot: usize, mut placement: ExtraDisplay) {
+        placement.edge = self.allowed_dock_edge(placement.edge);
         if self.remember_display_positions && !device.is_empty() {
             self.extra_display_profiles
                 .retain(|p| !p.device.eq_ignore_ascii_case(device));
@@ -762,8 +1087,91 @@ impl Settings {
         }
     }
 
+    /// TopBar owns the upper edge while enabled, including restored profiles.
+    pub fn allowed_dock_edge(&self, edge: DockEdge) -> DockEdge {
+        if self.top_bar_enabled && edge == DockEdge::Top {
+            DockEdge::Bottom
+        } else {
+            edge
+        }
+    }
+
+    fn normalize_topbar_edge(&mut self) {
+        if self.top_bar_enabled && self.dock_edge == DockEdge::Top {
+            self.dock_edge = DockEdge::Bottom;
+            self.dock_y = 1.0;
+        }
+        if self.top_bar_enabled {
+            for placement in &mut self.extra_displays {
+                if placement.edge == DockEdge::Top {
+                    placement.edge = DockEdge::Bottom;
+                }
+            }
+            for profile in &mut self.extra_display_profiles {
+                if profile.placement.edge == DockEdge::Top {
+                    profile.placement.edge = DockEdge::Bottom;
+                }
+            }
+            // Retain other main display profiles; restored edges are checked at use.
+        }
+    }
+
     pub fn normalize_dock_options(&mut self) {
+        self.normalize_topbar_edge();
         self.dock_display_count = self.dock_display_count.clamp(1, MAX_DOCK_DISPLAYS);
+        self.dock_margin = clamp_finite(self.dock_margin, &DOCK_MARGIN, 6.0);
+        self.glass_highlights = self.glass_highlights.min(100);
+        self.glass_depth = self.glass_depth.min(100);
+        self.tooltip_size = clamp_finite(self.tooltip_size, &TOOLTIP_SIZE, 13.0);
+        self.tooltip_opacity = self.tooltip_opacity.clamp(60, 100);
+        self.focus_profile = self.focus_profile.min(3);
+        self.task_view_action = self.task_view_action.min(1);
+        self.frame_rate_limit = self.frame_rate_limit.min(MAX_REFRESH_HZ);
+        self.magnification_curve = self.magnification_curve.min(2);
+        self.minimized_window_limit = self.minimized_window_limit.clamp(1, 16);
+        self.stack_sort = self.stack_sort.min(3);
+        self.stack_columns = self.stack_columns.clamp(2, 5);
+        self.remembered_running_order
+            .retain(|key| !key.is_empty() && key.len() <= 4096);
+        self.remembered_running_order.truncate(128);
+        if !self.remember_running_order {
+            self.remembered_running_order.clear();
+        }
+        for rule in &mut self.app_rules {
+            rule.pin_display = rule.pin_display.min(MAX_DOCK_DISPLAYS);
+            rule.click_action = rule.click_action.min(2);
+            if rule
+                .saved_window
+                .as_ref()
+                .is_some_and(|placement| !placement.valid())
+            {
+                rule.saved_window = None;
+            }
+            if rule.saved_window.is_none() {
+                rule.restore_window_on_open = false;
+            }
+            rule.launch_alias = rule
+                .launch_alias
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(48)
+                .collect();
+            rule.magnification = rule
+                .magnification
+                .map(|v| clamp_finite(v, &MAGNIFICATION, DEFAULT_MAGNIFICATION));
+        }
+        let normalize_display = |d: &mut ExtraDisplay| {
+            d.icon_size = d
+                .icon_size
+                .map(|v| clamp_finite(v, &ICON_SIZE, DEFAULT_ICON_SIZE));
+            d.opacity = d.opacity.map(|v| v.clamp(*OPACITY.start(), *OPACITY.end()));
+            d.margin = d.margin.map(|v| clamp_finite(v, &DOCK_MARGIN, 6.0));
+        };
+        self.extra_displays.iter_mut().for_each(normalize_display);
+        for profile in &mut self.extra_display_profiles {
+            normalize_display(&mut profile.placement);
+        }
         self.magnification_radius =
             clamp_finite(self.magnification_radius, &MAGNIFICATION_RADIUS, 1.65);
         self.drag_remove_distance =
@@ -895,6 +1303,7 @@ impl Settings {
         }
 
         self.migrate();
+        self.normalize_topbar_edge();
         self
     }
 
@@ -933,11 +1342,36 @@ impl Settings {
     /// Load settings and report what happened, so the UI can tell the user
     /// when something was reset.
     pub fn load_detailed() -> (Self, LoadOutcome) {
-        Self::load_from(&Self::path())
+        let path = Self::path();
+        let before = disk_revision(&path);
+        let (settings, mut outcome) = Self::load_from(&path);
+        let after = disk_revision(&path);
+        let mut accepted = PROFILE_REVISION
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *accepted = match (before, after) {
+            (Ok(old), Ok(new))
+                if old == new
+                    || (new.is_none()
+                        && matches!(
+                            &outcome,
+                            LoadOutcome::Reset { .. } | LoadOutcome::Recovered { .. }
+                        )) =>
+            {
+                Some(new)
+            }
+            _ => None,
+        };
+        if accepted.is_none() && !outcome.requires_read_only() {
+            outcome = LoadOutcome::Protected(
+                "The profile changed while being loaded or its location is unsafe".into(),
+            );
+        }
+        (settings, outcome)
     }
 
     pub(crate) fn load_read_only() -> Self {
-        fs::read_to_string(Self::path())
+        storage::read_text(&Self::path(), MAX_PROFILE_BYTES)
             .ok()
             .and_then(|text| toml::from_str::<Self>(&text).ok())
             .map(Self::validate)
@@ -945,6 +1379,7 @@ impl Settings {
     }
 
     pub(crate) fn apply_safe_mode(&mut self) {
+        self.top_bar_enabled = false;
         self.dock_display_count = 1;
         self.app_rules.clear();
         self.shortcuts.enabled = false;
@@ -960,6 +1395,18 @@ impl Settings {
         self.show_recent_apps = false;
         self.dock_glass_blur = false;
         self.recent_jump_lists = false;
+        self.system_accent_glass = false;
+        self.show_frequent_apps = false;
+        self.file_drop_focus = false;
+        self.focus_profile = 0;
+        self.adaptive_rendering = true;
+        self.adaptive_effects = true;
+        self.frame_rate_limit = 30;
+        self.downloads_stack = false;
+        self.window_placement_actions = false;
+        self.startup_app_actions = false;
+        self.stack_icons = false;
+        self.stack_drop_copy = false;
         self.cursor_display_only = false;
         self.show_minimized_windows = false;
         self.show_recycle_bin = false;
@@ -975,18 +1422,38 @@ impl Settings {
     fn reset(p: &Path, reason: impl Into<String>) -> (Self, LoadOutcome) {
         let reason = reason.into();
         tracing::warn!(%reason, "settings unusable; backing up and using defaults");
-        let backup = make_backup(p, |from, to| fs::rename(from, to), "back up");
+        let backup = make_backup(p, storage::move_new, "back up");
         if backup.is_none() {
             return (
                 Self::default(),
                 LoadOutcome::Protected("Could not back up unreadable preferences".into()),
             );
         }
+        if let Some((snapshot, kept)) = latest_recovery(p).zip(backup.as_ref()) {
+            if let Some(mut next) = valid_recovery_profile(&snapshot.profile) {
+                next.mode = Mode::Floating;
+                next.hide_native_taskbar = false;
+                next.avoid_window_overlap = false;
+                next.window_placement_actions = false;
+                next.startup_app_actions = false;
+                next.stack_drop_copy = false;
+                for rule in &mut next.app_rules {
+                    rule.restore_window_on_open = false;
+                    rule.accept_files = false;
+                }
+                return (
+                    next,
+                    LoadOutcome::Recovered {
+                        backup: kept.clone(),
+                    },
+                );
+            }
+        }
         (Self::default(), LoadOutcome::Reset { reason, backup })
     }
 
     fn load_from(p: &Path) -> (Self, LoadOutcome) {
-        let text = match fs::read_to_string(p) {
+        let text = match storage::read_text(p, MAX_PROFILE_BYTES) {
             Ok(t) => t,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return (Self::default(), LoadOutcome::Missing)
@@ -1022,13 +1489,19 @@ impl Settings {
                 let old = s.version;
                 let backup = p.with_extension(format!("schema-{old}.toml"));
                 // Don't overwrite an earlier snapshot of this schema.
-                let snapshot = if backup.exists() {
-                    if fs::read(&backup).ok().as_deref() == Some(text.as_bytes()) {
+                let snapshot = if fs::symlink_metadata(&backup).is_ok() {
+                    if storage::read(&backup, MAX_PROFILE_BYTES).ok().as_deref()
+                        == Some(text.as_bytes())
+                    {
                         Some(backup)
                     } else {
-                        make_backup(p, |from, to| fs::copy(from, to).map(drop), "copy")
+                        make_backup(
+                            p,
+                            |from, to| storage::copy_new(from, to, MAX_PROFILE_BYTES as u64),
+                            "copy",
+                        )
                     }
-                } else if write_atomic(&backup, text.as_bytes()).is_ok() {
+                } else if storage::write_new(&backup, text.as_bytes()).is_ok() {
                     Some(backup)
                 } else {
                     None
@@ -1048,7 +1521,11 @@ impl Settings {
                     return Self::reset(p, strict.message().to_owned());
                 }
                 tracing::warn!(?dropped, "invalid settings values reset; keeping the rest");
-                let backup = make_backup(p, |from, to| fs::copy(from, to).map(drop), "copy");
+                let backup = make_backup(
+                    p,
+                    |from, to| storage::copy_new(from, to, MAX_PROFILE_BYTES as u64),
+                    "copy",
+                );
                 if backup.is_none() {
                     return (
                         settings.validate(),
@@ -1066,33 +1543,52 @@ impl Settings {
     }
 
     pub fn export_profile(&self) -> Result<PathBuf> {
-        let p = dir().join("CleanDock-profile.toml");
-        self.save_to(&p)?;
-        Ok(p)
+        let path = dir().join("CleanDock-profile.toml");
+        let text = toml::to_string_pretty(self).context("serialize settings")?;
+        anyhow::ensure!(
+            text.len() <= MAX_PROFILE_BYTES,
+            "Profile exceeds the safe size limit"
+        );
+        match disk_profile(&path)? {
+            None => storage::write_new(&path, text.as_bytes())?,
+            Some(existing) if existing == text.as_bytes() => {}
+            Some(existing) => {
+                // Keep earlier user exports intact. The standard import filename
+                // stays the same, with an exclusive backup before replacement.
+                let preserved = (1..=MAX_BACKUPS)
+                    .map(|n| dir().join(format!("CleanDock-profile.previous-{n}.toml")))
+                    .find(|p| {
+                        fs::symlink_metadata(p).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                    })
+                    .context("Export backup slots are full; earlier exports were not changed")?;
+                storage::write_new(&preserved, &existing)?;
+                anyhow::ensure!(
+                    disk_profile(&path)?.as_deref() == Some(existing.as_slice()),
+                    "Export changed outside CleanDock; original preserved"
+                );
+                write_atomic(&path, text.as_bytes())?;
+            }
+        }
+        Ok(path)
     }
 
     pub fn import_profile(&self) -> Result<Self> {
         let p = dir().join("CleanDock-profile.toml");
-        let text = fs::read_to_string(&p)
+        let text = storage::read_text(&p, MAX_PROFILE_BYTES)
             .context("Place CleanDock-profile.toml in the settings directory first")?;
         let decoded = toml::from_str::<Self>(&text)?;
         anyhow::ensure!(
             decoded.version <= SCHEMA_VERSION,
             "Profile was created by a newer CleanDock"
         );
-        let mut next = decoded.validate();
-        // Import appearance/preferences, never opt the user into replacement.
-        next.mode = self.mode;
-        next.hide_native_taskbar = self.hide_native_taskbar;
-        next.beta_updates = self.beta_updates;
-        Ok(next)
+        Ok(self.restrict_import(decoded.validate()))
     }
 
     /// Snapshot the exact saved bytes after maintenance has stopped the dock.
     /// Manual installers get the same protection as in-app updates. Unknown
     /// fields are preserved rather than serializing a possibly older schema.
     pub(crate) fn backup_saved_profile() -> Result<()> {
-        let raw = match fs::read(Self::path()) {
+        let raw = match storage::read(&Self::path(), MAX_PROFILE_BYTES) {
             Ok(raw) => raw,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e).context("Read preferences for upgrade backup"),
@@ -1110,33 +1606,116 @@ impl Settings {
 
     pub fn restore_update_backup(&self) -> Result<Self> {
         let path = dir().join("settings.pre-update.toml");
-        let raw = fs::read_to_string(path).context("No readable update backup found")?;
+        let raw = storage::read_text(&path, MAX_PROFILE_BYTES)
+            .context("No readable update backup found")?;
         let decoded = toml::from_str::<Self>(&raw)?;
         anyhow::ensure!(
             decoded.version <= SCHEMA_VERSION,
             "Backup was created by a newer CleanDock"
         );
-        let mut next = decoded.validate();
-        // Never activate replacement mode or a prerelease channel via restore.
+        Ok(self.restrict_import(decoded.validate()))
+    }
+
+    // Imported layouts cannot silently opt in to actions affecting Windows,
+    // file copies, logon shortcuts or other applications' window placement.
+    fn restrict_import(&self, mut next: Self) -> Self {
         next.mode = self.mode;
         next.hide_native_taskbar = self.hide_native_taskbar;
+        next.avoid_window_overlap = self.avoid_window_overlap;
         next.beta_updates = self.beta_updates;
-        Ok(next)
+        next.startup_app_actions = self.startup_app_actions;
+        next.window_placement_actions = self.window_placement_actions;
+        next.stack_drop_copy = self.stack_drop_copy;
+        next.file_drop_focus = self.file_drop_focus;
+        next.emergency_restore = self.emergency_restore;
+        next.lock_dock_layout = self.lock_dock_layout;
+        next.shortcuts = self.shortcuts;
+        for rule in &mut next.app_rules {
+            rule.restore_window_on_open = false;
+            rule.accept_files = false;
+        }
+        next
+    }
+
+    pub fn restore_recovery_snapshot(&self) -> Result<Self> {
+        let snapshot =
+            latest_recovery(&Self::path()).context("No valid local recovery snapshot found")?;
+        let decoded =
+            valid_recovery_profile(&snapshot.profile).context("Recovery snapshot is invalid")?;
+        Ok(self.restrict_import(decoded))
     }
 
     pub fn save(&self) -> Result<()> {
-        self.save_to(&Self::path())
+        let path = Self::path();
+        let mut accepted = PROFILE_REVISION
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let text = toml::to_string_pretty(self).context("serialize settings")?;
+        save_checked_profile(&path, &mut accepted, &text)
     }
 
     fn save_to(&self, p: &Path) -> Result<()> {
         // Serialize first so a failure never leaves a stray temp file.
         let text = toml::to_string_pretty(self).context("serialize settings")?;
+        anyhow::ensure!(
+            text.len() <= MAX_PROFILE_BYTES,
+            "Profile exceeds the safe size limit"
+        );
         write_atomic(p, text.as_bytes())
     }
 }
 
+fn save_checked_profile(
+    path: &Path,
+    accepted: &mut Option<Option<[u8; 32]>>,
+    text: &str,
+) -> Result<()> {
+    let old = disk_profile(path)?;
+    anyhow::ensure!(*accepted == Some(old.as_deref().map(revision)),
+        "Profile changed outside CleanDock. Close and reopen the app before saving; the existing file was preserved.");
+    anyhow::ensure!(
+        text.len() <= MAX_PROFILE_BYTES,
+        "Profile exceeds the safe size limit"
+    );
+    if old.as_deref() == Some(text.as_bytes()) {
+        return Ok(());
+    }
+    if let Some(raw) = &old {
+        if std::str::from_utf8(raw)
+            .ok()
+            .and_then(valid_recovery_profile)
+            .is_some()
+        {
+            checkpoint(path, raw)?;
+        }
+    } else {
+        checkpoint(path, text.as_bytes())?;
+    }
+    anyhow::ensure!(
+        disk_revision(path)? == old.as_deref().map(revision),
+        "Profile changed during save. Original preserved; reopen CleanDock."
+    );
+    write_atomic(path, text.as_bytes())?;
+    *accepted = Some(Some(revision(text.as_bytes())));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_window_rejects_outside_work_area() {
+        use super::SavedWindow;
+        let mut placement = SavedWindow {
+            device: "display-a".into(),
+            bounds: [0.1, 0.2, 0.5, 0.5],
+        };
+        assert!(placement.valid());
+        placement.bounds = [0.8, 0.2, 0.5, 0.5];
+        assert!(!placement.valid());
+        placement.bounds[0] = f32::NAN;
+        assert!(!placement.valid());
+    }
+
     #[test]
     fn extra_display_positions_follow_device_identity() {
         let mut settings = Settings::default();
@@ -1144,10 +1723,12 @@ mod tests {
         let left = ExtraDisplay {
             edge: DockEdge::Left,
             alignment: 0.2,
+            ..ExtraDisplay::default()
         };
         let right = ExtraDisplay {
             edge: DockEdge::Right,
             alignment: 0.8,
+            ..ExtraDisplay::default()
         };
         settings.set_extra_placement("display-a", 0, left);
         settings.set_extra_placement("display-b", 1, right);
@@ -1205,10 +1786,15 @@ mod tests {
     struct TempDir(PathBuf);
     impl TempDir {
         fn new(name: &str) -> Self {
-            let d =
-                std::env::temp_dir().join(format!("cleandock-test-{}-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&d);
-            fs::create_dir_all(&d).unwrap();
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let d = std::env::temp_dir().join(format!(
+                "cleandock-test-{}-{name}-{nonce}",
+                std::process::id()
+            ));
+            fs::create_dir(&d).unwrap();
             Self(d)
         }
         fn file(&self) -> PathBuf {
@@ -1227,6 +1813,84 @@ mod tests {
             path: PathBuf::from(path),
             args: String::new(),
         }
+    }
+
+    #[test]
+    fn externally_edited_profile_is_never_silently_overwritten() {
+        let d = TempDir::new("external-edit");
+        let p = d.file();
+        let first = toml::to_string(&Settings::default()).unwrap();
+        let next = toml::to_string(&Settings {
+            opacity: 75,
+            ..Settings::default()
+        })
+        .unwrap();
+        let mut baseline = Some(None);
+        save_checked_profile(&p, &mut baseline, &first).unwrap();
+        fs::write(&p, "opacity = 91").unwrap();
+        assert!(save_checked_profile(&p, &mut baseline, &next).is_err());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "opacity = 91");
+    }
+
+    #[test]
+    fn recovery_snapshot_checks_digest_and_preserves_previous_generation() {
+        let d = TempDir::new("recovery-integrity");
+        let p = d.file();
+        let first = toml::to_string(&Settings {
+            opacity: 75,
+            ..Settings::default()
+        })
+        .unwrap();
+        let second = toml::to_string(&Settings {
+            opacity: 82,
+            ..Settings::default()
+        })
+        .unwrap();
+        checkpoint(&p, first.as_bytes()).unwrap();
+        checkpoint(&p, second.as_bytes()).unwrap();
+        let newest = latest_recovery(&p).unwrap();
+        assert_eq!(newest.profile, second);
+        let index = (0..2)
+            .find(|i| read_recovery(&p, *i).is_some_and(|s| s.generation == newest.generation))
+            .unwrap();
+        let slot = recovery_slot(&p, index);
+        let mut tampered = newest;
+        tampered.profile = first.clone();
+        fs::write(slot, serde_json::to_vec(&tampered).unwrap()).unwrap();
+        assert_eq!(latest_recovery(&p).unwrap().profile, first);
+        fs::write(&p, "bad [[[toml").unwrap();
+        let (recovered, outcome) = Settings::load_from(&p);
+        assert_eq!(recovered.opacity, 75);
+        assert_eq!(recovered.mode, Mode::Floating);
+        assert!(matches!(outcome, LoadOutcome::Recovered { .. }));
+    }
+
+    #[test]
+    fn imported_profile_cannot_enable_sensitive_permissions() {
+        let current = Settings {
+            lock_dock_layout: true,
+            ..Settings::default()
+        };
+        let imported = Settings {
+            mode: Mode::Replacement,
+            startup_app_actions: true,
+            stack_drop_copy: true,
+            window_placement_actions: true,
+            app_rules: vec![AppRule {
+                app: "app.exe".into(),
+                accept_files: true,
+                restore_window_on_open: true,
+                ..Default::default()
+            }],
+            ..Settings::default()
+        };
+        let restored = current.restrict_import(imported);
+        assert_eq!(restored.mode, Mode::Floating);
+        assert!(restored.lock_dock_layout);
+        assert!(!restored.startup_app_actions && !restored.stack_drop_copy);
+        assert!(
+            !restored.app_rules[0].accept_files && !restored.app_rules[0].restore_window_on_open
+        );
     }
 
     #[test]
@@ -1350,6 +2014,7 @@ path='C:\Example.exe'
         for edge in DockEdge::ALL {
             let (dock_x, dock_y) = edge.anchor(0.5);
             let original = Settings {
+                top_bar_enabled: false,
                 dock_edge: edge,
                 dock_x,
                 dock_y,
@@ -1358,8 +2023,44 @@ path='C:\Example.exe'
             let restored: Settings = toml::from_str(&toml::to_string(&original).unwrap()).unwrap();
             assert_eq!(restored.validate().dock_edge, edge);
         }
-        let old: Settings = toml::from_str("version = 3\ndock_y = 0.0\n").unwrap();
+        let old: Settings =
+            toml::from_str("version = 3\ndock_y = 0.0\ntop_bar_enabled = false\n").unwrap();
         assert_eq!(old.validate().dock_edge, DockEdge::Top);
+    }
+
+    #[test]
+    fn top_bar_reserves_top_edge_unless_disabled() {
+        let mut s = Settings::default();
+        s.dock_edge = DockEdge::Top;
+        s.dock_y = 0.0;
+        s.extra_displays[0].edge = DockEdge::Top;
+        s.normalize_dock_options();
+        assert_eq!(s.dock_edge, DockEdge::Bottom);
+        assert_eq!(s.dock_y, 1.0);
+        assert_eq!(s.extra_displays[0].edge, DockEdge::Bottom);
+        s.top_bar_enabled = false;
+        assert_eq!(s.allowed_dock_edge(DockEdge::Top), DockEdge::Top);
+    }
+
+    #[test]
+    fn top_bar_and_control_center_options_round_trip() {
+        let old: Settings = toml::from_str("version = 5\ndock_edge = 'Top'\n").unwrap();
+        let old = old.validate();
+        assert!(old.top_bar_enabled);
+        assert!(!old.top_bar_desktop_only);
+        assert!(!old.top_bar_battery_percent_inside);
+        assert_eq!(old.dock_edge, DockEdge::Bottom);
+        let custom = Settings {
+            top_bar_enabled: false,
+            top_bar_desktop_only: false,
+            top_bar_battery_percent: false,
+            top_bar_battery_percent_inside: true,
+            cc_display: false,
+            cc_always_media: true,
+            ..Settings::default()
+        };
+        let loaded: Settings = toml::from_str(&toml::to_string(&custom).unwrap()).unwrap();
+        assert_eq!(loaded, custom);
     }
 
     #[test]
@@ -1825,4 +2526,27 @@ fn dock_experience_preferences_roundtrip_and_normalize() {
     assert!(copy.cursor_display_only);
     assert_eq!(copy.recent_app_limit, settings.recent_app_limit);
     assert_eq!(copy.glass_transparency, settings.glass_transparency);
+}
+
+#[cfg(test)]
+#[test]
+fn glass_appearance_preset_round_trip_preserves_integration() {
+    let mut original = Settings::default();
+    original.dock_margin = 18.0;
+    original.glass_depth = 75;
+    original.glass_highlights = 90;
+    let preset = AppearancePreset::capture(&original);
+    original.saved_appearance = Some(preset.clone());
+    let encoded = toml::to_string_pretty(&original).unwrap();
+    let mut restored: Settings = toml::from_str(&encoded).unwrap();
+    assert_eq!(restored.saved_appearance, Some(preset.clone()));
+    let mode = restored.mode;
+    let pins = restored.pinned.clone();
+    restored.glass_depth = 0;
+    preset.apply(&mut restored);
+    assert_eq!(restored.dock_margin, 18.0);
+    assert_eq!(restored.glass_depth, 75);
+    assert_eq!(restored.glass_highlights, 90);
+    assert_eq!(restored.mode, mode);
+    assert_eq!(restored.pinned, pins);
 }

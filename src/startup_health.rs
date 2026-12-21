@@ -95,7 +95,7 @@ impl State {
 /// desktop workers. If crash bookkeeping cannot be written, fail safe.
 pub(crate) fn begin(existing_profile: bool) -> bool {
     let mut session = session().lock().unwrap_or_else(|e| e.into_inner());
-    let read = match std::fs::read_to_string(path()) {
+    let read = match crate::protected_storage::read_text(&path(), 4096) {
         Ok(text) if text.len() <= 4096 => toml::from_str::<State>(&text).ok(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(State::default()),
         _ => None,
@@ -107,7 +107,16 @@ pub(crate) fn begin(existing_profile: bool) -> bool {
     };
     session.state = state;
     let safe = session.state.begin(VERSION, existing_profile);
-    session.writable = persist(&session.state).is_ok();
+    session.writable = match persist(&session.state) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "Startup health state could not be persisted");
+            false
+        }
+    };
+    if safe {
+        tracing::warn!(version = VERSION, unfinished_starts = session.state.unfinished_starts, "Repeated unfinished startups triggered safe mode");
+    }
     session.automatic_safe_mode = safe || !session.writable;
     session.automatic_safe_mode
 }
