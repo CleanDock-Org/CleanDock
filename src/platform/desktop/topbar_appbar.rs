@@ -11,10 +11,15 @@ use windows::{
     core::w,
     Win32::{
         Foundation::*,
-        Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL},
+        Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+        },
         System::LibraryLoader::GetModuleHandleW,
-        UI::{Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON},
-             Shell::*, WindowsAndMessaging::*},
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON},
+            Shell::*,
+            WindowsAndMessaging::*,
+        },
     },
 };
 
@@ -71,7 +76,11 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         CALLBACK if wp.0 as u32 == ABN_POSCHANGED => {
             // A single dirty flag collapses notification bursts. The next UI
             // update negotiates the reservation without recursive AppBar calls.
-            if let Some(r) = state().reservations.iter_mut().find(|r| r.host == h.0 as isize) {
+            if let Some(r) = state()
+                .reservations
+                .iter_mut()
+                .find(|r| r.host == h.0 as isize)
+            {
                 r.dirty = true;
             }
             LRESULT(0)
@@ -222,7 +231,9 @@ fn apply(r: Reservation) -> bool {
                 a.rc.right - a.rc.left,
                 a.rc.bottom - a.rc.top,
                 SWP_NOACTIVATE | SWP_NOZORDER,
-            ).is_err() {
+            )
+            .is_err()
+            {
                 return false;
             }
         }
@@ -247,7 +258,9 @@ pub fn sync(displays: &[(RECT, i32)]) {
     let now = Instant::now();
     let check_shell = {
         let mut s = state();
-        if s.shell_checked.is_none_or(|at| now.duration_since(at) >= VERIFY_INTERVAL) {
+        if s.shell_checked
+            .is_none_or(|at| now.duration_since(at) >= VERIFY_INTERVAL)
+        {
             s.shell_checked = Some(now);
             true
         } else {
@@ -298,7 +311,8 @@ pub fn sync(displays: &[(RECT, i32)]) {
     let may_register = state().retry_at.is_none_or(|at| now >= at);
     if may_register {
         for &(monitor, thickness) in displays {
-            if monitor.right <= monitor.left || thickness <= 0
+            if monitor.right <= monitor.left
+                || thickness <= 0
                 || thickness >= (monitor.bottom - monitor.top) / 2
             {
                 continue;
@@ -306,24 +320,32 @@ pub fn sync(displays: &[(RECT, i32)]) {
             let exists = state().reservations.iter().any(|r| r.monitor == monitor);
             if !exists && !register(monitor, thickness) {
                 state().retry_at = Some(now + RETRY_INTERVAL);
-                tracing::warn!("Windows could not register a TopBar work-area reservation; retrying");
+                tracing::warn!(
+                    "Windows could not register a TopBar work-area reservation; retrying"
+                );
             }
         }
     }
 
     let pending = {
         let mut s = state();
-        s.reservations.iter_mut().filter_map(|r| {
-            let due = r.verified_at.is_none_or(|at| now.duration_since(at) >= VERIFY_INTERVAL);
-            let dirty_due = r.dirty
-                && r.verified_at.is_none_or(|at| now.duration_since(at) >= DIRTY_INTERVAL);
-            if dirty_due || due {
-                r.dirty = false;
-                Some(*r)
-            } else {
-                None
-            }
-        }).collect::<Vec<_>>()
+        s.reservations
+            .iter_mut()
+            .filter_map(|r| {
+                let due = r
+                    .verified_at
+                    .is_none_or(|at| now.duration_since(at) >= VERIFY_INTERVAL);
+                let dirty_due = r.dirty
+                    && r.verified_at
+                        .is_none_or(|at| now.duration_since(at) >= DIRTY_INTERVAL);
+                if dirty_due || due {
+                    r.dirty = false;
+                    Some(*r)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
     };
     for r in pending {
         if !apply(r) {
@@ -336,7 +358,11 @@ pub fn sync(displays: &[(RECT, i32)]) {
 
 /// The exact shell-approved physical strip for this monitor only.
 pub fn reserved_rect(monitor: RECT) -> Option<RECT> {
-    state().reservations.iter().find(|r| r.monitor == monitor)?.applied
+    state()
+        .reservations
+        .iter()
+        .find(|r| r.monitor == monitor)?
+        .applied
 }
 
 pub fn unregister() {
@@ -356,17 +382,26 @@ pub fn unregister() {
 // A restored normal window can retain pre-AppBar bounds. Use the visible DWM
 // frame (not the invisible resize border) to detect only actual overlap.
 fn corrected_rect(
-    raw: RECT, visible: RECT, full: RECT, work: RECT, strip: RECT, resizable: bool,
+    raw: RECT,
+    visible: RECT,
+    full: RECT,
+    work: RECT,
+    strip: RECT,
+    resizable: bool,
 ) -> Option<RECT> {
     // Never resize fullscreen windows. Maximized/minimized windows are also
     // excluded by the caller.
-    if visible.left <= full.left + 3 && visible.top <= full.top + 3
-        && visible.right >= full.right - 3 && visible.bottom >= full.bottom - 3
+    if visible.left <= full.left + 3
+        && visible.top <= full.top + 3
+        && visible.right >= full.right - 3
+        && visible.bottom >= full.bottom - 3
     {
         return None;
     }
-    let overlaps = visible.left < strip.right && visible.right > strip.left
-        && visible.top < strip.bottom && visible.bottom > strip.top;
+    let overlaps = visible.left < strip.right
+        && visible.right > strip.left
+        && visible.top < strip.bottom
+        && visible.bottom > strip.top;
     let clear_top = strip.bottom.max(work.top);
     if !overlaps || work.bottom <= clear_top {
         return None;
@@ -413,7 +448,9 @@ pub fn avoid_overlap(own: HWND, window: &AppWindow, monitor: RECT, strip: RECT) 
     // window's own move/resize/menu loop is active.
     let style = unsafe {
         if GetForegroundWindow() != hwnd
-            || [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|key| GetAsyncKeyState(key.0 as i32) < 0)
+            || [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+                .iter()
+                .any(|key| GetAsyncKeyState(key.0 as i32) < 0)
         {
             return false;
         }
@@ -442,7 +479,8 @@ pub fn avoid_overlap(own: HWND, window: &AppWindow, monitor: RECT, strip: RECT) 
         }
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        if style & WS_CHILD.0 != 0 || ex & WS_EX_TOOLWINDOW.0 != 0
+        if style & WS_CHILD.0 != 0
+            || ex & WS_EX_TOOLWINDOW.0 != 0
             || (style & WS_CAPTION.0 != WS_CAPTION.0 && style & WS_THICKFRAME.0 == 0)
         {
             return false;
@@ -464,7 +502,14 @@ pub fn avoid_overlap(own: HWND, window: &AppWindow, monitor: RECT, strip: RECT) 
     let Some(work) = live_work_area(monitor) else {
         return false;
     };
-    let target = corrected_rect(raw, visible, monitor, work, strip, style & WS_THICKFRAME.0 != 0);
+    let target = corrected_rect(
+        raw,
+        visible,
+        monitor,
+        work,
+        strip,
+        style & WS_THICKFRAME.0 != 0,
+    );
     let mut last = LAST_FIT.lock().unwrap_or_else(PoisonError::into_inner);
     let same_window = |a: &FitAttempt| {
         a.hwnd == window.hwnd && a.pid == window.owner_pid && a.thread == window.owner_thread
@@ -475,14 +520,19 @@ pub fn avoid_overlap(own: HWND, window: &AppWindow, monitor: RECT, strip: RECT) 
         }
         return false;
     };
-    if last.as_ref().is_some_and(|a| same_window(a) &&
-        ((a.rect == raw && a.strip == strip) || a.when.elapsed() < VERIFY_INTERVAL))
-    {
+    if last.as_ref().is_some_and(|a| {
+        same_window(a)
+            && ((a.rect == raw && a.strip == strip) || a.when.elapsed() < VERIFY_INTERVAL)
+    }) {
         return false;
     }
     *last = Some(FitAttempt {
-        hwnd: window.hwnd, pid: window.owner_pid, thread: window.owner_thread,
-        rect: raw, strip, when: Instant::now(),
+        hwnd: window.hwnd,
+        pid: window.owner_pid,
+        thread: window.owner_thread,
+        rect: raw,
+        strip,
+        when: Instant::now(),
     });
     drop(last);
     // Existing validated asynchronous helper preserves activation and Z-order
@@ -494,7 +544,12 @@ pub fn avoid_overlap(own: HWND, window: &AppWindow, monitor: RECT, strip: RECT) 
 mod tests {
     use super::*;
     fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
-        RECT { left: l, top: t, right: r, bottom: b }
+        RECT {
+            left: l,
+            top: t,
+            right: r,
+            bottom: b,
+        }
     }
     #[test]
     fn restored_window_moves_only_enough_to_clear_topbar() {
@@ -505,7 +560,10 @@ mod tests {
         let visible = rect(100, 0, 900, 692);
         let fitted = corrected_rect(raw, visible, full, work, strip, true).unwrap();
         assert_eq!(fitted, rect(92, 22, 908, 730));
-        assert_eq!(corrected_rect(fitted, rect(100, 30, 900, 722), full, work, strip, true), None);
+        assert_eq!(
+            corrected_rect(fitted, rect(100, 30, 900, 722), full, work, strip, true),
+            None
+        );
     }
     #[test]
     fn tall_normal_windows_fit_but_fixed_and_fullscreen_do_not_move() {
@@ -513,7 +571,10 @@ mod tests {
         let strip = rect(-1920, -200, 0, -155);
         let work = rect(-1920, -155, 0, 840);
         let r = rect(-1900, -200, -100, 840);
-        assert_eq!(corrected_rect(r, r, full, work, strip, true), Some(rect(-1900, -155, -100, 840)));
+        assert_eq!(
+            corrected_rect(r, r, full, work, strip, true),
+            Some(rect(-1900, -155, -100, 840))
+        );
         assert_eq!(corrected_rect(r, r, full, work, strip, false), None);
         assert_eq!(corrected_rect(full, full, full, work, strip, true), None);
         assert!(valid_strip(strip, full, 45));

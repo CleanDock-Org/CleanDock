@@ -204,13 +204,23 @@ fn attribution_part(value: &str, fallback: &str, source: bool) -> String {
         return fallback.to_owned();
     };
     let mut chars = line.chars().map(|ch| {
-        if ch.is_control() { ' ' } else if source && ch == '•' { '·' } else { ch }
+        if ch.is_control() {
+            ' '
+        } else if source && ch == '•' {
+            '·'
+        } else {
+            ch
+        }
     });
     let mut result: String = chars.by_ref().take(128).collect();
     if chars.next().is_some() {
         result.push('…');
     }
-    if result.trim().is_empty() { fallback.to_owned() } else { result }
+    if result.trim().is_empty() {
+        fallback.to_owned()
+    } else {
+        result
+    }
 }
 
 /// Keep the playback application at the end of the artist line. The caller
@@ -224,7 +234,9 @@ pub(crate) fn fit_artist_source(
     let artist = attribution_part(artist, "Unknown artist", false);
     let source = attribution_part(source, "Unknown app", true);
     let complete = format!("{artist} • {source}");
-    if fits(&complete) { return complete; }
+    if fits(&complete) {
+        return complete;
+    }
 
     let minimum = format!("… • {source}");
     if fits(&minimum) {
@@ -236,12 +248,20 @@ pub(crate) fn fit_artist_source(
         let (mut lo, mut hi) = (0, chars.len().saturating_sub(1));
         while lo < hi {
             let mid = (lo + hi).div_ceil(2);
-            if fits(&candidate(mid)) { lo = mid; } else { hi = mid - 1; }
+            if fits(&candidate(mid)) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
         }
         return candidate(lo);
     }
-    if fits(&source) { return source; }
-    if !fits("…") { return String::new(); }
+    if fits(&source) {
+        return source;
+    }
+    if !fits("…") {
+        return String::new();
+    }
     let chars: Vec<char> = source.chars().collect();
     let candidate = |n: usize| {
         let prefix: String = chars[..n].iter().collect();
@@ -250,7 +270,11 @@ pub(crate) fn fit_artist_source(
     let (mut lo, mut hi) = (0, chars.len().saturating_sub(1));
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
-        if fits(&candidate(mid)) { lo = mid; } else { hi = mid - 1; }
+        if fits(&candidate(mid)) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
     }
     candidate(lo)
 }
@@ -278,7 +302,11 @@ impl NowPlaying {
     /// Return a priority for a detected window. Do not match a different
     /// packaged app solely because it shares an executable name.
     pub fn window_match_rank(&self, window: &crate::types::AppWindow) -> u8 {
-        if window.app_id.as_deref().is_some_and(|id| self.matches_app_id(id)) {
+        if window
+            .app_id
+            .as_deref()
+            .is_some_and(|id| self.matches_app_id(id))
+        {
             return 2;
         }
         if self.source_id.contains('!') && window.app_id.is_some() {
@@ -299,8 +327,11 @@ impl NowPlaying {
             && bytes[0].is_ascii_alphabetic()
             && bytes[1] == b':'
             && bytes[2] == b'\\';
-        if local_drive && target.is_absolute()
-            && target.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        if local_drive
+            && target.is_absolute()
+            && target
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
             && self.matches_executable(target)
         {
             return 1;
@@ -312,9 +343,12 @@ impl NowPlaying {
     /// AppsFolder namespace. Never accept navigation or command syntax here.
     pub fn registered_shell_target(&self) -> Option<std::path::PathBuf> {
         let id = &self.source_id;
-        if id.is_empty() || id.len() > 255
+        if id.is_empty()
+            || id.len() > 255
             || !id.as_bytes()[0].is_ascii_alphanumeric()
-            || !id.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-!".contains(&c))
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-!".contains(&c))
             || id.contains("..")
         {
             return None;
@@ -953,15 +987,30 @@ mod tests {
     #[test]
     fn artist_source_attribution_preserves_the_app_when_artist_is_long() {
         let fit = |s: &str| s.encode_utf16().count() <= 24;
-        assert_eq!(fit_artist_source("Artist", "Spotify", fit), "Artist • Spotify");
+        assert_eq!(
+            fit_artist_source("Artist", "Spotify", fit),
+            "Artist • Spotify"
+        );
         let result = fit_artist_source(&"Long artist name ".repeat(20), "Spotify", fit);
         assert!(result.ends_with("… • Spotify") && fit(&result));
-        assert_eq!(fit_artist_source("Artist", "Spotify", |s| s.chars().count() <= 7), "Spotify");
-        assert_eq!(fit_artist_source("Artist", "Spotify", |s| s.chars().count() <= 4), "Spo…");
+        assert_eq!(
+            fit_artist_source("Artist", "Spotify", |s| s.chars().count() <= 7),
+            "Spotify"
+        );
+        assert_eq!(
+            fit_artist_source("Artist", "Spotify", |s| s.chars().count() <= 4),
+            "Spo…"
+        );
         let result = fit_artist_source(&"🎵".repeat(80), "Browser", fit);
         assert!(result.ends_with(" • Browser") && fit(&result) && !result.contains('�'));
-        assert_eq!(fit_artist_source("", "Spotify", |_| true), "Unknown artist • Spotify");
-        assert_eq!(fit_artist_source("Artist", "", |_| true), "Artist • Unknown app");
+        assert_eq!(
+            fit_artist_source("", "Spotify", |_| true),
+            "Unknown artist • Spotify"
+        );
+        assert_eq!(
+            fit_artist_source("Artist", "", |_| true),
+            "Artist • Unknown app"
+        );
     }
 
     #[test]
@@ -971,27 +1020,57 @@ mod tests {
             ..Default::default()
         };
         let mut window = crate::types::AppWindow {
-            hwnd: 1, owner_pid: 1, owner_thread: 1, monitor_handle: 1,
-            current_desktop: true, title: "Spotify".into(),
+            hwnd: 1,
+            owner_pid: 1,
+            owner_thread: 1,
+            monitor_handle: 1,
+            current_desktop: true,
+            title: "Spotify".into(),
             exe: "C:\\Apps\\spotify.exe".into(),
-            app_id: Some("another.Package_123!App".into()), minimized: false,
+            app_id: Some("another.Package_123!App".into()),
+            minimized: false,
         };
         assert_eq!(media.window_match_rank(&window), 0);
         window.app_id = None;
         assert_eq!(media.window_match_rank(&window), 1);
         window.app_id = Some(media.source_id.to_lowercase());
         assert_eq!(media.window_match_rank(&window), 2);
-        assert_eq!(media.launcher_match_rank(Path::new(
-            "shell:AppsFolder\\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify")), 2);
-        assert_eq!(media.launcher_match_rank(Path::new("C:\\Apps\\spotify.exe")), 1);
-        assert_eq!(media.launcher_match_rank(Path::new("C:\\Apps\\not-spotify.exe")), 0);
+        assert_eq!(
+            media.launcher_match_rank(Path::new(
+                "shell:AppsFolder\\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"
+            )),
+            2
+        );
+        assert_eq!(
+            media.launcher_match_rank(Path::new("C:\\Apps\\spotify.exe")),
+            1
+        );
+        assert_eq!(
+            media.launcher_match_rank(Path::new("C:\\Apps\\not-spotify.exe")),
+            0
+        );
         assert_eq!(media.launcher_match_rank(Path::new("spotify.exe")), 0);
-        assert_eq!(media.launcher_match_rank(Path::new(r"\\server\share\spotify.exe")), 0);
-        assert_eq!(media.registered_shell_target().unwrap(),
-            Path::new("shell:AppsFolder\\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
-        for id in ["", "../Spotify", "shell:AppsFolder\\Other!App", "C:\\Apps\\spotify.exe",
-            "spotify.exe -arg", "abc..def", "http://example.com"] {
-            let media = NowPlaying { source_id: id.into(), ..Default::default() };
+        assert_eq!(
+            media.launcher_match_rank(Path::new(r"\\server\share\spotify.exe")),
+            0
+        );
+        assert_eq!(
+            media.registered_shell_target().unwrap(),
+            Path::new("shell:AppsFolder\\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify")
+        );
+        for id in [
+            "",
+            "../Spotify",
+            "shell:AppsFolder\\Other!App",
+            "C:\\Apps\\spotify.exe",
+            "spotify.exe -arg",
+            "abc..def",
+            "http://example.com",
+        ] {
+            let media = NowPlaying {
+                source_id: id.into(),
+                ..Default::default()
+            };
             assert!(media.registered_shell_target().is_none(), "{id}");
         }
     }

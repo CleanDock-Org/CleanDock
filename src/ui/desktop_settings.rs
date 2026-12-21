@@ -1897,12 +1897,7 @@ fn app_rules(ui: &mut Ui, p: Palette, next: &mut Settings, icons: bool) {
     }
 }
 pub(super) fn topbar_preferences(ui: &mut Ui, p: Palette, next: &mut Settings) {
-    ui.label(
-        RichText::new("Topbar")
-            .size(24.0)
-            .strong()
-            .color(p.text),
-    );
+    ui.label(RichText::new("Topbar").size(24.0).strong().color(p.text));
     settings_card(ui, p, "Rendering & Compatibility", |ui| {
         resettable_detail_switch(ui, p, &mut next.top_bar_native_beta, false, "Native rendering engine (Beta)", "Direct2D and DirectComposition. Native TopBar artwork with transparent composition. Automatic fallback if native rendering fails.", None);
     });
@@ -1950,7 +1945,9 @@ pub(super) fn topbar_preferences(ui: &mut Ui, p: Palette, next: &mut Settings) {
         ui.add_enabled_ui(next.top_bar_enabled, |ui| {
             resettable_switch(ui, p, &mut next.top_bar_file, true, "File Explorer");
             resettable_switch(ui, p, &mut next.top_bar_media, true, "Media playback");
-            if !next.top_bar_media { next.media_on_topbar = false; }
+            if !next.top_bar_media {
+                next.media_on_topbar = false;
+            }
             resettable_switch(ui, p, &mut next.top_bar_wifi, true, "Internet and Wi-Fi");
             resettable_switch(ui, p, &mut next.top_bar_battery, true, "Battery");
             resettable_switch(ui, p, &mut next.top_bar_search, true, "Search launcher");

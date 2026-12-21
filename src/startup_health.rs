@@ -115,7 +115,11 @@ pub(crate) fn begin(existing_profile: bool) -> bool {
         }
     };
     if safe {
-        tracing::warn!(version = VERSION, unfinished_starts = session.state.unfinished_starts, "Repeated unfinished startups triggered safe mode");
+        tracing::warn!(
+            version = VERSION,
+            unfinished_starts = session.state.unfinished_starts,
+            "Repeated unfinished startups triggered safe mode"
+        );
     }
     session.automatic_safe_mode = safe || !session.writable;
     session.automatic_safe_mode

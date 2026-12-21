@@ -49,7 +49,8 @@ pub fn topbar_color_key_active(hwnd: HWND) -> bool {
         let mut key = COLORREF(0);
         let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
         GetLayeredWindowAttributes(hwnd, Some(&mut key), None, Some(&mut flags)).is_ok()
-            && key == COLORREF(0) && flags.contains(LWA_COLORKEY)
+            && key == COLORREF(0)
+            && flags.contains(LWA_COLORKEY)
     }
 }
 

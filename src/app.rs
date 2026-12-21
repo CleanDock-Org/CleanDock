@@ -2201,7 +2201,9 @@ impl DockApp {
         }
         let height = self.panel_h() - 12.0;
         let measured = if height >= 36.0 {
-            self.media_text_widths.dock_title.max(self.media_text_widths.dock_artist)
+            self.media_text_widths
+                .dock_title
+                .max(self.media_text_widths.dock_artist)
         } else {
             self.media_text_widths.dock_title
         };
@@ -2438,12 +2440,20 @@ impl DockApp {
         // displays). Recheck against the actual icon bounds before painting.
         let actual_room = (media_right - bounds_left - slot_total).max(0.0);
         let media_width = if vertical {
-            if wanted > 0.0 && actual_room >= wanted { wanted } else { 0.0 }
+            if wanted > 0.0 && actual_room >= wanted {
+                wanted
+            } else {
+                0.0
+            }
         } else {
             let height = panel.height() - 12.0;
             let text = if height >= 36.0 {
-                self.media_text_widths.dock_title.max(self.media_text_widths.dock_artist)
-            } else { self.media_text_widths.dock_title };
+                self.media_text_widths
+                    .dock_title
+                    .max(self.media_text_widths.dock_artist)
+            } else {
+                self.media_text_widths.dock_title
+            };
             controls::media_slot_width(wanted.min(actual_room), text, height)
         };
         let media = if media_width > 0.0 {
@@ -2723,7 +2733,9 @@ impl DockApp {
         // retain their own click/drag handling.
         let bg = ui.interact(lay.panel, Id::new("dock_bg"), Sense::click_and_drag());
         let media_press = ui.input(|i| {
-            i.pointer.press_origin().is_some_and(|pt| lay.media.contains(pt))
+            i.pointer
+                .press_origin()
+                .is_some_and(|pt| lay.media.contains(pt))
         });
         // The media strip has its own interaction semantics. Only a drag
         // started outside it can reposition the dock itself.
@@ -2734,7 +2746,13 @@ impl DockApp {
                 actions.push(Action::MoveDock(pt, bg.drag_started(), bg.drag_stopped()));
             }
         }
-        if bg.secondary_clicked() && !ui.input(|i| i.pointer.interact_pos().is_some_and(|pt| lay.media.contains(pt))) {
+        if bg.secondary_clicked()
+            && !ui.input(|i| {
+                i.pointer
+                    .interact_pos()
+                    .is_some_and(|pt| lay.media.contains(pt))
+            })
+        {
             actions.push(Action::ContextDock);
         }
 
@@ -3335,10 +3353,14 @@ impl DockApp {
         if lay.media.is_positive() {
             // Capture the secondary click across the entire player, including
             // its transport buttons. Do not open the dock context menu.
-            if !self.safe_mode && ui.input(|i| {
-                i.pointer.secondary_clicked()
-                    && i.pointer.interact_pos().is_some_and(|pt| lay.media.contains(pt))
-            }) {
+            if !self.safe_mode
+                && ui.input(|i| {
+                    i.pointer.secondary_clicked()
+                        && i.pointer
+                            .interact_pos()
+                            .is_some_and(|pt| lay.media.contains(pt))
+                })
+            {
                 actions.push(Action::MoveMediaToTopbar);
             }
             if let Some(media) = self.media.as_ref() {
@@ -3367,7 +3389,8 @@ impl DockApp {
                     && self.settings.show_tooltips
                     && pointer.is_some_and(|pt| lay.media.contains(pt))
                 {
-                    let open_hint = if !self.safe_mode && !media.source_id.is_empty()
+                    let open_hint = if !self.safe_mode
+                        && !media.source_id.is_empty()
                         && controls::media_strip_has_cover(lay.media)
                     {
                         "\nClick album cover or track details to open app"
@@ -3871,8 +3894,13 @@ impl DockApp {
     fn receive_media(&mut self, ctx: &Context) {
         let mut measure_changed = false;
         while let Ok(media) = self.media_rx.try_recv() {
-            measure_changed |= self.media.as_ref().map(|m| (&m.title, &m.artist, &m.source_name))
-                != media.as_ref().map(|m| (&m.title, &m.artist, &m.source_name));
+            measure_changed |= self
+                .media
+                .as_ref()
+                .map(|m| (&m.title, &m.artist, &m.source_name))
+                != media
+                    .as_ref()
+                    .map(|m| (&m.title, &m.artist, &m.source_name));
             let old_icon = self.media.as_ref().and_then(|m| m.artwork.as_ref());
             let new_icon = media.as_ref().and_then(|m| m.artwork.as_ref());
             let changed = match (old_icon, new_icon) {
@@ -3894,10 +3922,12 @@ impl DockApp {
         let ppp = ctx.pixels_per_point();
         if measure_changed || (ppp - self.media_measure_ppp).abs() > 0.01 {
             self.media_measure_ppp = ppp;
-            self.media_text_widths = self.media.as_ref().map_or_else(
-                controls::MediaTextWidths::default,
-                |media| controls::measure_media_text(ctx, media),
-            );
+            self.media_text_widths = self
+                .media
+                .as_ref()
+                .map_or_else(controls::MediaTextWidths::default, |media| {
+                    controls::measure_media_text(ctx, media)
+                });
         }
     }
 
@@ -4556,10 +4586,12 @@ impl DockApp {
                 "Radio access unavailable: {e}. Open Windows settings."
             )),
         }
-        if owner == self.hwnd && !matches!(
-            self.page,
-            Page::Preferences | Page::Launcher | Page::Wifi | Page::Bluetooth
-        ) {
+        if owner == self.hwnd
+            && !matches!(
+                self.page,
+                Page::Preferences | Page::Launcher | Page::Wifi | Page::Bluetooth
+            )
+        {
             appearance::set_interactive(self.hwnd, false);
         }
     }
@@ -5158,7 +5190,11 @@ impl DockApp {
             Action::MoveMediaToTopbar => self.change_media_location(ctx, true),
             Action::OpenMediaSource(source_id) => {
                 // Only act on the source represented by the clicked artwork.
-                if self.media.as_ref().is_some_and(|m| m.source_id == source_id) {
+                if self
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| m.source_id == source_id)
+                {
                     self.open_media_source(ctx, MediaOpenOrigin::Dock);
                 }
             }

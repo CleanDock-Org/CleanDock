@@ -1210,17 +1210,25 @@ pub(crate) fn measure_media_text(
     ctx: &Context,
     media: &crate::platform::media::NowPlaying,
 ) -> MediaTextWidths {
-    let title = media.title.lines().next()
-        .filter(|line| !line.trim().is_empty()).unwrap_or("Now playing");
+    let title = media
+        .title
+        .lines()
+        .next()
+        .filter(|line| !line.trim().is_empty())
+        .unwrap_or("Now playing");
     let mut title_chars = title.chars().take(MAX_LABEL_CHARS + 1);
     let mut title: String = title_chars.by_ref().take(MAX_LABEL_CHARS).collect();
-    if title_chars.next().is_some() { title.push('…'); }
-    let artist = crate::platform::media::fit_artist_source(
-        &media.artist, &media.source_name, |s| s.chars().count() <= MAX_LABEL_CHARS,
-    );
-    let top_artist = crate::platform::media::fit_artist_source(
-        &media.artist, &media.source_name, |s| s.encode_utf16().count() <= 62,
-    );
+    if title_chars.next().is_some() {
+        title.push('…');
+    }
+    let artist =
+        crate::platform::media::fit_artist_source(&media.artist, &media.source_name, |s| {
+            s.chars().count() <= MAX_LABEL_CHARS
+        });
+    let top_artist =
+        crate::platform::media::fit_artist_source(&media.artist, &media.source_name, |s| {
+            s.encode_utf16().count() <= 62
+        });
     // Layout only: this painter never submits a visible shape.
     let painter = Painter::new(
         ctx.clone(),
@@ -1228,8 +1236,10 @@ pub(crate) fn measure_media_text(
         Rect::from_min_size(Pos2::ZERO, vec2(1.0, 1.0)),
     );
     let measure = |label: &str, size: f32| {
-        painter.layout_no_wrap(label.to_owned(), FontId::proportional(size), Color32::WHITE)
-            .size().x
+        painter
+            .layout_no_wrap(label.to_owned(), FontId::proportional(size), Color32::WHITE)
+            .size()
+            .x
     };
     MediaTextWidths {
         dock_title: measure(&title, 13.0),
@@ -1243,7 +1253,9 @@ pub(crate) fn measure_media_text(
 /// already crowded, reserve at most a play-only slot and keep overflow
 /// scrolling instead of letting a long song title displace more applications.
 pub(crate) fn media_room_for_icons(room: f32, app_slot: f32, count: usize) -> f32 {
-    if count == 0 { return room.max(0.0); }
+    if count == 0 {
+        return room.max(0.0);
+    }
     let slot = app_slot.max(0.0);
     let remaining = room - count as f32 * slot;
     if remaining >= MEDIA_PLAY_SLOT {
@@ -1269,7 +1281,11 @@ pub(crate) fn media_slot_width(room: f32, text_width: f32, height: f32) -> f32 {
     let chrome = MEDIA_GAP + artwork + 3.0 * button + 23.0;
     let minimum = (220.0 + MEDIA_GAP).max(chrome + 40.0);
     if room >= minimum {
-        let text_width = if text_width.is_finite() { text_width.max(0.0) } else { 0.0 };
+        let text_width = if text_width.is_finite() {
+            text_width.max(0.0)
+        } else {
+            0.0
+        };
         let desired = ((chrome + text_width + 6.0).max(minimum) / 8.0).ceil() * 8.0;
         desired.min(MEDIA_MAX_SLOT).min(room)
     } else if room >= MEDIA_ART_SLOT {
@@ -1574,9 +1590,16 @@ fn paint_media_strip(
         } else {
             let font = FontId::proportional(10.5);
             let attribution = crate::platform::media::fit_artist_source(
-                &media.artist, &media.source_name,
-                |label| label.chars().count() <= MAX_LABEL_CHARS
-                    && painter.layout_no_wrap(label.to_owned(), font.clone(), palette.muted).size().x <= r.width(),
+                &media.artist,
+                &media.source_name,
+                |label| {
+                    label.chars().count() <= MAX_LABEL_CHARS
+                        && painter
+                            .layout_no_wrap(label.to_owned(), font.clone(), palette.muted)
+                            .size()
+                            .x
+                            <= r.width()
+                },
             );
             fitted(painter, r, &attribution, 10.5, palette.muted);
         }
@@ -1586,22 +1609,27 @@ fn paint_media_strip(
     // area inside the player's child UI, excluding all playback controls.
     // The popup keeps its previous behavior; the dock's right-click is
     // handled by DockApp and must never activate the media application.
-    let open_source = !popup && layout.open_area().is_some_and(|area| {
-        let enabled = !media.source_id.is_empty();
-        let response = child.interact(
-            area,
-            Id::new("dock-media-open-source"),
-            if enabled { Sense::click() } else { Sense::hover() },
-        );
-        response.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::Button, enabled, "Open media application")
+    let open_source = !popup
+        && layout.open_area().is_some_and(|area| {
+            let enabled = !media.source_id.is_empty();
+            let response = child.interact(
+                area,
+                Id::new("dock-media-open-source"),
+                if enabled {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
+            );
+            response.widget_info(|| {
+                WidgetInfo::labeled(WidgetType::Button, enabled, "Open media application")
+            });
+            let clicked = enabled && response.clicked();
+            if enabled {
+                response.on_hover_cursor(CursorIcon::PointingHand);
+            }
+            clicked
         });
-        let clicked = enabled && response.clicked();
-        if enabled {
-            response.on_hover_cursor(CursorIcon::PointingHand);
-        }
-        clicked
-    });
 
     let previous = layout.previous.is_some_and(|r| {
         transport_button(
@@ -7123,9 +7151,16 @@ mod tests {
                 pressed,
                 modifiers: Modifiers::NONE,
             };
-            draw(vec![Event::PointerMoved(position), right(true)], &media, &mut actions);
+            draw(
+                vec![Event::PointerMoved(position), right(true)],
+                &media,
+                &mut actions,
+            );
             draw(vec![right(false)], &media, &mut actions);
-            assert!(actions.is_empty(), "right-click must only move the dock player");
+            assert!(
+                actions.is_empty(),
+                "right-click must only move the dock player"
+            );
         }
         click(layout.previous.unwrap().center(), |events| {
             draw(events, &media, &mut actions)
@@ -7136,10 +7171,13 @@ mod tests {
         click(layout.next.unwrap().center(), |events| {
             draw(events, &media, &mut actions)
         });
-        assert_eq!(actions, [
-            MediaStripAction::Transport(Action::Previous),
-            MediaStripAction::Transport(Action::Play),
-        ]);
+        assert_eq!(
+            actions,
+            [
+                MediaStripAction::Transport(Action::Previous),
+                MediaStripAction::Transport(Action::Play),
+            ]
+        );
         media.playing = true;
         media.can_next = true;
         actions.clear();
@@ -7151,15 +7189,21 @@ mod tests {
         click(layout.next.unwrap().center(), |events| {
             draw(events, &media, &mut actions)
         });
-        assert_eq!(actions, [
-            MediaStripAction::Transport(Action::Pause),
-            MediaStripAction::Transport(Action::Next),
-        ]);
+        assert_eq!(
+            actions,
+            [
+                MediaStripAction::Transport(Action::Pause),
+                MediaStripAction::Transport(Action::Next),
+            ]
+        );
         actions.clear();
         media.source_id.clear();
         draw(vec![], &media, &mut actions);
         click(cover, |events| draw(events, &media, &mut actions));
-        assert!(actions.is_empty(), "unknown source must not emit an open action");
+        assert!(
+            actions.is_empty(),
+            "unknown source must not emit an open action"
+        );
     }
 
     #[test]
@@ -7173,9 +7217,13 @@ mod tests {
                 if let Some(open) = layout.open_area() {
                     assert!(rect.contains_rect(open));
                     for control in [layout.previous, Some(layout.play_pause), layout.next]
-                        .into_iter().flatten()
+                        .into_iter()
+                        .flatten()
                     {
-                        assert!(!open.intersects(control), "media details must not intercept playback");
+                        assert!(
+                            !open.intersects(control),
+                            "media details must not intercept playback"
+                        );
                     }
                 }
                 let parts: Vec<Rect> = [
@@ -7208,15 +7256,24 @@ mod tests {
         let mut short = MediaTextWidths::default();
         let mut long = MediaTextWidths::default();
         let _ = ctx.run(RawInput::default(), |ctx| {
-            short = measure_media_text(ctx, &NowPlaying {
-                title: "Hi".into(), artist: "A".into(), source_name: "Spotify".into(),
-                ..Default::default()
-            });
-            long = measure_media_text(ctx, &NowPlaying {
-                title: "This is a very long song title that needs additional room".into(),
-                artist: "A long artist name".into(), source_name: "Spotify".into(),
-                ..Default::default()
-            });
+            short = measure_media_text(
+                ctx,
+                &NowPlaying {
+                    title: "Hi".into(),
+                    artist: "A".into(),
+                    source_name: "Spotify".into(),
+                    ..Default::default()
+                },
+            );
+            long = measure_media_text(
+                ctx,
+                &NowPlaying {
+                    title: "This is a very long song title that needs additional room".into(),
+                    artist: "A long artist name".into(),
+                    source_name: "Spotify".into(),
+                    ..Default::default()
+                },
+            );
         });
         assert!(long.dock_title > short.dock_title && long.topbar > short.topbar);
         let small = media_slot_width(1000.0, short.dock_title.max(short.dock_artist), 48.0);
@@ -7234,12 +7291,15 @@ mod tests {
                             assert!(width + count as f32 * 58.0 <= room as f32);
                         }
                         if width > 0.0 {
-                            let rect = Rect::from_min_size(Pos2::ZERO, vec2(width - MEDIA_GAP, height));
+                            let rect =
+                                Rect::from_min_size(Pos2::ZERO, vec2(width - MEDIA_GAP, height));
                             let layout = MediaLayout::new(rect).unwrap();
                             if let Some(open) = layout.open_area() {
                                 assert!(rect.contains_rect(open));
-                                for control in [layout.previous, Some(layout.play_pause), layout.next]
-                                    .into_iter().flatten()
+                                for control in
+                                    [layout.previous, Some(layout.play_pause), layout.next]
+                                        .into_iter()
+                                        .flatten()
                                 {
                                     assert!(!open.intersects(control));
                                 }

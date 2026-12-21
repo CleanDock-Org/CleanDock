@@ -161,7 +161,12 @@ impl BatteryDisplay {
             text,
             charge,
             flags,
-            width: BATTERY_WIDTH + if show && !inside { BATTERY_PERCENT_WIDTH } else { 0.0 },
+            width: BATTERY_WIDTH
+                + if show && !inside {
+                    BATTERY_PERCENT_WIDTH
+                } else {
+                    0.0
+                },
         }
     }
 }
@@ -231,21 +236,36 @@ pub(super) fn bar_bounds(mon: Mon) -> RECT {
 fn center_media_size(room: i32, scale: f32, text_width: f32) -> Option<(i32, i32)> {
     let px = |dip: f32| (dip * scale).round().max(1.0) as i32;
     let available = room.min(px(MEDIA_MAX_WIDTH));
-    if available < px(60.0) { return None; }
+    if available < px(60.0) {
+        return None;
+    }
     let transport = px(BUTTON);
     let details = px(MEDIA_MIN_DETAILS_WIDTH);
     // Keep full transport controls when they fit with the details; otherwise
     // keep play/pause, falling back to a compact label on very narrow screens.
-    let buttons = if available >= details + 3 * transport { 3 }
-        else if available >= px(80.0) { 1 } else { 0 };
+    let buttons = if available >= details + 3 * transport {
+        3
+    } else if available >= px(80.0) {
+        1
+    } else {
+        0
+    };
     if available < details + buttons * transport {
-        return Some((available.min(px(if buttons == 1 { 80.0 } else { 60.0 })), buttons));
+        return Some((
+            available.min(px(if buttons == 1 { 80.0 } else { 60.0 })),
+            buttons,
+        ));
     }
-    let text_width = if text_width.is_finite() { text_width.max(0.0) } else { 0.0 };
+    let text_width = if text_width.is_finite() {
+        text_width.max(0.0)
+    } else {
+        0.0
+    };
     // Extra padding allows for font metrics and the legibility outline in
     // both DirectWrite and egui. Quantize in logical points, never beyond room.
-    let requested = ((MEDIA_TEXT_INSET + 4.0 + text_width + 10.0)
-        .max(MEDIA_MIN_DETAILS_WIDTH) / 8.0).ceil() * 8.0;
+    let requested =
+        ((MEDIA_TEXT_INSET + 4.0 + text_width + 10.0).max(MEDIA_MIN_DETAILS_WIDTH) / 8.0).ceil()
+            * 8.0;
     let width = (px(requested.min(MEDIA_MAX_WIDTH)) + buttons * transport).min(available);
     Some((width, buttons))
 }
@@ -269,7 +289,11 @@ fn native_items(
     let file_right = left + px(52.0);
     // Give the status controls priority over decorative clock space.
     let mut required = px(32.0);
-    for enabled in [settings.top_bar_search, settings.top_bar_wifi, settings.top_bar_media && center_title.is_none()] {
+    for enabled in [
+        settings.top_bar_search,
+        settings.top_bar_wifi,
+        settings.top_bar_media && center_title.is_none(),
+    ] {
         if enabled {
             required += px(BUTTON);
         }
@@ -278,11 +302,19 @@ fn native_items(
         required += px(battery.width);
     }
     let file_fits = settings.top_bar_file && right >= file_right + px(2.0) + required;
-    let boundary = if file_fits { file_right + px(2.0) } else { left };
+    let boundary = if file_fits {
+        file_right + px(2.0)
+    } else {
+        left
+    };
     if file_fits {
         items.push(NativeItem::new(5, left, file_right, "File"));
     }
-    let clock_width = if settings.top_bar_date && settings.show_clock { 176.0 } else { 100.0 };
+    let clock_width = if settings.top_bar_date && settings.show_clock {
+        176.0
+    } else {
+        100.0
+    };
     let show_clock = !clock.is_empty() && right - boundary >= required + px(clock_width);
     let mut add = |action: i32, label: &str, width: f32, battery: Option<&BatteryDisplay>| {
         let width = px(width);
@@ -339,7 +371,12 @@ fn native_items(
                 x += transport;
             }
             if full || compact {
-                items.push(NativeItem::new(if playing { MEDIA_PAUSE } else { MEDIA_PLAY }, x, x + transport, ""));
+                items.push(NativeItem::new(
+                    if playing { MEDIA_PAUSE } else { MEDIA_PLAY },
+                    x,
+                    x + transport,
+                    "",
+                ));
                 x += transport;
             }
             if full {
@@ -353,7 +390,11 @@ fn native_items(
 // The composition targets have their own origins. Keep the original
 // monitor-relative items unchanged for popup placement and action dispatch.
 fn native_cluster(items: &[NativeItem], slot: i32) -> Option<(i32, i32, Vec<NativeItem>)> {
-    let mut cluster: Vec<_> = items.iter().copied().filter(|i| item_slot(i.action) == slot).collect();
+    let mut cluster: Vec<_> = items
+        .iter()
+        .copied()
+        .filter(|i| item_slot(i.action) == slot)
+        .collect();
     let left = cluster.iter().map(|i| i.left).min()?;
     let right = cluster.iter().map(|i| i.right).max()?;
     for item in &mut cluster {
@@ -434,15 +475,26 @@ fn outlined_text(
     );
 }
 
-fn fit_media_line(p: &Painter, rect: Rect, value: &str, size: f32, color: Color32, shadow: Color32) {
-    if !rect.is_positive() { return; }
+fn fit_media_line(
+    p: &Painter,
+    rect: Rect,
+    value: &str,
+    size: f32,
+    color: Color32,
+    shadow: Color32,
+) {
+    if !rect.is_positive() {
+        return;
+    }
     let painter = p.with_clip_rect(rect);
     let font = FontId::proportional(size);
     let chars: Vec<char> = value.chars().collect();
     let width = (rect.width() - 2.0).max(0.0);
     let layout = |n: usize, ellipsis: bool| {
         let mut label: String = chars[..n].iter().collect();
-        if ellipsis { label.push('…'); }
+        if ellipsis {
+            label.push('…');
+        }
         painter.layout_no_wrap(label, font.clone(), color)
     };
     let mut label: String = chars.iter().collect();
@@ -450,57 +502,108 @@ fn fit_media_line(p: &Painter, rect: Rect, value: &str, size: f32, color: Color3
         let (mut lo, mut hi) = (0, chars.len());
         while lo < hi {
             let mid = (lo + hi).div_ceil(2);
-            if layout(mid, true).size().x <= width { lo = mid; }
-            else { hi = mid - 1; }
+            if layout(mid, true).size().x <= width {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
         }
         label = chars[..lo].iter().collect();
         label.push('…');
     }
     let at = pos2(rect.left() + 1.0, rect.center().y);
     // Keep the two independently clipped lines legible over wallpapers.
-    for offset in [vec2(-0.8,0.0),vec2(0.8,0.0),vec2(0.0,0.8),vec2(0.0,-0.8)] {
-        painter.text(at + offset, Align2::LEFT_CENTER, &label, font.clone(), shadow);
+    for offset in [
+        vec2(-0.8, 0.0),
+        vec2(0.8, 0.0),
+        vec2(0.0, 0.8),
+        vec2(0.0, -0.8),
+    ] {
+        painter.text(
+            at + offset,
+            Align2::LEFT_CENTER,
+            &label,
+            font.clone(),
+            shadow,
+        );
     }
     painter.text(at, Align2::LEFT_CENTER, &label, font, color);
 }
 
 fn paint_media_details(
-    p: &Painter, rect: Rect, item: &NativeItem, artwork: Option<&TextureHandle>,
-    fg: Color32, shadow: Color32,
+    p: &Painter,
+    rect: Rect,
+    item: &NativeItem,
+    artwork: Option<&TextureHandle>,
+    fg: Color32,
+    shadow: Color32,
 ) {
     let p = p.with_clip_rect(rect);
     // The backing belongs to the cover only; the rest of TopBar is transparent.
     let scale = rect.height() / HEIGHT;
     let side = MEDIA_COVER_SIZE * scale;
-    let cover = Rect::from_min_size(pos2(rect.left() + 3.0*scale, rect.center().y - side/2.0), vec2(side, side));
-    p.rect_filled(cover, 4.0*scale, Color32::from_rgb(35, 42, 52));
+    let cover = Rect::from_min_size(
+        pos2(rect.left() + 3.0 * scale, rect.center().y - side / 2.0),
+        vec2(side, side),
+    );
+    p.rect_filled(cover, 4.0 * scale, Color32::from_rgb(35, 42, 52));
     if let Some(texture) = artwork {
         let [w, h] = texture.size();
         if w > 0 && h > 0 {
             let factor = side / w.max(h) as f32;
-            let fitted = Rect::from_center_size(cover.center(), vec2(w as f32*factor,h as f32*factor));
-            p.image(texture.id(), fitted, Rect::from_min_max(Pos2::ZERO, pos2(1.0,1.0)), Color32::WHITE);
+            let fitted =
+                Rect::from_center_size(cover.center(), vec2(w as f32 * factor, h as f32 * factor));
+            p.image(
+                texture.id(),
+                fitted,
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
         }
     } else {
         let c = cover.center();
-        p.circle_filled(c + vec2(-2.5,4.0)*scale, 2.8*scale, fg);
-        p.line_segment([c+vec2(0.0,4.0)*scale,c+vec2(0.0,-6.5)*scale], Stroke::new(1.7*scale,fg));
-        p.line_segment([c+vec2(0.0,-6.5)*scale,c+vec2(5.0,-3.8)*scale], Stroke::new(1.7*scale,fg));
+        p.circle_filled(c + vec2(-2.5, 4.0) * scale, 2.8 * scale, fg);
+        p.line_segment(
+            [c + vec2(0.0, 4.0) * scale, c + vec2(0.0, -6.5) * scale],
+            Stroke::new(1.7 * scale, fg),
+        );
+        p.line_segment(
+            [c + vec2(0.0, -6.5) * scale, c + vec2(5.0, -3.8) * scale],
+            Stroke::new(1.7 * scale, fg),
+        );
     }
     let text_left = rect.left() + MEDIA_TEXT_INSET * scale;
-    let text_right = rect.right() - 4.0*scale;
-    let title = Rect::from_min_max(pos2(text_left,rect.top()+1.0*scale),pos2(text_right,rect.top()+15.0*scale));
-    let artist = Rect::from_min_max(pos2(text_left,rect.top()+15.0*scale),pos2(text_right,rect.bottom()-1.0*scale));
-    fit_media_line(&p,title,&decode_label(&item.text),12.0*scale,fg,shadow);
+    let text_right = rect.right() - 4.0 * scale;
+    let title = Rect::from_min_max(
+        pos2(text_left, rect.top() + 1.0 * scale),
+        pos2(text_right, rect.top() + 15.0 * scale),
+    );
+    let artist = Rect::from_min_max(
+        pos2(text_left, rect.top() + 15.0 * scale),
+        pos2(text_right, rect.bottom() - 1.0 * scale),
+    );
+    fit_media_line(
+        &p,
+        title,
+        &decode_label(&item.text),
+        12.0 * scale,
+        fg,
+        shadow,
+    );
     let ink = Color32::from_rgb(224, 227, 234);
     let size = 10.0 * scale;
     let attribution = decode_label(&item.artist);
     let attribution = if let Some((name, source)) = attribution.rsplit_once(" • ") {
         let font = FontId::proportional(size);
         platform::media::fit_artist_source(name, source, |label| {
-            p.layout_no_wrap(label.to_owned(), font.clone(), ink).size().x <= (artist.width() - 2.0).max(0.0)
+            p.layout_no_wrap(label.to_owned(), font.clone(), ink)
+                .size()
+                .x
+                <= (artist.width() - 2.0).max(0.0)
         })
-    } else { attribution };
+    } else {
+        attribution
+    };
     fit_media_line(&p, artist, &attribution, size, ink, shadow);
 }
 
@@ -520,12 +623,23 @@ fn paint_battery(p: &Painter, r: Rect, battery: &BatteryDisplay, fg: Color32, sh
         let inner = body.shrink(2.0);
         let fill = Rect::from_min_size(
             inner.min,
-            vec2(inner.width() * battery.charge as f32 / 100.0, inner.height()),
+            vec2(
+                inner.width() * battery.charge as f32 / 100.0,
+                inner.height(),
+            ),
         );
         let color = if charging || (ac && battery.charge == 100) {
-            if inside { Color32::from_rgb(23, 120, 80) } else { green }
+            if inside {
+                Color32::from_rgb(23, 120, 80)
+            } else {
+                green
+            }
         } else if !ac && battery.charge <= 20 {
-            if inside { Color32::from_rgb(150, 54, 68) } else { Color32::from_rgb(246, 97, 105) }
+            if inside {
+                Color32::from_rgb(150, 54, 68)
+            } else {
+                Color32::from_rgb(246, 97, 105)
+            }
         } else if inside {
             Color32::from_rgb(65, 79, 96)
         } else {
@@ -561,10 +675,20 @@ fn paint_battery(p: &Painter, r: Rect, battery: &BatteryDisplay, fg: Color32, sh
         p.add(Shape::mesh(bolt));
     }
     if !battery.text.is_empty() {
-        let at = if inside { c } else { pos2(r.left() + BATTERY_PERCENT_WIDTH / 2.0, c.y) };
+        let at = if inside {
+            c
+        } else {
+            pos2(r.left() + BATTERY_PERCENT_WIDTH / 2.0, c.y)
+        };
         let font = FontId::proportional(if inside { 10.5 } else { 12.0 });
         // Subtle single shadow and clean numerals, rather than a heavy outline.
-        p.text(at + vec2(0.0, 0.75), Align2::CENTER_CENTER, &battery.text, font.clone(), shadow);
+        p.text(
+            at + vec2(0.0, 0.75),
+            Align2::CENTER_CENTER,
+            &battery.text,
+            font.clone(),
+            shadow,
+        );
         p.text(at, Align2::CENTER_CENTER, &battery.text, font, fg);
     }
 }
@@ -637,7 +761,10 @@ fn media_hover_text(action: i32, title: &str, artist: &str, source: &str) -> Str
     if action == MEDIA_OPEN {
         format!("{title}\nArtist: {artist}\nPlaying on: {source}\nClick to open app · Right-click to move to Dock")
     } else {
-        format!("{}\n{title}\nArtist: {artist}\nPlaying on: {source}\nRight-click to move to Dock", item_label(action))
+        format!(
+            "{}\n{title}\nArtist: {artist}\nPlaying on: {source}\nRight-click to move to Dock",
+            item_label(action)
+        )
     }
 }
 
@@ -653,12 +780,21 @@ fn offer_item_tooltips(
         label.clear();
         if let Some(media) = media.filter(|_| item_slot(item.action) == 2) {
             label.extend(
-                media_hover_text(item.action, &media.title, &media.artist, &media.source_name).encode_utf16(),
+                media_hover_text(item.action, &media.title, &media.artist, &media.source_name)
+                    .encode_utf16(),
             );
         } else if item_slot(item.action) == 2 {
-            label.extend(format!("{}\nRight-click to move to Dock",
-                if item.action == MEDIA_OPEN { "No active media application" } else { item_label(item.action) }
-            ).encode_utf16());
+            label.extend(
+                format!(
+                    "{}\nRight-click to move to Dock",
+                    if item.action == MEDIA_OPEN {
+                        "No active media application"
+                    } else {
+                        item_label(item.action)
+                    }
+                )
+                .encode_utf16(),
+            );
         } else {
             label.extend(item_label(item.action).encode_utf16());
         }
@@ -696,8 +832,11 @@ impl DockApp {
     // If it is disabled or a narrow display cannot fit the player, the dock
     // retains it rather than leaving playback controls inaccessible.
     pub(in crate::app) fn media_on_topbar_active(&self) -> bool {
-        if self.safe_mode || !self.settings.show_media || !self.settings.media_on_topbar
-            || !self.settings.top_bar_enabled || !self.settings.top_bar_media
+        if self.safe_mode
+            || !self.settings.show_media
+            || !self.settings.media_on_topbar
+            || !self.settings.top_bar_enabled
+            || !self.settings.top_bar_media
         {
             return false;
         }
@@ -706,15 +845,31 @@ impl DockApp {
         };
         let place = bar_bounds(mon);
         let battery = BatteryDisplay::new(&self.power, &self.settings);
-        let clock = if self.settings.show_clock || self.settings.top_bar_date { "Clock" } else { "" };
+        let clock = if self.settings.show_clock || self.settings.top_bar_date {
+            "Clock"
+        } else {
+            ""
+        };
         native_items(
-            place.right - place.left, (place.bottom - place.top) as f32 / HEIGHT,
-            &self.settings, &battery, clock, false, false, Some("Media"), "Artist", 0.0,
-        ).iter().any(|i| i.action == MEDIA_OPEN)
+            place.right - place.left,
+            (place.bottom - place.top) as f32 / HEIGHT,
+            &self.settings,
+            &battery,
+            clock,
+            false,
+            false,
+            Some("Media"),
+            "Artist",
+            0.0,
+        )
+        .iter()
+        .any(|i| i.action == MEDIA_OPEN)
     }
 
     pub(in crate::app) fn change_media_location(&mut self, ctx: &Context, to_top: bool) {
-        if self.safe_mode { return; }
+        if self.safe_mode {
+            return;
+        }
         self.pending_media_open = None;
         if to_top {
             if !self.settings.top_bar_enabled {
@@ -727,7 +882,10 @@ impl DockApp {
             if !self.media_on_topbar_active() {
                 self.settings.media_on_topbar = false;
                 self.settings.top_bar_media = old;
-                self.notify("There is not enough room in TopBar; the media player stays in the dock.".into());
+                self.notify(
+                    "There is not enough room in TopBar; the media player stays in the dock."
+                        .into(),
+                );
                 return;
             }
         } else {
@@ -736,56 +894,74 @@ impl DockApp {
             self.settings.top_bar_media = false;
             self.settings.show_media = true;
         }
-        if self.save_at.is_none() { self.save_at = Some(Instant::now()); }
+        if self.save_at.is_none() {
+            self.save_at = Some(Instant::now());
+        }
         ctx.request_repaint();
     }
 
     // Keep application activation separate from playback and placement actions.
     // The window list is already ordered front-to-back by the shell watcher.
     fn try_open_media_source(&mut self) -> bool {
-        let Some(media) = self.media.clone() else { return false; };
+        let Some(media) = self.media.clone() else {
+            return false;
+        };
         if self.safe_mode || media.source_id.is_empty() {
             return false;
         }
-        let window = [2, 1].into_iter().find_map(|rank| {
-            [true, false].into_iter().find_map(|current| {
-                self.snapshot.windows.iter().find(|window| {
-                    window.current_desktop == current
-                        && media.window_match_rank(window) == rank
-                        && shell::window_matches(window)
+        let window = [2, 1]
+            .into_iter()
+            .find_map(|rank| {
+                [true, false].into_iter().find_map(|current| {
+                    self.snapshot.windows.iter().find(|window| {
+                        window.current_desktop == current
+                            && media.window_match_rank(window) == rank
+                            && shell::window_matches(window)
+                    })
                 })
             })
-        }).cloned();
+            .cloned();
         if let Some(window) = window {
             self.secondary_panel = None;
-            if self.quick_open { self.close_panel(); }
+            if self.quick_open {
+                self.close_panel();
+            }
             shell::activate_window(&window);
             return true;
         }
 
         // Exact registered AppIDs beat executable aliases. Use only installed
         // targets, and never pass media metadata or shortcut arguments to an EXE.
-        let exact = self.launcher_apps.iter()
+        let exact = self
+            .launcher_apps
+            .iter()
             .find(|entry| media.launcher_match_rank(&entry.target) == 2)
             .map(|entry| entry.target.clone());
         // If several distinct executables match a desktop alias, there is
         // no reliable way to know which installed copy owns the session.
         let executable = {
-            let mut candidates = self.launcher_apps.iter()
+            let mut candidates = self
+                .launcher_apps
+                .iter()
                 .filter(|entry| media.launcher_match_rank(&entry.target) == 1);
             candidates.next().and_then(|first| {
                 let key = key_of(&first.target);
-                candidates.all(|entry| key_of(&entry.target) == key)
+                candidates
+                    .all(|entry| key_of(&entry.target) == key)
                     .then(|| first.target.clone())
             })
         };
         let registered = media.registered_shell_target();
         self.secondary_panel = None;
-        if self.quick_open { self.close_panel(); }
+        if self.quick_open {
+            self.close_panel();
+        }
         // Shell lookup uses the existing AppsFolder/PIDL launcher. A bare
         // desktop executable is never executed directly from the session ID.
         if let Some(target) = exact.as_ref() {
-            if launcher::launch(target, "").is_ok() { return true; }
+            if launcher::launch(target, "").is_ok() {
+                return true;
+            }
         }
         if let Some(target) = registered.as_ref() {
             if exact.as_ref() != Some(target) && launcher::launch(target, "").is_ok() {
@@ -793,23 +969,33 @@ impl DockApp {
             }
         }
         if let Some(target) = executable.as_ref() {
-            if launcher::launch(target, "").is_ok() { return true; }
+            if launcher::launch(target, "").is_ok() {
+                return true;
+            }
         }
         false
     }
 
-pub(crate) fn open_media_source(&mut self, ctx: &Context, origin: MediaOpenOrigin) {
+    pub(crate) fn open_media_source(&mut self, ctx: &Context, origin: MediaOpenOrigin) {
         self.pending_media_open = None;
-        if self.safe_mode || !self.settings.show_media
+        if self.safe_mode
+            || !self.settings.show_media
             || self.media_on_topbar_active() != (origin == MediaOpenOrigin::Topbar)
         {
             return;
         }
-        let Some(id) = self.media.as_ref().map(|m| m.source_id.clone()).filter(|id| !id.is_empty()) else {
+        let Some(id) = self
+            .media
+            .as_ref()
+            .map(|m| m.source_id.clone())
+            .filter(|id| !id.is_empty())
+        else {
             self.notify("No active media application to open.".into());
             return;
         };
-        if self.try_open_media_source() { return; }
+        if self.try_open_media_source() {
+            return;
+        }
         // A tray-only desktop app may need the installed-app catalogue.
         // Refresh it on the existing worker, not on the dock render path.
         self.refresh_launcher();
@@ -820,14 +1006,19 @@ pub(crate) fn open_media_source(&mut self, ctx: &Context, origin: MediaOpenOrigi
             self.notify("Could not locate the active media application.".into());
         }
     }
-pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
-    
-        let Some((id, started, origin)) = self.pending_media_open.as_ref() else { return; };
+    pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
+        let Some((id, started, origin)) = self.pending_media_open.as_ref() else {
+            return;
+        };
         // A delayed catalogue lookup must remain tied to the same visible
         // player and session, whether the click came from the dock or TopBar.
-        if self.safe_mode || !self.settings.show_media
+        if self.safe_mode
+            || !self.settings.show_media
             || self.media_on_topbar_active() != (*origin == MediaOpenOrigin::Topbar)
-            || self.media.as_ref().is_none_or(|media| &media.source_id != id)
+            || self
+                .media
+                .as_ref()
+                .is_none_or(|media| &media.source_id != id)
         {
             self.pending_media_open = None;
             return;
@@ -852,32 +1043,49 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
             if native {
                 clock = format!("{}/{} ", now.wMonth, now.wDay);
             } else {
-                let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+                let months = [
+                    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+                    "Dec",
+                ];
                 if let Some(month) = months.get(usize::from(now.wMonth.saturating_sub(1))) {
                     clock = format!("{month} {} ", now.wDay);
                 }
             }
         }
         if self.settings.show_clock {
-            clock.push_str(&format_clock(now.wHour, now.wMinute, self.settings.clock_24h));
+            clock.push_str(&format_clock(
+                now.wHour,
+                now.wMinute,
+                self.settings.clock_24h,
+            ));
         }
         let battery = BatteryDisplay::new(&self.power, &self.settings);
-        let title = self.media.as_ref().and_then(|m| m.title.lines().next())
-            .filter(|t| !t.trim().is_empty()).unwrap_or("Now playing");
+        let title = self
+            .media
+            .as_ref()
+            .and_then(|m| m.title.lines().next())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or("Now playing");
         let moved = self.media_on_topbar_active();
         let artist = if moved {
             self.media.as_ref().map_or_else(
                 || "No active player".to_owned(),
-                |media| platform::media::fit_artist_source(&media.artist, &media.source_name, |label| {
-                    label.encode_utf16().count() <= 62
-                }),
+                |media| {
+                    platform::media::fit_artist_source(&media.artist, &media.source_name, |label| {
+                        label.encode_utf16().count() <= 62
+                    })
+                },
             )
         } else {
             String::new()
         };
         let items = native_items(
-            place.right - place.left, (place.bottom - place.top) as f32 / HEIGHT,
-            &self.settings, &battery, &clock, self.radios.wifi == Some(false),
+            place.right - place.left,
+            (place.bottom - place.top) as f32 / HEIGHT,
+            &self.settings,
+            &battery,
+            &clock,
+            self.radios.wifi == Some(false),
             self.media.as_ref().is_some_and(|m| m.playing),
             moved.then_some(title),
             &artist,
@@ -894,7 +1102,11 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
         {
             return false;
         }
-        if self.secondary_panel.as_ref().is_some_and(|p| p.topbar && p.device == mon.identity()) {
+        if self
+            .secondary_panel
+            .as_ref()
+            .is_some_and(|p| p.topbar && p.device == mon.identity())
+        {
             return true;
         }
         if self.settings.top_bar_desktop_only {
@@ -953,7 +1165,8 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
         }
         // Reserve continuously on all enabled monitors. This is independent
         // of the selected renderer, popup focus and momentary bar visibility.
-        let reservations: Vec<_> = displays.iter()
+        let reservations: Vec<_> = displays
+            .iter()
             .map(|mon| (mon.full, (HEIGHT * mon.scale()).round().max(1.0) as i32))
             .collect();
         platform::topbar_appbar::sync(&reservations);
@@ -965,9 +1178,9 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
             let id = Id::new("topbar-overlap-checked");
             let now = Instant::now();
             let due = ctx.data_mut(|d| {
-                if d.get_temp::<Instant>(id).is_some_and(|at| {
-                    now.duration_since(at) < Duration::from_millis(250)
-                }) {
+                if d.get_temp::<Instant>(id)
+                    .is_some_and(|at| now.duration_since(at) < Duration::from_millis(250))
+                {
                     false
                 } else {
                     d.insert_temp(id, now);
@@ -975,11 +1188,11 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
                 }
             });
             if due {
-                let active = appearance::foreground_window().and_then(|hwnd| {
-                    self.snapshot.windows.iter().find(|w| w.hwnd == hwnd)
-                });
+                let active = appearance::foreground_window()
+                    .and_then(|hwnd| self.snapshot.windows.iter().find(|w| w.hwnd == hwnd));
                 let target = active.and_then(|window| {
-                    displays.iter()
+                    displays
+                        .iter()
                         .find(|m| m.handle.0 as isize == window.monitor_handle)
                         .filter(|mon| self.top_bar_visible(**mon))
                         .map(|mon| (window, *mon))
@@ -988,7 +1201,10 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
                     // If the Shell has not accepted the reservation yet, the
                     // rendered bar still occupies this physical strip.
                     if platform::topbar_appbar::avoid_overlap(
-                        self.hwnd, window, mon.full, bar_bounds(mon),
+                        self.hwnd,
+                        window,
+                        mon.full,
+                        bar_bounds(mon),
                     ) {
                         ctx.request_repaint();
                     }
@@ -1011,7 +1227,9 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
                 ctx.data_mut(|d| d.insert_temp(id, false));
             }
         }
-        unsafe { cd_bar_begin(); }
+        unsafe {
+            cd_bar_begin();
+        }
         for mon in displays {
             let desired = self.top_bar_visible(mon);
             let id = Id::new(("topbar-visibility", mon.identity()));
@@ -1054,35 +1272,57 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
         let place = bar_bounds(mon);
         let w = place.right - place.left;
         let h = place.bottom - place.top;
-        if w <= 0 || h <= 0 { return false; }
+        if w <= 0 || h <= 0 {
+            return false;
+        }
         let monitor = mon.handle.0 as isize;
         let (items, _) = self.topbar_items(place, true);
         let submit = |slot: i32| -> i32 {
             let Some((left, width, local)) = native_cluster(&items, slot) else {
                 return if slot == 1 { -1 } else { 0 };
             };
-            let artwork = if visible && slot == 2
-                && local.iter().any(|i| i.action == MEDIA_OPEN && i.battery_flags & MEDIA_DETAILS != 0)
+            let artwork = if visible
+                && slot == 2
+                && local
+                    .iter()
+                    .any(|i| i.action == MEDIA_OPEN && i.battery_flags & MEDIA_DETAILS != 0)
             {
-                self.media.as_ref().and_then(|m| m.artwork.as_deref())
+                self.media
+                    .as_ref()
+                    .and_then(|m| m.artwork.as_deref())
                     .filter(|a| {
                         let [w, h] = a.size;
-                        w > 0 && h > 0 && w <= 256 && h <= 256 &&
-                            a.rgba.len() == w * h * 4
+                        w > 0 && h > 0 && w <= 256 && h <= 256 && a.rgba.len() == w * h * 4
                     })
-            } else { None };
-            let (rgba, bytes, aw, ah) = artwork.map_or(
-                (std::ptr::null(), 0, 0, 0),
-                |a| (a.rgba.as_ptr(), a.rgba.len(), a.size[0] as i32, a.size[1] as i32),
-            );
+            } else {
+                None
+            };
+            let (rgba, bytes, aw, ah) = artwork.map_or((std::ptr::null(), 0, 0, 0), |a| {
+                (
+                    a.rgba.as_ptr(),
+                    a.rgba.len(),
+                    a.size[0] as i32,
+                    a.size[1] as i32,
+                )
+            });
             // SAFETY: local items and the Arc-backed artwork stay alive for
             // this synchronous call. The native renderer copies changed pixels
             // into its own bounded cache and never retains Rust pointers.
             unsafe {
                 cd_bar_update(
-                    monitor, slot, place.left + left, place.top, width, h,
-                    if visible { 1 } else { 0 }, local.as_ptr(), local.len() as i32,
-                    rgba, bytes, aw, ah,
+                    monitor,
+                    slot,
+                    place.left + left,
+                    place.top,
+                    width,
+                    h,
+                    if visible { 1 } else { 0 },
+                    local.as_ptr(),
+                    local.len() as i32,
+                    rgba,
+                    bytes,
+                    aw,
+                    ah,
                 )
             }
         };
@@ -1090,20 +1330,37 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
         let left = if right >= 0 { submit(0) } else { -1 };
         let center = if left >= 0 { submit(2) } else { -1 };
         if right < 0 || left < 0 || center < 0 {
-            unsafe { cd_bar_abort_monitor(monitor); }
-            tracing::warn!(monitor, right, left, center, "Native TopBar failed; using compatibility renderer");
+            unsafe {
+                cd_bar_abort_monitor(monitor);
+            }
+            tracing::warn!(
+                monitor,
+                right,
+                left,
+                center,
+                "Native TopBar failed; using compatibility renderer"
+            );
             return false;
         }
         if visible && right == 0 && left == 0 && center == 0 {
             offer_item_tooltips(0, monitor, place, &items, self.media.as_ref());
         }
         for result in [right, left, center] {
-            if result > 0 { self.handle_topbar_action(ctx, mon, place, &items, result); }
+            if result > 0 {
+                self.handle_topbar_action(ctx, mon, place, &items, result);
+            }
         }
         true
     }
 
-    fn handle_topbar_action(&mut self, ctx: &Context, mon: Mon, place: RECT, items: &[NativeItem], result: i32) {
+    fn handle_topbar_action(
+        &mut self,
+        ctx: &Context,
+        mon: Mon,
+        place: RECT,
+        items: &[NativeItem],
+        result: i32,
+    ) {
         if result == BATTERY_ACTION {
             self.change_topbar_battery_percentage(ctx, BatteryClick::Placement);
         } else if result == BATTERY_RIGHT_CLICK {
@@ -1143,9 +1400,11 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
                     top: place.top,
                     bottom: place.bottom,
                 };
-                if self.secondary_panel.as_ref().is_some_and(|p| {
-                    p.topbar && p.device == name && p.page == page
-                }) {
+                if self
+                    .secondary_panel
+                    .as_ref()
+                    .is_some_and(|p| p.topbar && p.device == name && p.page == page)
+                {
                     self.secondary_panel = None;
                 } else {
                     if self.quick_open {
@@ -1208,16 +1467,28 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
                                 rect.min + vec2(item.right as f32 / ppp, rect.height()),
                             );
                             let region = topbar_region(
-                                r, rect.min, ppp, place.right - place.left, place.bottom - place.top,
+                                r,
+                                rect.min,
+                                ppp,
+                                place.right - place.left,
+                                place.bottom - place.top,
                             );
-                            if region.is_positive() { hit_regions.push(region); }
+                            if region.is_positive() {
+                                hit_regions.push(region);
+                            }
                             if item.action != 0 {
                                 let response = topbar_button(
-                                    ui, r, Id::new(("topbar-item", item.action)), item_label(item.action), fg,
+                                    ui,
+                                    r,
+                                    Id::new(("topbar-item", item.action)),
+                                    item_label(item.action),
+                                    fg,
                                 );
                                 if response.secondary_clicked() && item.action == BATTERY_ACTION {
                                     clicked = BATTERY_RIGHT_CLICK;
-                                } else if response.secondary_clicked() && item_slot(item.action) == 2 {
+                                } else if response.secondary_clicked()
+                                    && item_slot(item.action) == 2
+                                {
                                     clicked = MEDIA_RETURN;
                                 } else if response.clicked() {
                                     clicked = item.action;
@@ -1226,47 +1497,124 @@ pub(crate) fn finish_media_open(&mut self, ctx: &Context) {
                             let c = r.center();
                             match item.action {
                                 MEDIA_OPEN if item.battery_flags & MEDIA_DETAILS != 0 => {
-                                    paint_media_details(p, r, item, self.media_artwork.as_ref(), fg, shadow);
+                                    paint_media_details(
+                                        p,
+                                        r,
+                                        item,
+                                        self.media_artwork.as_ref(),
+                                        fg,
+                                        shadow,
+                                    );
                                 }
                                 0 | 5 | MEDIA_OPEN => {
                                     let text = decode_label(&item.text);
                                     let clipped = p.with_clip_rect(r.shrink(1.0));
-                                    outlined_text(&clipped, c, Align2::CENTER_CENTER, &text, 13.0, fg, shadow);
+                                    outlined_text(
+                                        &clipped,
+                                        c,
+                                        Align2::CENTER_CENTER,
+                                        &text,
+                                        13.0,
+                                        fg,
+                                        shadow,
+                                    );
                                 }
                                 BATTERY_ACTION => paint_battery(p, r, &battery, fg, shadow),
                                 3 | 8 => {
-                                    for offset in [vec2(-1.0,0.0), vec2(1.0,0.0), vec2(0.0,-1.0), vec2(0.0,1.0)] {
-                                        draw_wifi(p, c + vec2(0.0,6.0) + offset,
-                                            self.net.signal, self.net.ssid.is_some(), self.radios.wifi, self.net.internet, shadow);
+                                    for offset in [
+                                        vec2(-1.0, 0.0),
+                                        vec2(1.0, 0.0),
+                                        vec2(0.0, -1.0),
+                                        vec2(0.0, 1.0),
+                                    ] {
+                                        draw_wifi(
+                                            p,
+                                            c + vec2(0.0, 6.0) + offset,
+                                            self.net.signal,
+                                            self.net.ssid.is_some(),
+                                            self.radios.wifi,
+                                            self.net.internet,
+                                            shadow,
+                                        );
                                     }
-                                    draw_wifi(p, c + vec2(0.0,6.0), self.net.signal, self.net.ssid.is_some(),
-                                        self.radios.wifi, self.net.internet, fg);
+                                    draw_wifi(
+                                        p,
+                                        c + vec2(0.0, 6.0),
+                                        self.net.signal,
+                                        self.net.ssid.is_some(),
+                                        self.radios.wifi,
+                                        self.net.internet,
+                                        fg,
+                                    );
                                 }
                                 1 | 2 => {
-                                    let symbol: fn(&Painter, Pos2, Color32) = if item.action == 1 { slider_symbol } else { search_symbol };
-                                    for offset in [vec2(-1.2,0.0), vec2(1.2,0.0), vec2(0.0,-1.2), vec2(0.0,1.2)] {
+                                    let symbol: fn(&Painter, Pos2, Color32) = if item.action == 1 {
+                                        slider_symbol
+                                    } else {
+                                        search_symbol
+                                    };
+                                    for offset in [
+                                        vec2(-1.2, 0.0),
+                                        vec2(1.2, 0.0),
+                                        vec2(0.0, -1.2),
+                                        vec2(0.0, 1.2),
+                                    ] {
                                         symbol(p, c + offset, shadow);
                                     }
                                     symbol(p, c, fg);
                                 }
                                 4 | 7 | MEDIA_PLAY | MEDIA_PAUSE => {
                                     let playing = matches!(item.action, 7 | MEDIA_PAUSE);
-                                    let available = self.media.as_ref().is_some_and(|m| m.can_play_pause);
+                                    let available =
+                                        self.media.as_ref().is_some_and(|m| m.can_play_pause);
                                     media_symbol(p, c + vec2(0.8, 0.8), playing, shadow);
-                                    media_symbol(p, c, playing, if available { fg } else { fg.gamma_multiply(0.55) });
+                                    media_symbol(
+                                        p,
+                                        c,
+                                        playing,
+                                        if available {
+                                            fg
+                                        } else {
+                                            fg.gamma_multiply(0.55)
+                                        },
+                                    );
                                 }
                                 MEDIA_PREVIOUS | MEDIA_NEXT => {
                                     let previous = item.action == MEDIA_PREVIOUS;
                                     let dir = if previous { -1.0 } else { 1.0 };
-                                    let available = self.media.as_ref().is_some_and(|m| if previous { m.can_previous } else { m.can_next });
-                                    let color = if available { fg } else { fg.gamma_multiply(0.55) };
-                                    for (offset, tint) in [(vec2(0.8, 0.8), shadow), (Vec2::ZERO, color)] {
+                                    let available = self.media.as_ref().is_some_and(|m| {
+                                        if previous {
+                                            m.can_previous
+                                        } else {
+                                            m.can_next
+                                        }
+                                    });
+                                    let color = if available {
+                                        fg
+                                    } else {
+                                        fg.gamma_multiply(0.55)
+                                    };
+                                    for (offset, tint) in
+                                        [(vec2(0.8, 0.8), shadow), (Vec2::ZERO, color)]
+                                    {
                                         let c = c + offset;
                                         p.add(Shape::convex_polygon(
-                                            vec![c + vec2(-dir*4.0,-6.0), c + vec2(dir*5.0,0.0), c + vec2(-dir*4.0,6.0)],
-                                            tint, Stroke::NONE,
+                                            vec![
+                                                c + vec2(-dir * 4.0, -6.0),
+                                                c + vec2(dir * 5.0, 0.0),
+                                                c + vec2(-dir * 4.0, 6.0),
+                                            ],
+                                            tint,
+                                            Stroke::NONE,
                                         ));
-                                        p.rect_filled(Rect::from_center_size(c + vec2(dir*7.0,0.0), vec2(2.0,12.0)), 1.0, tint);
+                                        p.rect_filled(
+                                            Rect::from_center_size(
+                                                c + vec2(dir * 7.0, 0.0),
+                                                vec2(2.0, 12.0),
+                                            ),
+                                            1.0,
+                                            tint,
+                                        );
                                     }
                                 }
                                 _ => {}
@@ -1403,7 +1751,10 @@ mod tests {
         assert!(settings.top_bar_battery_percent);
         assert!(!settings.top_bar_battery_percent_inside);
         let absent = BatteryDisplay::new(
-            &PowerState { battery_present: Some(false), ..power },
+            &PowerState {
+                battery_present: Some(false),
+                ..power
+            },
             &settings,
         );
         assert_eq!(absent.text, "ARC");
@@ -1421,17 +1772,36 @@ mod tests {
         settings.top_bar_media = true;
         settings.show_clock = true;
         settings.top_bar_date = true;
-        let battery = BatteryDisplay::new(&PowerState { percent: Some(100), ..Default::default() }, &settings);
+        let battery = BatteryDisplay::new(
+            &PowerState {
+                percent: Some(100),
+                ..Default::default()
+            },
+            &settings,
+        );
         for height in [30, 38, 45, 60, 90] {
             let scale = height as f32 / HEIGHT;
             for width in [1024, 1920, 3840, 7680] {
-                let items = native_items(width, scale, &settings, &battery, "12/21 12:34 PM", false, false, None, "", 0.0);
+                let items = native_items(
+                    width,
+                    scale,
+                    &settings,
+                    &battery,
+                    "12/21 12:34 PM",
+                    false,
+                    false,
+                    None,
+                    "",
+                    0.0,
+                );
                 // Test at widths where all controls and File can fit; small
                 // widths prioritize controls ahead of the clock and File.
                 assert!(items.iter().any(|i| i.action == 1));
                 let (offset, length, local) = native_cluster(&items, 1).unwrap();
                 assert!(offset >= 0 && offset + length <= width);
-                assert!(local.iter().all(|i| i.left >= 0 && i.right <= length && i.left < i.right));
+                assert!(local
+                    .iter()
+                    .all(|i| i.left >= 0 && i.right <= length && i.left < i.right));
                 assert!(local.iter().any(|i| i.action == BATTERY_ACTION));
                 assert!(local.iter().any(|i| i.action == 2));
                 assert!(local.iter().any(|i| i.action == 3));
@@ -1452,13 +1822,26 @@ mod tests {
         let settings = Settings::default();
         let battery = BatteryDisplay::new(&PowerState::default(), &settings);
         for (width, scale) in [(1920, 1.0), (2560, 1.5), (3840, 2.0), (1280, 1.25)] {
-            let items = native_items(width, scale, &settings, &battery, "Clock", false, true, Some("Track"), "Artist", 70.0);
+            let items = native_items(
+                width,
+                scale,
+                &settings,
+                &battery,
+                "Clock",
+                false,
+                true,
+                Some("Track"),
+                "Artist",
+                70.0,
+            );
             let (offset, length, center) = native_cluster(&items, 2).unwrap();
             assert!((offset * 2 + length - width).abs() <= 2);
             assert!(center.iter().any(|i| i.action == MEDIA_OPEN));
             for a in &items {
                 for b in &items {
-                    if a.action != b.action { assert!(a.right <= b.left || b.right <= a.left); }
+                    if a.action != b.action {
+                        assert!(a.right <= b.left || b.right <= a.left);
+                    }
                 }
             }
             assert!(!items.iter().any(|i| matches!(i.action, 4 | 7)));
@@ -1484,31 +1867,50 @@ mod tests {
             for width in (480..=3840).step_by(20) {
                 for inside in [false, true] {
                     settings.top_bar_battery_percent_inside = inside;
-                    let battery = BatteryDisplay::new(&PowerState {
-                        percent: Some(100), ..Default::default()
-                    }, &settings);
-                    let items = native_items(width, scale, &settings, &battery, "12/21 12:34 PM",
-                        false, true, Some("A very long track name"), "The performing artist", 190.0);
+                    let battery = BatteryDisplay::new(
+                        &PowerState {
+                            percent: Some(100),
+                            ..Default::default()
+                        },
+                        &settings,
+                    );
+                    let items = native_items(
+                        width,
+                        scale,
+                        &settings,
+                        &battery,
+                        "12/21 12:34 PM",
+                        false,
+                        true,
+                        Some("A very long track name"),
+                        "The performing artist",
+                        190.0,
+                    );
                     for (i, a) in items.iter().enumerate() {
                         assert!(a.left >= 0 && a.right <= width && a.left < a.right);
-                        for b in items.iter().skip(i+1) {
+                        for b in items.iter().skip(i + 1) {
                             assert!(a.right <= b.left || b.right <= a.left);
                         }
                     }
                     if let Some((left, length, center)) = native_cluster(&items, 2) {
-                        assert!((2*left + length - width).abs() <= 2);
+                        assert!((2 * left + length - width).abs() <= 2);
                         let edge = left + length;
                         for item in items.iter().filter(|i| item_slot(i.action) != 2) {
-                            assert!(item.right + (7.0*scale).floor() as i32 <= left ||
-                                    edge + (7.0*scale).floor() as i32 <= item.left);
+                            assert!(
+                                item.right + (7.0 * scale).floor() as i32 <= left
+                                    || edge + (7.0 * scale).floor() as i32 <= item.left
+                            );
                         }
                         let info = center.iter().find(|i| i.action == MEDIA_OPEN).unwrap();
                         if info.battery_flags & MEDIA_DETAILS != 0 {
-                            assert!(info.right-info.left >= (MEDIA_MIN_DETAILS_WIDTH*scale).round() as i32);
+                            assert!(
+                                info.right - info.left
+                                    >= (MEDIA_MIN_DETAILS_WIDTH * scale).round() as i32
+                            );
                             assert_eq!(decode_label(&info.artist), "The performing artist");
                         }
                     }
-                    if width >= (1920.0*scale).round() as i32 {
+                    if width >= (1920.0 * scale).round() as i32 {
                         let info = items.iter().find(|i| i.action == MEDIA_OPEN).unwrap();
                         assert_ne!(info.battery_flags & MEDIA_DETAILS, 0);
                         assert!(items.iter().any(|i| i.action == MEDIA_PREVIOUS));
@@ -1541,8 +1943,18 @@ mod tests {
         let battery = BatteryDisplay::new(&PowerState::default(), &settings);
         for width in (480..=3840).step_by(19) {
             for measured in [35.0, 130.0, 200.0, 1000.0] {
-                let items = native_items(width, 1.0, &settings, &battery, "Clock",
-                    false, true, Some("Track"), "Artist • Spotify", measured);
+                let items = native_items(
+                    width,
+                    1.0,
+                    &settings,
+                    &battery,
+                    "Clock",
+                    false,
+                    true,
+                    Some("Track"),
+                    "Artist • Spotify",
+                    measured,
+                );
                 for (index, item) in items.iter().enumerate() {
                     assert!(item.left >= 0 && item.right <= width && item.left < item.right);
                     for other in &items[index + 1..] {
@@ -1563,7 +1975,13 @@ mod tests {
         let title = title.trim();
         let artist = artist.trim();
         assert!(title.encode_utf16().count() > 96);
-        for action in [MEDIA_OPEN, MEDIA_PREVIOUS, MEDIA_NEXT, MEDIA_PLAY, MEDIA_PAUSE] {
+        for action in [
+            MEDIA_OPEN,
+            MEDIA_PREVIOUS,
+            MEDIA_NEXT,
+            MEDIA_PLAY,
+            MEDIA_PAUSE,
+        ] {
             let text = media_hover_text(action, title, artist, "Spotify");
             assert!(text.contains(title));
             assert!(text.contains(artist));
@@ -1574,8 +1992,10 @@ mod tests {
         assert!(!safe.contains('\0'));
         assert!(safe.contains("Artist  Name"));
         assert!(media_hover_text(MEDIA_OPEN, "", "", "").contains("Unknown artist"));
-        assert!(media_hover_text(MEDIA_OPEN, "Track", "Artist", "Spotify").contains("Click to open app"));
-        assert!(media_hover_text(MEDIA_OPEN, "Track", "Artist", "Spotify").contains("Right-click to move to Dock"));
+        assert!(media_hover_text(MEDIA_OPEN, "Track", "Artist", "Spotify")
+            .contains("Click to open app"));
+        assert!(media_hover_text(MEDIA_OPEN, "Track", "Artist", "Spotify")
+            .contains("Right-click to move to Dock"));
         assert_ne!(MEDIA_OPEN, MEDIA_RETURN);
         assert_eq!(item_slot(MEDIA_OPEN), 2);
         assert_ne!(item_slot(MEDIA_RETURN), 2);
@@ -1593,10 +2013,27 @@ mod tests {
 
     #[test]
     fn narrow_appbar_rect_does_not_reduce_native_monitor_width() {
-        let full = RECT { left: -1920, top: -200, right: 0, bottom: 880 };
-        let shell = RECT { left: -1920, top: -170, right: -1800, bottom: -125 };
+        let full = RECT {
+            left: -1920,
+            top: -200,
+            right: 0,
+            bottom: 880,
+        };
+        let shell = RECT {
+            left: -1920,
+            top: -170,
+            right: -1800,
+            bottom: -125,
+        };
         let bounds = render_bounds(full, 1.5, Some(shell));
-        assert_eq!(bounds, RECT { top: -170, bottom: -125, ..full });
+        assert_eq!(
+            bounds,
+            RECT {
+                top: -170,
+                bottom: -125,
+                ..full
+            }
+        );
     }
 
     #[test]

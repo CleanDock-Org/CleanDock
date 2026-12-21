@@ -235,7 +235,13 @@ fn main() -> anyhow::Result<()> {
     let mut safe_mode = requested_safe_mode || load_outcome.requires_read_only();
     controls::set_diagnostic_logging(settings.diagnostic_logging);
     if safe_mode {
-        tracing::warn!(explicit = has_flag("--safe-mode"), startup_health = automatic_safe_mode, taskbar_recovery = recovery.is_err(), protected_preferences = load_outcome.requires_read_only(), "Safe mode reason");
+        tracing::warn!(
+            explicit = has_flag("--safe-mode"),
+            startup_health = automatic_safe_mode,
+            taskbar_recovery = recovery.is_err(),
+            protected_preferences = load_outcome.requires_read_only(),
+            "Safe mode reason"
+        );
         settings.apply_safe_mode();
     }
     platform::set_resource_mode(settings.low_resource_mode, false);

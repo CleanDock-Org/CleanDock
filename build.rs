@@ -1,4 +1,3 @@
-
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -38,10 +37,7 @@ fn valid_artwork_path(path: &str) -> bool {
                 && !part.ends_with('.')
                 && part
                     .chars()
-                    .all(|c| {
-                        c.is_ascii_alphanumeric()
-                            || matches!(c, ' ' | '-' | '_' | '.')
-                    })
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
         })
 }
 
@@ -49,16 +45,11 @@ fn artwork_manifest() -> BTreeMap<String, (PathBuf, usize)> {
     println!("cargo:rerun-if-changed={ARTWORK_MANIFEST}");
     println!("cargo:rerun-if-changed=icons");
 
-    let text = std::fs::read_to_string(ARTWORK_MANIFEST)
-        .expect("Read config/artwork.ini");
+    let text = std::fs::read_to_string(ARTWORK_MANIFEST).expect("Read config/artwork.ini");
 
     let mut assets = BTreeMap::new();
 
-    for (index, line) in text
-        .trim_start_matches('\u{feff}')
-        .lines()
-        .enumerate()
-    {
+    for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         let line = line.trim();
 
         if line.is_empty() || line.starts_with('#') {
@@ -67,9 +58,7 @@ fn artwork_manifest() -> BTreeMap<String, (PathBuf, usize)> {
 
         let (name, path) = line
             .split_once('=')
-            .unwrap_or_else(|| {
-                panic!("Invalid artwork mapping on line {}", index + 1)
-            });
+            .unwrap_or_else(|| panic!("Invalid artwork mapping on line {}", index + 1));
 
         let (name, path) = (name.trim(), path.trim());
 
@@ -106,8 +95,7 @@ fn valid_ico(bytes: &[u8]) -> bool {
         return false;
     }
 
-    let count =
-        u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
 
     let directory_end = 6 + count * 16;
 
@@ -116,25 +104,13 @@ fn valid_ico(bytes: &[u8]) -> bool {
     }
 
     for entry in bytes[6..directory_end].chunks_exact(16) {
-        let size = u32::from_le_bytes([
-            entry[8],
-            entry[9],
-            entry[10],
-            entry[11],
-        ]) as usize;
+        let size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
 
-        let offset = u32::from_le_bytes([
-            entry[12],
-            entry[13],
-            entry[14],
-            entry[15],
-        ]) as usize;
+        let offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
 
         if size == 0
             || offset < directory_end
-            || offset
-                .checked_add(size)
-                .is_none_or(|end| end > bytes.len())
+            || offset.checked_add(size).is_none_or(|end| end > bytes.len())
         {
             return false;
         }
@@ -145,22 +121,13 @@ fn valid_ico(bytes: &[u8]) -> bool {
 
 /// Missing or invalid developer artwork uses an empty generated
 /// resource. Packaging still requires valid artwork.
-fn embed(
-    out: &Path,
-    input: &Path,
-    output: &str,
-    line: usize,
-) -> bool {
+fn embed(out: &Path, input: &Path, output: &str, line: usize) -> bool {
     println!("cargo:rerun-if-changed={}", input.display());
 
     let mut bytes = match std::fs::read(input) {
         Ok(bytes) => bytes,
 
-        Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound =>
-        {
-            Vec::new()
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
 
         Err(error) => {
             panic!("Could not read {}: {error}", input.display())
@@ -180,8 +147,7 @@ fn embed(
         bytes.clear();
     }
 
-    std::fs::write(out.join(output), bytes)
-        .expect("Could not embed icon");
+    std::fs::write(out.join(output), bytes).expect("Could not embed icon");
 
     valid
 }
@@ -205,23 +171,14 @@ fn build_native_topbar() {
     let compiler = build.get_compiler();
 
     if compiler.is_like_msvc() {
-        build
-            .flag_if_supported("/EHsc")
-            .flag_if_supported("/utf-8");
+        build.flag_if_supported("/EHsc").flag_if_supported("/utf-8");
     } else {
         build.flag_if_supported("-fexceptions");
     }
 
     build.compile("cd_native_topbar");
 
-    for lib in [
-        "d3d11",
-        "dxgi",
-        "d2d1",
-        "dcomp",
-        "dwrite",
-        "user32",
-    ] {
+    for lib in ["d3d11", "dxgi", "d2d1", "dcomp", "dwrite", "user32"] {
         println!("cargo:rustc-link-lib={lib}");
     }
 }
@@ -229,9 +186,7 @@ fn build_native_topbar() {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
-    let is_windows =
-        std::env::var("CARGO_CFG_TARGET_OS").as_deref()
-            == Ok("windows");
+    let is_windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
 
     if is_windows {
         build_native_topbar();
@@ -239,23 +194,16 @@ fn main() {
 
     let assets = artwork_manifest();
 
-    let out = PathBuf::from(
-        std::env::var_os("OUT_DIR").expect("Missing OUT_DIR"),
-    );
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Missing OUT_DIR"));
 
     println!("cargo:rerun-if-env-changed=CLEANDOCK_REQUIRE_ICONS");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
 
-    let strict =
-        std::env::var("CLEANDOCK_REQUIRE_ICONS").as_deref()
-            == Ok("1");
+    let strict = std::env::var("CLEANDOCK_REQUIRE_ICONS").as_deref() == Ok("1");
 
     let revision = std::env::var("GITHUB_SHA")
         .ok()
-        .filter(|s| {
-            s.len() == 40
-                && s.bytes().all(|c| c.is_ascii_hexdigit())
-        })
+        .filter(|s| s.len() == 40 && s.bytes().all(|c| c.is_ascii_hexdigit()))
         .unwrap_or_else(|| "local build".into());
 
     println!("cargo:rustc-env=CLEANDOCK_BUILD_REVISION={revision}");
@@ -263,9 +211,7 @@ fn main() {
     let mut missing = Vec::new();
 
     for &output in EMBEDDED_ARTWORK {
-        let (input, line) = assets
-            .get(output)
-            .expect("Validated artwork mapping");
+        let (input, line) = assets.get(output).expect("Validated artwork mapping");
 
         if !embed(&out, input, output, *line) {
             missing.push(output);
@@ -289,10 +235,7 @@ fn main() {
     let icon = out.join("cleandock.ico");
 
     if !missing.contains(&"cleandock.ico") {
-        resource.set_icon(
-            icon.to_str()
-                .expect("UTF-8 application icon resource path"),
-        );
+        resource.set_icon(icon.to_str().expect("UTF-8 application icon resource path"));
     }
 
     resource
