@@ -1,5 +1,5 @@
 //! Pure state machine for replacement-mode Windows-key taps and shortcuts.
-//! A solo Windows press is consumed; Ctrl+Win launches the dock.
+//! Solo Windows presses are consumed in replacement; launcher uses registered hotkeys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WinKey {
     Left,
@@ -22,20 +22,17 @@ pub enum Down {
 pub enum Up {
     Pass,
     Consume,
-    Launch,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TapState {
     pending: Option<WinKey>,
-    pending_tap: bool,
     pending_injected: bool,
     forwarded: u8,
     blocked: u8,
 }
 impl TapState {
-    /// The caller marks non-launch combinations as modified,
-    /// but must not cause the native Start menu to receive a lone Win press.
-    pub fn down(&mut self, key: WinKey, replacement: bool, modified: bool, injected: bool) -> Down {
+    /// Never deliver a lone Win press to native Start in replacement mode.
+    pub fn down(&mut self, key: WinKey, replacement: bool, injected: bool) -> Down {
         let bit = key.bit();
         if self.blocked & bit != 0 {
             return Down::Hold;
@@ -53,7 +50,6 @@ impl TapState {
         }
         if replacement && self.forwarded == 0 {
             self.pending = Some(key);
-            self.pending_tap = !modified;
             self.pending_injected = injected;
             Down::Hold
         } else {
@@ -95,11 +91,7 @@ impl TapState {
     pub fn up(&mut self, key: WinKey, replacement: bool) -> Up {
         if self.pending == Some(key) {
             self.pending = None;
-            return if replacement && self.pending_tap {
-                Up::Launch
-            } else {
-                Up::Consume
-            };
+            return Up::Consume;
         }
         let bit = key.bit();
         if self.blocked & bit != 0 {
@@ -126,12 +118,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeated_ctrl_win_taps_launch() {
+    fn repeated_win_taps_are_consumed() {
         for injected in [false, true] {
             let mut state = TapState::default();
             for key in [WinKey::Left, WinKey::Left, WinKey::Right, WinKey::Right] {
-                assert_eq!(state.down(key, true, false, injected), Down::Hold);
-                assert_eq!(state.up(key, true), Up::Launch);
+                assert_eq!(state.down(key, true, injected), Down::Hold);
+                assert_eq!(state.up(key, true), Up::Consume);
                 assert!(!state.has_owned_input());
             }
         }
@@ -141,25 +133,25 @@ mod tests {
     fn floating_always_passes_windows_keys() {
         let mut state = TapState::default();
         for key in [WinKey::Left, WinKey::Right] {
-            assert_eq!(state.down(key, false, false, false), Down::Pass);
+            assert_eq!(state.down(key, false, false), Down::Pass);
             assert_eq!(state.up(key, false), Up::Pass);
         }
     }
 
     #[test]
-    fn repeat_downs_and_duplicate_releases_do_not_toggle_twice() {
+    fn repeat_downs_and_duplicate_releases_are_consumed() {
         let mut state = TapState::default();
         for _ in 0..20 {
-            assert_eq!(state.down(WinKey::Left, true, false, false), Down::Hold);
+            assert_eq!(state.down(WinKey::Left, true, false), Down::Hold);
         }
-        assert_eq!(state.up(WinKey::Left, true), Up::Launch);
+        assert_eq!(state.up(WinKey::Left, true), Up::Consume);
         assert_eq!(state.up(WinKey::Left, true), Up::Consume);
     }
 
     #[test]
     fn real_shortcut_releases_normally() {
         let mut state = TapState::default();
-        state.down(WinKey::Left, true, false, false);
+        state.down(WinKey::Left, true, false);
         assert_eq!(state.chord(false), Some(WinKey::Left));
         state.replayed(true);
         assert_eq!(state.up(WinKey::Left, true), Up::Pass);
@@ -168,27 +160,27 @@ mod tests {
     #[test]
     fn incidental_injected_input_does_not_cancel_physical_tap() {
         let mut state = TapState::default();
-        state.down(WinKey::Left, true, false, false);
+        state.down(WinKey::Left, true, false);
         assert_eq!(state.chord(true), None);
-        assert_eq!(state.up(WinKey::Left, true), Up::Launch);
+        assert_eq!(state.up(WinKey::Left, true), Up::Consume);
     }
 
     #[test]
     fn injected_shortcut_is_supported_but_failed_replay_keeps_up_blocked() {
         let mut state = TapState::default();
-        state.down(WinKey::Left, true, false, true);
+        state.down(WinKey::Left, true, true);
         assert_eq!(state.chord(true), Some(WinKey::Left));
         state.replayed(false);
         assert_eq!(state.up(WinKey::Left, true), Up::Consume);
-        assert_eq!(state.down(WinKey::Left, true, false, false), Down::Hold);
+        assert_eq!(state.down(WinKey::Left, true, false), Down::Hold);
     }
 
     #[test]
     fn holding_both_win_keys_never_replays_naked_win() {
         let mut state = TapState::default();
-        assert_eq!(state.down(WinKey::Left, true, false, false), Down::Hold);
-        assert_eq!(state.down(WinKey::Right, true, false, false), Down::Hold);
-        assert_eq!(state.up(WinKey::Left, true), Up::Launch);
+        assert_eq!(state.down(WinKey::Left, true, false), Down::Hold);
+        assert_eq!(state.down(WinKey::Right, true, false), Down::Hold);
+        assert_eq!(state.up(WinKey::Left, true), Up::Consume);
         assert_eq!(state.up(WinKey::Right, true), Up::Consume);
         assert!(!state.has_owned_input());
     }
@@ -196,9 +188,9 @@ mod tests {
     #[test]
     fn plain_win_and_other_nonlaunch_combinations_are_consumed() {
         let mut state = TapState::default();
-        assert_eq!(state.down(WinKey::Right, true, true, false), Down::Hold);
+        assert_eq!(state.down(WinKey::Right, true, false), Down::Hold);
         assert_eq!(state.up(WinKey::Right, true), Up::Consume);
-        state.down(WinKey::Right, true, true, false);
+        state.down(WinKey::Right, true, false);
         assert_eq!(state.chord(false), Some(WinKey::Right));
         state.replayed(true);
         assert_eq!(state.up(WinKey::Right, true), Up::Pass);
@@ -207,21 +199,21 @@ mod tests {
     #[test]
     fn switch_to_floating_finishes_owned_press_then_returns_to_native() {
         let mut state = TapState::default();
-        state.down(WinKey::Left, true, false, false);
+        state.down(WinKey::Left, true, false);
         state.cancel_pending();
         assert!(state.has_owned_input());
         assert_eq!(state.up(WinKey::Left, false), Up::Consume);
         assert!(!state.has_owned_input());
-        assert_eq!(state.down(WinKey::Left, false, false, false), Down::Pass);
+        assert_eq!(state.down(WinKey::Left, false, false), Down::Pass);
         assert_eq!(state.up(WinKey::Left, false), Up::Pass);
     }
 
     #[test]
     fn a_win_already_held_when_enabling_replacement_can_release_normally() {
         let mut state = TapState::default();
-        state.down(WinKey::Left, false, false, false);
+        state.down(WinKey::Left, false, false);
         assert_eq!(state.up(WinKey::Left, true), Up::Pass);
-        assert_eq!(state.down(WinKey::Left, true, false, false), Down::Hold);
-        assert_eq!(state.up(WinKey::Left, true), Up::Launch);
+        assert_eq!(state.down(WinKey::Left, true, false), Down::Hold);
+        assert_eq!(state.up(WinKey::Left, true), Up::Consume);
     }
 }

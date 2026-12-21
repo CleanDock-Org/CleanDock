@@ -61,32 +61,96 @@ impl Visibility {
     }
 }
 
-pub fn reveal_edge(screen: Rect, dock: Rect, edge: DockEdge, cursor: Pos2) -> bool {
+pub fn reveal_edge(
+    screen: Rect,
+    dock: Rect,
+    edge: DockEdge,
+    cursor: Pos2,
+    sensitivity: u8,
+) -> bool {
+    let distance = f32::from(sensitivity.clamp(1, 16));
     if !screen.expand(1.0).contains(cursor) {
         return false;
     }
     match edge {
         DockEdge::Bottom => {
-            cursor.y >= screen.bottom() - 3.
+            cursor.y >= screen.bottom() - distance
                 && cursor.x >= dock.left() - 12.
                 && cursor.x <= dock.right() + 12.
         }
         DockEdge::Top => {
-            cursor.y <= screen.top() + 3.
+            cursor.y <= screen.top() + distance
                 && cursor.x >= dock.left() - 12.
                 && cursor.x <= dock.right() + 12.
         }
         DockEdge::Left => {
-            cursor.x <= screen.left() + 3.
+            cursor.x <= screen.left() + distance
                 && cursor.y >= dock.top() - 12.
                 && cursor.y <= dock.bottom() + 12.
         }
         DockEdge::Right => {
-            cursor.x >= screen.right() - 3.
+            cursor.x >= screen.right() - distance
                 && cursor.y >= dock.top() - 12.
                 && cursor.y <= dock.bottom() + 12.
         }
     }
+}
+
+/// Pointer influence in icon-width units, with a smooth falloff.
+pub fn magnification(distance: f32, radius_pixels: f32, strength: f32) -> f32 {
+    1.0 + strength.max(0.0) * (-(distance / radius_pixels.max(1.0)).powi(2)).exp()
+}
+
+/// Limit the animation budget to the actual active display mode. Round *up*
+/// to nanoseconds so an integer refresh rate is never exceeded by scheduling.
+pub fn frame_budget(display_hz: u32, requested_hz: u32, constrained: bool) -> Duration {
+    let display = if display_hz > 1 {
+        display_hz.min(crate::settings::MAX_REFRESH_HZ)
+    } else {
+        crate::settings::UNKNOWN_REFRESH_HZ
+    };
+    let hz = if requested_hz == 0 {
+        display
+    } else {
+        display.min(requested_hz)
+    };
+    let hz = if constrained { hz.min(30) } else { hz }.max(1);
+    Duration::from_nanos(1_000_000_000_u64.div_ceil(u64::from(hz)))
+}
+
+/// Three bounded curves; the existing Gaussian remains the default.
+pub fn magnification_curve(distance: f32, radius: f32, strength: f32, curve: u8) -> f32 {
+    let x = (distance.abs() / radius.max(1.0)).clamp(0.0, 100.0);
+    let falloff = match curve {
+        1 => (x.min(1.0) * std::f32::consts::PI).cos() * 0.5 + 0.5,
+        2 => (1.0 - x.min(1.0)).powi(2),
+        _ => return magnification(distance, radius, strength),
+    };
+    1.0 + strength.max(0.0) * falloff
+}
+
+/// Positive distance from the dock towards the desktop, regardless of edge.
+pub fn removal_distance(rect: Rect, edge: DockEdge, cursor: Pos2) -> f32 {
+    match edge {
+        DockEdge::Bottom => rect.top() - cursor.y,
+        DockEdge::Top => cursor.y - rect.bottom(),
+        DockEdge::Left => cursor.x - rect.right(),
+        DockEdge::Right => rect.left() - cursor.x,
+    }
+}
+
+/// Dragging towards the desktop makes the dock larger, and vice versa.
+pub fn resized_icon(initial: f32, inward_delta: f32) -> f32 {
+    (initial + inward_delta * 0.65).clamp(
+        *crate::settings::ICON_SIZE.start(),
+        *crate::settings::ICON_SIZE.end(),
+    )
+}
+
+/// Interpolate screen-pixel window bounds with fast initial movement and a
+/// gentle arrival. Kept pure for the non-interactive native animation.
+pub fn ease_arrival(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
 // Bounded arithmetic parser for launcher search; no scripting or evaluation of
@@ -286,6 +350,62 @@ mod tests {
         assert!(!v.hidden);
     }
     #[test]
+    fn dock_motion_helpers_have_bounded_geometry() {
+        let screen = Rect::from_min_max(Pos2::ZERO, Pos2::new(1000.0, 800.0));
+        let dock = Rect::from_min_max(Pos2::new(300.0, 740.0), Pos2::new(700.0, 790.0));
+        assert!(!reveal_edge(
+            screen,
+            dock,
+            DockEdge::Bottom,
+            Pos2::new(500.0, 792.0),
+            3
+        ));
+        assert!(reveal_edge(
+            screen,
+            dock,
+            DockEdge::Bottom,
+            Pos2::new(500.0, 792.0),
+            10
+        ));
+        assert!(!reveal_edge(
+            screen,
+            dock,
+            DockEdge::Bottom,
+            Pos2::new(50.0, 799.0),
+            10
+        ));
+        assert_eq!(
+            removal_distance(dock, DockEdge::Bottom, Pos2::new(500.0, 700.0)),
+            40.0
+        );
+        assert_eq!(
+            removal_distance(dock, DockEdge::Top, Pos2::new(500.0, 830.0)),
+            40.0
+        );
+        assert_eq!(
+            removal_distance(dock, DockEdge::Left, Pos2::new(740.0, 760.0)),
+            40.0
+        );
+        assert_eq!(
+            removal_distance(dock, DockEdge::Right, Pos2::new(260.0, 760.0)),
+            40.0
+        );
+        assert_eq!(
+            resized_icon(50.0, 1000.0),
+            *crate::settings::ICON_SIZE.end()
+        );
+        assert_eq!(
+            resized_icon(50.0, -1000.0),
+            *crate::settings::ICON_SIZE.start()
+        );
+        assert!(magnification(0.0, 70.0, 0.4) > magnification(70.0, 70.0, 0.4));
+        assert!(magnification(70.0, 120.0, 0.4) > magnification(70.0, 40.0, 0.4));
+        assert_eq!(ease_arrival(-1.0), 0.0);
+        assert_eq!(ease_arrival(2.0), 1.0);
+        assert!(ease_arrival(0.5) > 0.5);
+    }
+
+    #[test]
     fn bounded_calculator_and_units() {
         assert_eq!(quick_result("2*(3+4)").as_deref(), Some("14"));
         assert_eq!(quick_result("32 f to c").as_deref(), Some("0 c"));
@@ -293,5 +413,52 @@ mod tests {
         assert_eq!(quick_result("1/0"), None);
         assert_eq!(quick_result("1 kg to m"), None);
         assert_eq!(quick_result("cmd /c dir"), None);
+    }
+}
+
+/// Display grouped application windows separately from notification counts.
+pub fn window_group_label(count: usize) -> Option<String> {
+    match count {
+        0 | 1 => None,
+        2..=99 => Some(count.to_string()),
+        _ => Some("99+".into()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn window_group_count_is_bounded_and_only_for_multiple_windows() {
+    assert_eq!(window_group_label(0), None);
+    assert_eq!(window_group_label(1), None);
+    assert_eq!(window_group_label(2).as_deref(), Some("2"));
+    assert_eq!(window_group_label(1000).as_deref(), Some("99+"));
+}
+
+#[cfg(test)]
+#[test]
+fn display_frame_budget_never_exceeds_refresh() {
+    for hz in [24, 30, 59, 60, 75, 120, 144, 165, 240, 360, 500] {
+        for requested in [0, 15, 60, 144, 1000] {
+            let effective = if requested == 0 {
+                hz
+            } else {
+                hz.min(requested)
+            };
+            let budget = frame_budget(hz, requested, false);
+            assert!(budget.as_nanos() * u128::from(effective) >= 1_000_000_000);
+        }
+    }
+    assert_eq!(frame_budget(120, 0, true), frame_budget(30, 0, false));
+    assert_eq!(frame_budget(0, 0, false), frame_budget(30, 0, false));
+}
+#[cfg(test)]
+#[test]
+fn all_magnification_curves_are_bounded() {
+    for mode in 0..=2 {
+        assert!((magnification_curve(0.0, 80.0, 0.6, mode) - 1.6).abs() < 0.001);
+        assert!(magnification_curve(400.0, 80.0, 0.6, mode) < 1.01);
+        assert!(
+            magnification_curve(25.0, 80.0, 0.6, mode) > magnification_curve(70.0, 80.0, 0.6, mode)
+        );
     }
 }
