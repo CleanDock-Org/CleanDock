@@ -4,8 +4,8 @@ name: Sync main into v2
 # merges that exact commit into v2, so v2 can stay up to date. main is never touched, and
 # nothing is pushed to v2 directly (v2 requires pull requests), so a person merges the PR.
 #
-# v2 keeps its own README.md, LICENSE, CONTRIBUTING.md and PR template: whatever main does
-# to those four files is ignored. If any other file conflicts, the job fails and no PR is
+# v2 keeps its own README.md, LICENSE, CONTRIBUTING.md, AGENTS.md and PR template: whatever main does
+# to those five files is ignored. If any other file conflicts, the job fails and no PR is
 # opened, so merge by hand.
 #
 # Needs: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
@@ -57,7 +57,7 @@ jobs:
             exit 0
           fi
           # Keep v2's own versions of these files, even where main changed them or they conflict.
-          for f in README.md LICENSE CONTRIBUTING.md .github/PULL_REQUEST_TEMPLATE.md; do
+          for f in README.md LICENSE CONTRIBUTING.md AGENTS.md .github/PULL_REQUEST_TEMPLATE.md; do
             git checkout HEAD -- "$f"
           done
           if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
