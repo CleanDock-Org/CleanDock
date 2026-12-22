@@ -786,7 +786,7 @@ impl Default for Settings {
             dock_y: DEFAULT_DOCK_Y,
             theme: Theme::System,
             opacity: DEFAULT_OPACITY,
-            liquid_glass: false,
+            liquid_glass: true,
             control_center_blur: true,
             dock_style: DockStyle::Modern,
             classic_reflections: true,
