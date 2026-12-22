@@ -19,6 +19,14 @@ function Invoke-CargoChecked {
 foreach ($tool in 'git', 'cargo') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool was not found on PATH." }
 }
+$officialRepo = 'DesktopUI-Team/DesktopUI'
+$officialRemotePattern = '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)DesktopUI-Team/DesktopUI(?:\.git)?/?$'
+$fetchUrls = @(Invoke-GitChecked remote get-url --all origin)
+$pushUrls = @(Invoke-GitChecked remote get-url --push --all origin)
+if ($fetchUrls.Count -ne 1 -or $pushUrls.Count -ne 1 -or
+    $fetchUrls[0] -notmatch $officialRemotePattern -or $pushUrls[0] -notmatch $officialRemotePattern) {
+    throw "Origin does not point to $officialRepo for both fetch and push. Run: git remote set-url origin https://github.com/$officialRepo.git (also correct any separate push URL), then retry."
+}
 $branch = Invoke-GitChecked branch --show-current
 if ($branch -ne 'main') { throw 'Run releases from main.' }
 Invoke-GitChecked fetch origin main --tags
@@ -59,11 +67,11 @@ if ([version]$next -le $base) { throw "Version must be greater than $base." }
 $tag = "v$next"
 
 if ($DryRun) {
-    Write-Host "Dry run: would release CleanDock $tag (current highest version is $base). Nothing was changed." -ForegroundColor Yellow
+    Write-Host "Dry run: would release DesktopUI $tag (current highest version is $base). Nothing was changed." -ForegroundColor Yellow
     exit 0
 }
 
-Write-Host "Preparing CleanDock $tag" -ForegroundColor Cyan
+Write-Host "Preparing DesktopUI $tag" -ForegroundColor Cyan
 
 # Remember the originals so a failed run can be rolled back cleanly. Without this,
 # a failed run leaves Cargo.toml bumped, and the next run would skip a version.
@@ -94,7 +102,7 @@ try {
 
     Invoke-GitChecked commit -m "Release $tag"
     $committed = $true
-    Invoke-GitChecked tag -a $tag -m "CleanDock $tag"
+    Invoke-GitChecked tag -a $tag -m "DesktopUI $tag"
     $tagged = $true
     Invoke-GitChecked push --atomic origin 'HEAD:refs/heads/main' "refs/tags/$tag"
 }
@@ -111,5 +119,5 @@ catch {
     exit 1
 }
 
-Write-Host "Pushed $tag. GitHub Actions will build and publish the release." -ForegroundColor Green
-Write-Host 'https://github.com/CleanDock-Org/CleanDock/actions'
+Write-Host "Pushed DesktopUI $tag. GitHub Actions will build and publish the release." -ForegroundColor Green
+Write-Host 'https://github.com/DesktopUI-Team/DesktopUI/actions'

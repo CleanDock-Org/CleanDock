@@ -29,7 +29,7 @@ fn install() -> anyhow::Result<()> {
     );
     source.seek(SeekFrom::Start(end - 16 - size))?;
     let dir = std::env::temp_dir().join(format!(
-        "CleanDock-setup-{}-{}",
+        "DesktopUI-setup-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
@@ -135,7 +135,7 @@ impl eframe::App for Setup {
                         );
                     }
                     ui.add_space(12.);
-                    ui.label(RichText::new("CleanDock").size(34.).strong());
+                    ui.label(RichText::new("DesktopUI").size(34.).strong());
                     ui.label(format!(
                         "Windows 11  /  Version {}",
                         env!("CARGO_PKG_VERSION")
@@ -143,11 +143,11 @@ impl eframe::App for Setup {
                     ui.add_space(24.);
                     if self.pending.is_some() {
                         ui.spinner();
-                        ui.label("Installing CleanDock. Please keep this window open.");
+                        ui.label("Installing DesktopUI. Please keep this window open.");
                         ctx.request_repaint_after(std::time::Duration::from_millis(100));
                     } else if matches!(self.result, Some(Ok(()))) {
                         ui.heading("You're ready to go");
-                        ui.label("CleanDock has been installed. Your preferences are preserved.");
+                        ui.label("DesktopUI has been installed. Your preferences are preserved.");
                         if ui.button("Done").clicked() {
                             ctx.send_viewport_cmd(ViewportCommand::Close);
                         }
@@ -165,7 +165,7 @@ impl eframe::App for Setup {
                         if ui
                             .add_sized(
                                 [250., 44.],
-                                Button::new("Install CleanDock")
+                                Button::new("Install DesktopUI")
                                     .fill(Color32::from_rgb(68, 102, 205)),
                             )
                             .clicked()
@@ -190,7 +190,7 @@ fn main() -> eframe::Result<()> {
     let succeeded = Arc::new(AtomicBool::new(false));
     let app_succeeded = succeeded.clone();
     let result = eframe::run_native(
-        "CleanDock Setup",
+        "DesktopUI Setup",
         eframe::NativeOptions {
             viewport: ViewportBuilder::default()
                 .with_inner_size([500., 420.])

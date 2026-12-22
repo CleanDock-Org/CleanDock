@@ -98,11 +98,24 @@ pub struct Shortcuts {
 impl Default for Shortcuts {
     fn default() -> Self {
         Self {
-            enabled: true,
-            launcher: Shortcut::ctrl(b'K'),
-            play_pause: Shortcut::ctrl(b' '),
-            next: Shortcut::ctrl(b'N'),
-            previous: Shortcut::ctrl(b'S'),
+            // Opt-in: these are system-wide hotkeys.
+            enabled: false,
+            launcher: Shortcut {
+                modifier: Modifier::CtrlAlt,
+                key: b'K',
+            },
+            play_pause: Shortcut {
+                modifier: Modifier::CtrlAlt,
+                key: b' ',
+            },
+            next: Shortcut {
+                modifier: Modifier::CtrlAlt,
+                key: b'N',
+            },
+            previous: Shortcut {
+                modifier: Modifier::CtrlAlt,
+                key: b'S',
+            },
         }
     }
 }
@@ -152,8 +165,8 @@ mod tests {
         let mut bindings = Shortcuts::default();
         bindings.validate();
         assert_eq!(bindings, Shortcuts::default());
-        assert_eq!(bindings.launcher.label(), "Ctrl + K");
-        assert_eq!(bindings.play_pause.label(), "Ctrl + Space");
+        assert_eq!(bindings.launcher.label(), "Ctrl + Alt + K");
+        assert_eq!(bindings.play_pause.label(), "Ctrl + Alt + Space");
     }
     #[test]
     fn invalid_and_duplicate_bindings_are_disabled() {

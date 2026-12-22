@@ -401,7 +401,7 @@ impl Scan<'_> {
     }
 }
 
-pub(super) fn refresh() {
+pub(crate) fn refresh() {
     REFRESH.store(true, Ordering::Release);
 }
 
@@ -411,7 +411,7 @@ pub(super) fn refresh() {
 pub(super) fn spawn(bus: Sender<Event>) {
     let fallback = bus.clone();
     if let Err(error) = std::thread::Builder::new()
-        .name("cleandock-compatibility".into())
+        .name("desktopui-compatibility".into())
         .spawn(move || {
             let mut cache = IdentityCache::new();
             let mut previous_shell = None;
