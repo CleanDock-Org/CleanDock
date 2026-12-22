@@ -1,20 +1,20 @@
-//! Read-only release-notes browser. No HTML/webview, remote images, installer
-//! actions, settings writes or shell execution. GitHub history is an optional,
-//! user-initiated metadata request, independent of the updater.
+//! Local, inert installed-version highlights. The former historical browser
+//! remains test-only so parser and offline-render regressions can still run.
 use super::Palette;
+#[cfg(test)]
 use crate::update_state::{Status as UpdateStatus, REPO};
 use eframe::egui::{self, *};
-use std::{
-    collections::{BTreeSet, HashSet},
-    io::Read,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::sync::Arc;
+#[cfg(test)]
+use std::{collections::{BTreeSet, HashSet}, io::Read, sync::Mutex, time::Duration};
 
 const INSTALLED: &str = env!("CARGO_PKG_VERSION");
 const BUNDLED: &str = include_str!("../CHANGELOG.md");
+#[cfg(test)]
 const HISTORY_LIMIT: usize = 12;
+#[cfg(test)]
 const NOTES_PER_PAGE: usize = 24;
+#[cfg(test)]
 const MAX_RESPONSE: u64 = 1_048_576;
 const MAX_NOTE_CHARS: usize = 32_000;
 const MAX_NOTE_LINES: usize = 800;
@@ -27,6 +27,7 @@ enum Category {
     KnownIssues,
     Other,
 }
+#[cfg(test)]
 impl Category {
     const ALL: [Self; 5] = [
         Self::Features,
@@ -127,6 +128,7 @@ enum NoteKind {
 struct NoteLine {
     kind: NoteKind,
     text: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     category: Category,
 }
 #[derive(Clone, Debug)]
@@ -147,7 +149,9 @@ impl Section {
 #[derive(Clone, Debug)]
 struct Document {
     version: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     date: Option<String>,
+    #[cfg_attr(not(test), allow(dead_code))]
     raw: String,
     sections: Vec<Section>,
     limited: bool,
@@ -344,22 +348,27 @@ fn bundled_documents(notes: &str, installed: &str) -> Vec<Arc<Document>> {
 }
 
 #[derive(Clone, Debug)]
+#[cfg(test)]
 enum History {
     Idle,
     Loading,
     Ready(Arc<Vec<Arc<Document>>>),
     Failed(String),
 }
+#[cfg(test)]
 type HistoryHandle = Arc<Mutex<History>>;
+#[cfg(test)]
 fn history_snapshot(history: &HistoryHandle) -> History {
     history.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
+#[cfg(test)]
 fn set_history(history: &HistoryHandle, state: History) {
     *history.lock().unwrap_or_else(|p| p.into_inner()) = state;
 }
 
 /// Display-only metadata. No installer assets, links or actions are retained.
 /// Drafts, pre-releases and non-semver tags are ignored.
+#[cfg(test)]
 fn parse_history(json: &serde_json::Value) -> Vec<Arc<Document>> {
     let mut rows = Vec::new();
     let mut seen = HashSet::new();
@@ -384,6 +393,7 @@ fn parse_history(json: &serde_json::Value) -> Vec<Arc<Document>> {
     rows.into_iter().map(|(_, row)| row).collect()
 }
 
+#[cfg(test)]
 fn fetch_history() -> Result<Vec<Arc<Document>>, String> {
     if REPO.is_empty() {
         return Err("No GitHub repository is configured.".into());
@@ -391,7 +401,7 @@ fn fetch_history() -> Result<Vec<Arc<Document>>, String> {
     // REPO is compile-time validated by update_state. No user-provided URLs,
     // no redirects, no credentials, bounded response and short timeout.
     let client = reqwest::blocking::Client::builder()
-        .user_agent(concat!("CleanDock/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("DesktopUI/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
@@ -426,6 +436,7 @@ fn fetch_history() -> Result<Vec<Arc<Document>>, String> {
     Ok(parse_history(&json))
 }
 
+#[cfg(test)]
 fn start_history(history: &HistoryHandle, ctx: &Context) {
     // Only called from an explicit button click. One request per browser at a
     // time; results are never supplied to updater::check or installation.
@@ -439,7 +450,7 @@ fn start_history(history: &HistoryHandle, ctx: &Context) {
     let shared = Arc::clone(history);
     let ctx = ctx.clone();
     if std::thread::Builder::new()
-        .name("cleandock-release-history".into())
+        .name("desktopui-release-history".into())
         .spawn(move || {
             let outcome = match fetch_history() {
                 Ok(rows) => History::Ready(Arc::new(rows)),
@@ -458,6 +469,7 @@ fn start_history(history: &HistoryHandle, ctx: &Context) {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg(test)]
 enum Source {
     #[default]
     Installed,
@@ -465,6 +477,7 @@ enum Source {
     History,
 }
 #[derive(Clone)]
+#[cfg(test)]
 struct BrowserState {
     source: Source,
     query: String,
@@ -478,6 +491,7 @@ struct BrowserState {
     notes_page: usize,
     page_document: Option<Arc<Document>>,
 }
+#[cfg(test)]
 impl Default for BrowserState {
     fn default() -> Self {
         Self {
@@ -495,12 +509,14 @@ impl Default for BrowserState {
         }
     }
 }
+#[cfg(test)]
 impl BrowserState {
     fn key(&self, version: &str, index: usize) -> (u8, String, usize) {
         (self.source as u8, version.to_owned(), index)
     }
 }
 
+#[cfg(test)]
 fn matches_line(
     section: &Section,
     line: &NoteLine,
@@ -516,6 +532,7 @@ fn matches_line(
     let haystack = format!("{} {}", section.title, line.text).to_lowercase();
     terms.iter().all(|t| haystack.contains(t))
 }
+#[cfg(test)]
 fn search_terms(query: &str) -> Vec<String> {
     query
         .split_whitespace()
@@ -637,6 +654,7 @@ fn note_row(ui: &mut Ui, p: Palette, line: &NoteLine) {
     }
 }
 
+#[cfg(test)]
 fn history_documents(
     local: &[Arc<Document>],
     remote: Option<&[Arc<Document>]>,
@@ -653,6 +671,7 @@ fn history_documents(
     rows.sort_by(|a, b| stable_version(&b.version).cmp(&stable_version(&a.version)));
     rows
 }
+#[cfg(test)]
 fn find_date<'a>(doc: &'a Document, history: &'a History) -> Option<&'a str> {
     if let History::Ready(rows) = history {
         if let Some(date) = rows
@@ -666,6 +685,7 @@ fn find_date<'a>(doc: &'a Document, history: &'a History) -> Option<&'a str> {
     doc.date.as_deref()
 }
 
+#[cfg(test)]
 fn history_picker(
     ui: &mut Ui,
     p: Palette,
@@ -749,6 +769,7 @@ fn history_picker(
         .find(|d| state.selected_history.as_deref() == Some(d.version.as_str()))
 }
 
+#[cfg(test)]
 fn render_document(
     ui: &mut Ui,
     p: Palette,
@@ -999,8 +1020,7 @@ fn render_document(
     }
 }
 
-/// Local installed notes for the post-upgrade screen. Limit the visible
-/// highlights; the complete searchable document remains in Software Updates.
+/// Bounded offline highlights for the installed version only.
 pub(super) fn installed_highlights(ui: &mut Ui, p: Palette) {
     static DOCS: std::sync::OnceLock<Vec<Arc<Document>>> = std::sync::OnceLock::new();
     let docs = DOCS.get_or_init(|| bundled_documents(BUNDLED, INSTALLED));
@@ -1008,7 +1028,10 @@ pub(super) fn installed_highlights(ui: &mut Ui, p: Palette) {
         ui.label("No bundled changes for this version.");
         return;
     };
-    for section in doc.sections.iter().take(5) {
+    if doc.limited {
+        ui.label(RichText::new("Highlights were limited to a safe display size.").color(p.muted));
+    }
+    for section in doc.sections.iter().take(8) {
         ui.add_space(10.0);
         ui.separator();
         ui.label(
@@ -1020,13 +1043,14 @@ pub(super) fn installed_highlights(ui: &mut Ui, p: Palette) {
         ui.vertical(|ui| {
             ui.set_max_width(690.0);
             ui.spacing_mut().item_spacing.y = 10.0;
-            for line in section.lines.iter().take(8) {
+            for line in section.lines.iter().take(12) {
                 note_row(ui, p, line);
             }
         });
     }
 }
 
+#[cfg(test)]
 pub(super) fn show(ui: &mut Ui, p: Palette, update: &UpdateStatus) {
     let id = ui.make_persistent_id("release-notes-browser-v1");
     let mut state = ui
@@ -1099,7 +1123,7 @@ pub(super) fn show(ui: &mut Ui, p: Palette, update: &UpdateStatus) {
             ui.label(RichText::new("No bundled notes for this installed version.").color(p.muted));
         }
     });
-    // UI-only state, never persisted as a Windows or CleanDock setting.
+    // UI-only state, never persisted as a Windows or DesktopUI setting.
     // Keep the session map bounded even with repeatedly refreshed histories.
     if state.collapsed.len() > 4096 {
         state.collapsed.clear();
@@ -1121,12 +1145,12 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    let (done, notes) = super::super::whats_new_window(
+                    let done = super::super::whats_new_window(
                         ctx,
                         &crate::settings::Settings::default(),
                         light,
                     );
-                    assert!(!done && !notes);
+                    assert!(!done);
                 },
             );
             assert!(!result.shapes.is_empty());

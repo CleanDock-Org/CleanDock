@@ -16,7 +16,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 8;
 
 /// Version assumed for a file that has no `version` key at all, i.e. one
 /// written before versioning existed. Without this, serde would fill the gap
@@ -317,6 +317,8 @@ pub struct AppRule {
     pub click_action: u8,
     pub launch_alias: String,
     pub hide_from_launcher: bool,
+    pub quiet_dock: bool,
+    pub no_previews: bool,
     pub saved_window: Option<SavedWindow>,
     pub restore_window_on_open: bool,
 }
@@ -442,6 +444,7 @@ impl AppearancePreset {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    pub launcher_layout: Vec<LauncherTile>,
     pub top_bar_enabled: bool,
     pub top_bar_native_beta: bool,
     pub top_bar_desktop_only: bool,
@@ -584,8 +587,11 @@ pub struct Settings {
     pub animation_speed: f32,
     pub animation_profile: AnimationProfile,
     pub classic_settings_ui: bool,
+    pub high_contrast_settings: bool,
     pub notification_wiggle: bool,
     pub reduced_motion: bool,
+    pub follow_windows_motion: bool,
+    pub personal_file_search: bool,
     pub battery_saver_mode: bool,
     pub adaptive_glass: bool,
     pub custom_tint: bool,
@@ -622,6 +628,9 @@ pub struct Settings {
     pub hide_native_taskbar: bool,
     pub animations: bool,
     pub low_resource_mode: bool,
+    pub performance_profile: crate::performance::Profile,
+    pub suspend_inactive_displays: bool,
+    pub exit_on_unresponsive: bool,
     pub diagnostic_logging: bool,
     pub compact_rendering: bool,
     pub show_running: bool,
@@ -668,9 +677,16 @@ fn default_pins() -> Vec<PinnedApp> {
     .collect()
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum LauncherTile {
+    App(String),
+    Folder { name: String, apps: Vec<String> },
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            launcher_layout: Vec::new(),
             version: SCHEMA_VERSION,
             mode: Mode::Floating,
             icon_size: DEFAULT_ICON_SIZE,
@@ -801,8 +817,11 @@ impl Default for Settings {
             animation_speed: 1.0,
             animation_profile: AnimationProfile::Smooth,
             classic_settings_ui: false,
+            high_contrast_settings: false,
             notification_wiggle: true,
             reduced_motion: false,
+            follow_windows_motion: true,
+            personal_file_search: true,
             battery_saver_mode: true,
             adaptive_glass: true,
             custom_tint: false,
@@ -838,6 +857,9 @@ impl Default for Settings {
             hide_native_taskbar: true,
             animations: true,
             low_resource_mode: false,
+            performance_profile: crate::performance::Profile::Adaptive,
+            suspend_inactive_displays: true,
+            exit_on_unresponsive: false,
             diagnostic_logging: true,
             compact_rendering: true,
             show_running: true,
@@ -1333,6 +1355,10 @@ impl Settings {
             self.avoid_window_overlap = false;
             self.intelligent_hide = true;
         }
+        // v7: follow Windows animation preference; preserve existing custom bindings.
+        if self.version < 7 {
+            self.follow_windows_motion = true;
+        }
         if self.intelligent_hide {
             self.avoid_window_overlap = false;
         }
@@ -1367,6 +1393,10 @@ impl Settings {
                 "The profile changed while being loaded or its location is unsafe".into(),
             );
         }
+        // Read-only outcomes must also make save() refuse, whatever the caller does.
+        if outcome.requires_read_only() {
+            *accepted = None;
+        }
         (settings, outcome)
     }
 
@@ -1390,6 +1420,7 @@ impl Settings {
         self.hide_native_taskbar = false;
         self.animations = false;
         self.reduced_motion = true;
+        self.personal_file_search = false;
         self.auto_check_updates = false;
         self.show_notification_badges = false;
         self.show_recent_apps = false;
@@ -1593,7 +1624,18 @@ impl Settings {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e).context("Read preferences for upgrade backup"),
         };
-        write_atomic(&dir().join("settings.pre-update.toml"), &raw)?;
+        // A damaged profile must not replace a good backup.
+        anyhow::ensure!(
+            std::str::from_utf8(&raw)
+                .ok()
+                .and_then(|t| t.parse::<toml::Table>().ok())
+                .is_some(),
+            "Saved preferences are damaged; the previous backup was kept"
+        );
+        let path = dir().join("settings.pre-update.toml");
+        if storage::read(&path, MAX_PROFILE_BYTES).ok().as_deref() != Some(raw.as_slice()) {
+            write_atomic(&path, &raw)?;
+        }
         Ok(())
     }
 
@@ -1604,8 +1646,38 @@ impl Settings {
         Ok(path)
     }
 
+    pub(crate) fn manual_backup(&self) -> Result<PathBuf> {
+        let path = dir().join("settings.manual-backup.toml");
+        self.save_to(&path)?;
+        Ok(path)
+    }
+
+    pub(crate) fn restore_manual_backup(&self) -> Result<Self> {
+        self.restore_named_backup("settings.manual-backup.toml")
+    }
+
+    pub(crate) fn preserve_before_rollback(&self) -> Result<()> {
+        let old = dir().join("settings.pre-update.toml");
+        match storage::read(&old, MAX_PROFILE_BYTES) {
+            Ok(data) => {
+                // Keep the first original; never replace it on a later rollback.
+                let keep = dir().join("settings.original-update-backup.toml");
+                if fs::symlink_metadata(&keep).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                    storage::write_new(&keep, &data)?;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) => return Err(error.into()),
+        }
+        self.save_to(&dir().join("settings.pre-rollback.toml"))
+    }
+
     pub fn restore_update_backup(&self) -> Result<Self> {
-        let path = dir().join("settings.pre-update.toml");
+        self.restore_named_backup("settings.pre-update.toml")
+    }
+
+    fn restore_named_backup(&self, name: &str) -> Result<Self> {
+        let path = dir().join(name);
         let raw = storage::read_text(&path, MAX_PROFILE_BYTES)
             .context("No readable update backup found")?;
         let decoded = toml::from_str::<Self>(&raw)?;
@@ -1618,7 +1690,9 @@ impl Settings {
 
     // Imported layouts cannot silently opt in to actions affecting Windows,
     // file copies, logon shortcuts or other applications' window placement.
-    fn restrict_import(&self, mut next: Self) -> Self {
+    pub(crate) fn restrict_import(&self, mut next: Self) -> Self {
+        next.personal_file_search = self.personal_file_search;
+        next.exit_on_unresponsive = self.exit_on_unresponsive;
         next.mode = self.mode;
         next.hide_native_taskbar = self.hide_native_taskbar;
         next.avoid_window_overlap = self.avoid_window_overlap;
@@ -1630,6 +1704,11 @@ impl Settings {
         next.emergency_restore = self.emergency_restore;
         next.lock_dock_layout = self.lock_dock_layout;
         next.shortcuts = self.shortcuts;
+        next.show_notification_badges = self.show_notification_badges;
+        next.top_bar_enabled = self.top_bar_enabled;
+        next.top_bar_native_beta = self.top_bar_native_beta;
+        next.top_bar_all_displays = self.top_bar_all_displays;
+        next.top_bar_desktop_only = self.top_bar_desktop_only;
         for rule in &mut next.app_rules {
             rule.restore_window_on_open = false;
             rule.accept_files = false;
@@ -1661,7 +1740,15 @@ impl Settings {
             text.len() <= MAX_PROFILE_BYTES,
             "Profile exceeds the safe size limit"
         );
-        write_atomic(p, text.as_bytes())
+        // Keep the comparison and replacement under the same writer lock.
+        // On Windows, protected reads deny delete sharing, so a concurrent
+        // comparison can otherwise prevent the atomic rename from succeeding.
+        let _guard = SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        if storage::read(p, MAX_PROFILE_BYTES).ok().as_deref() == Some(text.as_bytes()) {
+            return Ok(());
+        }
+        // The lock is already held; do not call the locking wrapper again.
+        storage::write_atomic(p, text.as_bytes()).context("Protected atomic write")
     }
 }
 
@@ -2549,4 +2636,66 @@ fn glass_appearance_preset_round_trip_preserves_integration() {
     assert_eq!(restored.glass_highlights, 90);
     assert_eq!(restored.mode, mode);
     assert_eq!(restored.pinned, pins);
+}
+
+/// Compare serialized preference keys only; history never displays private data.
+pub(crate) fn changed_preference_names(previous: &Settings, next: &Settings) -> Vec<String> {
+    let (Ok(toml::Value::Table(old)), Ok(toml::Value::Table(new))) =
+        (toml::Value::try_from(previous), toml::Value::try_from(next)) else { return Vec::new(); };
+    let keys: std::collections::BTreeSet<_> = old.keys().chain(new.keys()).collect();
+    keys.into_iter().filter(|key| {
+        !matches!(key.as_str(), "version" | "last_update_check" | "recent_apps" | "display_profiles" | "monitor_device" | "remembered_running_order")
+            && old.get(*key) != new.get(*key)
+    }).map(|key| key.replace('_', " ")).collect()
+}
+
+impl Settings {
+    pub(crate) fn undo_preference_keys(&self, previous: &Self, names: &[String]) -> Option<Self> {
+        let toml::Value::Table(old) = toml::Value::try_from(previous).ok()? else { return None; };
+        let toml::Value::Table(mut current) = toml::Value::try_from(self).ok()? else { return None; };
+        for name in names {
+            let key = name.replace(' ', "_");
+            if let Some(value) = old.get(&key) {
+                current.insert(key, value.clone());
+            } else {
+                current.remove(&key);
+            }
+        }
+        let next: Settings = current.try_into().ok()?;
+        let mut next = self.restrict_import(next.validate());
+        // Unrelated application rules must not lose their existing permissions.
+        if !names.iter().any(|name| name == "app rules") {
+            next.app_rules = self.app_rules.clone();
+        }
+        Some(next)
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    #[test]
+    fn migration_v6_keeps_explicit_shortcuts_and_personalization() {
+        let old = Settings { version: 6, icon_size: 55.0, shortcuts: crate::shortcuts::Shortcuts {
+            enabled: true, launcher: crate::shortcuts::Shortcut::ctrl(b'Q'), ..Default::default()
+        }, ..Settings::default() };
+        let migrated = old.validate();
+        assert_eq!(migrated.version, SCHEMA_VERSION);
+        assert_eq!(migrated.icon_size, 55.0);
+        assert!(migrated.follow_windows_motion);
+        assert!(migrated.shortcuts.enabled);
+        assert_eq!(migrated.shortcuts.launcher.key, b'Q');
+    }
+    #[test]
+    fn undo_keeps_unrelated_changes_and_does_not_grant_integration() {
+        let previous = Settings { opacity: 75, mode: Mode::Replacement, ..Settings::default() };
+        let next = Settings { opacity: 85, mode: Mode::Floating, ..previous.clone() };
+        let names = changed_preference_names(&previous, &next);
+        assert!(names.iter().any(|name| name == "opacity"));
+        let current = Settings { show_clock: !next.show_clock, ..next.clone() };
+        let undo = current.undo_preference_keys(&previous, &names).unwrap();
+        assert_eq!(undo.opacity, 75);
+        assert_eq!(undo.mode, Mode::Floating);
+        assert_eq!(undo.show_clock, current.show_clock);
+    }
 }

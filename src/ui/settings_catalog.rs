@@ -8,6 +8,8 @@ pub(crate) enum SettingsTab {
     ControlCenter,
     Updates,
     About,
+    Privacy,
+    Issues,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -88,7 +90,7 @@ struct TabDefinition {
 
 // Move complete rows to change sidebar order. The first entry is the default tab.
 // IDs are stable internal keys, not display names.
-const TABS: &[TabDefinition; 5] = &[
+const TABS: &[TabDefinition; 7] = &[
     TabDefinition {
         tab: SettingsTab::System,
         label: "General",
@@ -110,14 +112,21 @@ const TABS: &[TabDefinition; 5] = &[
     TabDefinition {
         tab: SettingsTab::Updates,
         label: "App Updates",
-        description: "Keep CleanDock up to date.",
+        description: "Keep DesktopUI up to date.",
         id: "updates-subpage",
     },
     TabDefinition {
         tab: SettingsTab::About,
         label: "About",
-        description: "Learn more about CleanDock.",
+        description: "Learn more about DesktopUI.",
         id: "about-subpage",
+    },
+    TabDefinition { tab: SettingsTab::Privacy, label: "Privacy & Safety", description: "Permissions, recovery, backups and diagnostics.", id: "privacy-safety" },
+    TabDefinition {
+        tab: SettingsTab::Issues,
+        label: "Issues",
+        description: "Report problems or request improvements on GitHub.",
+        id: "issues",
     },
 ];
 
@@ -134,6 +143,8 @@ impl SettingsTab {
         TABS[2].tab,
         TABS[3].tab,
         TABS[4].tab,
+        TABS[5].tab,
+        TABS[6].tab,
     ];
 
     fn definition(self) -> &'static TabDefinition {
@@ -156,8 +167,8 @@ impl SettingsTab {
 // Edit the label (second argument), icon, or keywords. Moving rows changes order.
 // The same entries power the menu, page heading, search and contextual links.
 pub(crate) const GENERAL: &[Section<GeneralPage>] = &[
-    Section::new(GeneralPage::Startup, "Startup & Maintenance", NavIcon::Refresh, "startup maintenance diagnostics backup export import welcome launch sign in logging protection security integrity recovery layout lock snapshots backups").with_detail("Control how CleanDock starts and keep your setup running smoothly."),
-    Section::new(GeneralPage::Taskbar, "Taskbar Integration", NavIcon::Sliders, "taskbar integration floating replacement restore prevent native taskbar edge reveal").with_detail("Choose how CleanDock works with the Windows taskbar."),
+    Section::new(GeneralPage::Startup, "Startup & Maintenance", NavIcon::Refresh, "startup maintenance diagnostics backup export import welcome launch sign in logging protection security integrity recovery layout lock snapshots backups").with_detail("Control how DesktopUI starts and keep your setup running smoothly."),
+    Section::new(GeneralPage::Taskbar, "Taskbar Integration", NavIcon::Sliders, "taskbar integration floating replacement restore prevent native taskbar edge reveal").with_detail("Choose how DesktopUI works with the Windows taskbar."),
     Section::new(GeneralPage::Shortcuts, "Keyboard Shortcuts", NavIcon::Sliders, "shortcuts hotkeys keyboard play pause next previous track media key").with_detail("Customize the keys that control your launcher and media."),
     Section::new(GeneralPage::Notifications, "Notifications", NavIcon::Gear, "notifications notification badges quiet attention wiggle flash update alerts do not disturb history").with_detail("Manage attention alerts, badges and notification privacy."),
 ];
@@ -186,14 +197,14 @@ pub(crate) const UPDATES: &[Section<InfoPage>] = &[
         NavIcon::Sliders,
         "automatic updates update preferences beta preview channel",
     )
-    .with_detail("Choose how CleanDock checks for and receives releases."),
+    .with_detail("Choose how DesktopUI checks for and receives releases."),
     Section::new(
         InfoPage::Fourth,
-        "Explore what's new",
+        "What's new",
         NavIcon::Chevron,
         "release notes changelog what's new",
     )
-    .with_detail("Explore improvements, fixes and changes in each release."),
+    .with_detail("Discover highlights from the version you have installed."),
 ];
 
 pub(crate) const ABOUT: &[Section<InfoPage>] = &[
@@ -224,7 +235,7 @@ pub(crate) const ABOUT: &[Section<InfoPage>] = &[
         NavIcon::Gear,
         "legal privacy terms policy",
     )
-    .with_detail("Review the terms and privacy policy for CleanDock."),
+    .with_detail("Review the terms and privacy policy for DesktopUI."),
 ];
 
 pub(crate) fn label<P: Copy + Eq>(entries: &[Section<P>], page: P) -> &'static str {
@@ -304,7 +315,7 @@ pub(crate) fn result_label(tab: SettingsTab, query: &str) -> &'static str {
         SettingsTab::Appearance => find(DESKTOP, query).map(|page| label(DESKTOP, page)),
         SettingsTab::Updates => find(UPDATES, query).map(|page| label(UPDATES, page)),
         SettingsTab::About => find(ABOUT, query).map(|page| label(ABOUT, page)),
-        SettingsTab::ControlCenter => None,
+        SettingsTab::ControlCenter | SettingsTab::Privacy | SettingsTab::Issues => None,
     }
     .unwrap_or_else(|| tab.label())
 }
@@ -322,6 +333,8 @@ pub(crate) fn matches(tab: SettingsTab, query: &str) -> bool {
         SettingsTab::Appearance => find(DESKTOP, query).is_some(),
         SettingsTab::Updates => find(UPDATES, query).is_some(),
         SettingsTab::About => find(ABOUT, query).is_some(),
+        SettingsTab::Privacy => "permissions privacy safety recovery emergency restore backups import export diagnostics performance setup support rollback".contains(&q),
+        SettingsTab::Issues => "issues github bug reports problems reproduction suggestions feature requests support".contains(&q),
         SettingsTab::ControlCenter => "control center wifi bluetooth airplane night light display brightness sound volume media acrylic".contains(&q),
     }
 }

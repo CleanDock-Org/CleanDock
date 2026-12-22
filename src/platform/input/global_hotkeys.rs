@@ -20,6 +20,11 @@ extern "system" {
 }
 const BASE: i32 = 0x4300;
 const NO_REPEAT: u32 = 0x4000;
+// Two bits per binding: 0 disabled/pending, 1 registered, 2 unavailable.
+static STATUS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub(crate) fn status(action: ShortcutAction) -> u32 {
+    (STATUS.load(std::sync::atomic::Ordering::Acquire) >> (2 * action as u32)) & 3
+}
 
 #[derive(Default)]
 pub(super) struct Registration {
@@ -61,6 +66,7 @@ impl Registration {
                 )
                 .as_bool()
             };
+            STATUS.fetch_or((if ok { 1 } else { 2 }) << (i * 2), std::sync::atomic::Ordering::Release);
             if ok {
                 self.active[i] = Some(binding);
             } else {
@@ -105,6 +111,7 @@ impl Registration {
     }
 
     fn clear(&mut self) {
+        STATUS.store(0, std::sync::atomic::Ordering::Release);
         for (i, active) in self.active.iter_mut().enumerate() {
             if active.take().is_some() {
                 // SAFETY: the same owning thread releases its registered IDs.

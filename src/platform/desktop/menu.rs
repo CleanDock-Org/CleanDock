@@ -227,6 +227,7 @@ impl<T> Menu<T> {
             return None;
         }
         let _open = OpenGuard::enter()?;
+        let _health_modal = crate::platform::health_monitor::modal();
         unsafe {
             let mut values = Vec::new();
             let menu = build(items, &mut values)?;
@@ -562,7 +563,7 @@ mod tests {
     }
 }
 
-// Native positioning, keyboard navigation and dismissal with CleanDock-painted
+// Native positioning, keyboard navigation and dismissal with DesktopUI-painted
 // rows instead of the small legacy menu font and system-colored background.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
@@ -922,6 +923,7 @@ mod modern {
         scale: f32,
     ) -> Option<Option<T>> {
         let _open = OpenGuard::enter()?;
+        let _health_modal = crate::platform::health_monitor::modal();
         // Keep the immutable row data, menu and background brush alive until
         // the modal menu returns and the owner subclass has been removed.
         let style = Style {

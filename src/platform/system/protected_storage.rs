@@ -1,4 +1,4 @@
-//! Guarded, bounded file operations for CleanDock-owned data.
+//! Guarded, bounded file operations for DesktopUI-owned data.
 //! Do not use this module to overwrite arbitrary user-selected files.
 #[cfg(windows)]
 use std::os::windows::{
@@ -274,7 +274,7 @@ fn temporary_name(path: &Path) -> io::Result<PathBuf> {
         .map_err(io::Error::other)?
         .as_nanos();
     Ok(path.with_file_name(format!(
-        ".cleandock-{}-{nonce}-{}.tmp",
+        ".desktopui-{}-{nonce}-{}.tmp",
         std::process::id(),
         NONCE.fetch_add(1, Ordering::Relaxed)
     )))
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn exclusive_writes_and_hardlink_protection() {
         let root = std::env::temp_dir().join(format!(
-            "CleanDock-sec-test-{}-{}",
+            "DesktopUI-sec-test-{}-{}",
             std::process::id(),
             NONCE.fetch_add(1, Ordering::Relaxed)
         ));

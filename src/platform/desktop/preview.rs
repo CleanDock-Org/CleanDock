@@ -656,7 +656,7 @@ impl Preview {
                 return false;
             };
             let instance = HINSTANCE(module.0);
-            let class = w!("CleanDock.LiveWindowPreviews");
+            let class = w!("DesktopUI.LiveWindowPreviews");
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(wndproc),
                 hInstance: instance,
@@ -668,7 +668,7 @@ impl Preview {
             let Ok(hwnd) = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
                 class,
-                w!("CleanDock window previews"),
+                w!("DesktopUI window previews"),
                 WS_POPUP,
                 0,
                 0,

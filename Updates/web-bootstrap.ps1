@@ -7,7 +7,7 @@ Add-Type -AssemblyName System.Net.Http
 [System.Windows.Forms.Application]::EnableVisualStyles()
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Repo = 'CleanDock-Org/CleanDock'
+$Repo = 'DesktopUI-Team/DesktopUI'
 $AllowedHosts = @('api.github.com','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com')
 $MaxInstaller = 150MB
 $MaxMeta = 1MB
@@ -21,11 +21,11 @@ $handler = New-Object Net.Http.HttpClientHandler
 $handler.AllowAutoRedirect = $false
 $client = [Net.Http.HttpClient]::new($handler)
 $client.Timeout = [TimeSpan]::FromMinutes(4)
-$client.DefaultRequestHeaders.UserAgent.ParseAdd('CleanDock-WebInstaller/1.0')
+$client.DefaultRequestHeaders.UserAgent.ParseAdd('DesktopUI-WebInstaller/1.0')
 $client.DefaultRequestHeaders.Accept.ParseAdd('application/vnd.github+json')
 
 $form = New-Object Windows.Forms.Form
-$form.Text = 'CleanDock — Web installer'
+$form.Text = 'DesktopUI — Web installer'
 $form.StartPosition = 'CenterScreen'
 $form.ClientSize = [Drawing.Size]::new(510,340)
 $form.MinimumSize = [Drawing.Size]::new(526,379)
@@ -44,7 +44,7 @@ function New-Label([string]$text,[int]$x,[int]$y,[int]$w,[int]$h,[float]$size) {
     $form.Controls.Add($l)
     return $l
 }
-[void](New-Label 'CleanDock' 24 18 460 43 26)
+[void](New-Label 'DesktopUI' 24 18 460 43 26)
 $subtitle = New-Label 'Online installer  ·  Windows 11' 26 68 450 25 11
 $subtitle.ForeColor = [Drawing.Color]::FromArgb(166,183,207)
 $versionLabel = New-Label 'Ready to check for a release' 26 113 460 32 16
@@ -173,7 +173,7 @@ function Find-Release {
             throw 'The release does not have a supported stable version.'
         }
         $version = ([string]$rel.tag_name).TrimStart('v')
-        $name = "CleanDock-Setup-$version.exe"
+        $name = "DesktopUI-Setup-$version.exe"
         $assets = @($rel.assets | Where-Object {$_.name -ceq $name})
         $sums = @($rel.assets | Where-Object {$_.name -ceq 'SHA256SUMS.txt'})
         if ($assets.Count -ne 1 -or $sums.Count -ne 1) { throw 'The release is missing a matching installer or checksum manifest.' }
@@ -181,8 +181,8 @@ function Find-Release {
         $size = [long]$asset.size
         if ($size -le 0 -or $size -gt $MaxInstaller) { throw 'The installer size is invalid.' }
         $script:Release = @{Version=$version;Tag=[string]$rel.tag_name;Name=$name;Size=$size;Digest=[string]$asset.digest}
-        $versionLabel.Text = "CleanDock $version"
-        $statusLabel.Text = ('{0:N1} MB · Ready to download. Setup will install CleanDock for your account and keep existing preferences.' -f ($size/1MB))
+        $versionLabel.Text = "DesktopUI $version"
+        $statusLabel.Text = ('{0:N1} MB · Ready to download. Setup will install DesktopUI for your account and keep existing preferences.' -f ($size/1MB))
     } catch {
         $versionLabel.Text = 'No installer available'
         $statusLabel.Text = $_.Exception.Message
@@ -207,7 +207,7 @@ function Remove-InstallerStage([string]$Directory,[string]$InstallerName) {
     try {
         Assert-PlainDirectory $Directory
         $names = @('setup.part')
-        if ($InstallerName -cmatch '^CleanDock-Setup-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\.exe$') {
+        if ($InstallerName -cmatch '^DesktopUI-Setup-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\.exe$') {
             $names += $InstallerName
         }
         foreach ($name in $names) {
@@ -242,7 +242,7 @@ function Invoke-ReleaseDownload {
         if ($expected.Count -ne 1) { throw 'The matching SHA-256 checksum is missing or ambiguous.' }
         if ($r.Digest -and $r.Digest -ine "sha256:$($expected[0])") { throw 'GitHub asset digest does not match the manifest.' }
         Assert-PlainDirectory ([IO.Path]::GetTempPath())
-        $dir = Join-Path ([IO.Path]::GetTempPath()) ('CleanDock-WebInstaller-' + [Guid]::NewGuid().ToString('N'))
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ('DesktopUI-WebInstaller-' + [Guid]::NewGuid().ToString('N'))
         if (Test-Path -LiteralPath $dir) { throw 'Installer staging directory already exists.' }
         [IO.Directory]::CreateDirectory($dir) | Out-Null
         $createdStage = $true
@@ -303,7 +303,7 @@ $timer.Add_Tick({
         $script:SetupFileName = $null
         if ($code -eq 0) {
             $versionLabel.Text = 'Setup finished'
-            $statusLabel.Text = 'Open CleanDock from the Start menu if it is not running.'
+            $statusLabel.Text = 'Open DesktopUI from the Start menu if it is not running.'
         } else {
             $versionLabel.Text = 'Setup did not finish'
             $statusLabel.Text = "Setup exited with code $code. You can try again."

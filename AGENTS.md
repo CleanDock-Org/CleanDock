@@ -1,4 +1,4 @@
-# AGENTS.md — CleanDock
+# AGENTS.md — DesktopUI
 
 Instructions for AI coding agents (OpenAI Codex, Claude Code and any other tool that reads `AGENTS.md`).
 Humans: this file is also a fast technical orientation to the repository.
@@ -21,7 +21,7 @@ confirmed from those files, it is deliberately left out or marked as unverified.
      not freely licensed, screenshots or trademarks;
    - code copied from other projects without a compatible, stated license;
    - stock images or artwork of unknown origin.
-   CleanDock is *described* as macOS-inspired in the README. That means general layout ideas
+   DesktopUI is *described* as macOS-inspired in the README. That means general layout ideas
    (a dock, magnification, a control center). It does **not** mean using Apple assets, names or
    proprietary designs. The only image assets that belong in the repo are the project's own files
    under `Icons/` and `docs/`. Do not replace or "improve" them with new generated art.
@@ -34,9 +34,9 @@ confirmed from those files, it is deliberately left out or marked as unverified.
 
 ---
 
-## 1. What CleanDock is
+## 1. What DesktopUI is
 
-CleanDock is a customizable dock for **Windows 11** (build 22000 or later, 64-bit), meant to replace
+DesktopUI is a customizable dock for **Windows 11** (build 22000 or later, 64-bit), meant to replace
 the plain native Windows taskbar experience. It is written in **Rust** with **egui/eframe** for the UI
 and the `windows` crate for native Win32/WinRT access.
 
@@ -53,15 +53,15 @@ Features that exist in the code or README (verify in source before relying on an
 - In-app updates from public GitHub releases, with verified downloads.
 - Custom installers (offline setup, downloader, web installer) built from this repo.
 
-Official website: <https://desktopui.1chenyip.dev>. Repository: `CleanDock-Org/CleanDock`.
+Official website: <https://cleandock-web.web.app>. Repository: `DesktopUI-Team/DesktopUI`.
 Current crate version: see `Cargo.toml` (do not hard-code a version in new text).
 
 ---
 
 ## 2. License (read `LICENSE` itself; do not paraphrase from memory)
 
-`LICENSE` is the custom **"CleanDock Open Source Code License"** (Copyright (c) 2026 Aiden Sawyer and
-CleanDock contributors). It is **not** an OSI-approved license such as MIT or Apache-2.0. As written
+`LICENSE` is the custom **"DesktopUI Open Source Code License"** (Copyright (c) 2026 Aiden Sawyer and
+DesktopUI contributors). It is **not** an OSI-approved license such as MIT or Apache-2.0. As written
 in the file at the time this was authored:
 
 - **Source code:** anyone may use, copy, modify and incorporate the source code, in whole or in part,
@@ -77,7 +77,7 @@ in the file at the time this was authored:
 Rules for AI agents:
 
 - **Never** add SPDX identifiers (`MIT`, `Apache-2.0`, `GPL`, …), a `license =` field in `Cargo.toml`,
-  per-file license headers, or text calling CleanDock "MIT", "public domain" or "free to fork". If a tool
+  per-file license headers, or text calling DesktopUI "MIT", "public domain" or "free to fork". If a tool
   wants a license field, ask the maintainer.
 - **Never** edit `LICENSE`, `Privacy-Policy.md` or `TermsofService.md` unless the maintainer explicitly
   asks. Re-read `LICENSE` before answering any licensing question; it may have changed.
@@ -110,7 +110,7 @@ Rules for AI agents:
 | `src/search_ranking.rs`, `Updates/changelog_ui.rs` | Search ranking; changelog view (embeds `CHANGELOG.md`) |
 | `src/platform/` | **All** Windows-specific code (desktop, devices, system, input) (Win32, WinRT, shell, DWM, registry, tasks). See `src/platform/AGENTS.md` |
 | `src/bin/setup.rs`, `Updates/downloader.rs`, `Updates/web_installer.rs`, `src/bin/release.rs` | Installer and release helper executables |
-| `installer/` | Inno Setup script (`cleandock.iss`); icons/bitmaps in `Icons/`, verification in `Updates/` |
+| `installer/` | Inno Setup script (`DesktopUI.iss`); icons/bitmaps in `Icons/`, verification in `Updates/` |
 | `build.rs` | Embeds installer icons into the build and the Windows exe icon |
 | `build.ps1`, `release.ps1` | Local build/package and automated release scripts (PowerShell) |
 | `.github/workflows/check.yml` | CI: fmt check, `cargo check`, `cargo test` on `windows-latest` |
@@ -201,7 +201,7 @@ Before finishing any code change, run (or ask the maintainer to run) the three C
 
 ## 7. Settings, persistence and the changelog
 
-- Settings live in `%APPDATA%\CleanDock\settings.toml`. The same folder holds taskbar recovery
+- Settings live in `%APPDATA%\DesktopUI\settings.toml`. The same folder holds taskbar recovery
   journals (`taskbar_original_state.txt`, `taskbar_hidden_windows.json`) and a startup-task marker.
 - `src/settings.rs` is forward compatible (`#[serde(default)]`, unknown keys ignored), self-healing
   (bad values reset individually) and saves atomically. Keep it that way:
@@ -220,7 +220,7 @@ Before finishing any code change, run (or ask the maintainer to run) the three C
 
 - Do **not** run `release.ps1` or `cargo run --bin release` (it does `git add .`, commits, tags and pushes), create or push version tags, publish GitHub releases or trigger the
   release workflow. Releases are the maintainer's decision.
-- Do **not** weaken the taskbar safety net. CleanDock must never leave a user's Windows taskbar hidden:
+- Do **not** weaken the taskbar safety net. DesktopUI must never leave a user's Windows taskbar hidden:
   keep restore-on-quit, restore-on-panic, the watchdog (`--watch-taskbar`), the recovery journals and
   `--restore-taskbar` working. Do not delete recovery files before restoration succeeds.
 - Do **not** replace the Windows shell, kill or restart `explorer.exe` as a feature, install drivers or
@@ -229,7 +229,7 @@ Before finishing any code change, run (or ask the maintainer to run) the three C
 - Do **not** log or record typed text. The Windows-key hook only handles Windows-key events; registered shortcuts use Windows hotkey messages. Never add
   a general keyboard logger.
 - Do **not** store Wi-Fi passwords or other credentials. Passwords entered for Wi-Fi are passed to Windows
-  and not saved by CleanDock.
+  and not saved by DesktopUI.
 - Do **not** add telemetry, analytics, crash uploaders, ads or new network destinations. The only
   documented network use is the GitHub public release feed / downloads (and the installer
   downloading from GitHub). See `Privacy-Policy.md`. If a change would alter data handling, flag it so

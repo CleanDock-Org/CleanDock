@@ -245,9 +245,10 @@ fn handle(bus: &Sender<Event>, items: &mut Devices, cmd: Cmd) {
     publish(bus, items, false, message);
 }
 
-pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<Cmd> {
-    let (tx, rx) = mpsc::channel();
+pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<Cmd> {
+    let (tx, rx) = mpsc::sync_channel(16);
     std::thread::spawn(move || {
+        let Ok(first) = rx.recv() else { return };
         if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
             publish(
                 &bus,
@@ -259,12 +260,14 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<Cmd> {
         }
         let mut items = Devices::new();
         let mut queue = VecDeque::new();
+        enqueue(&mut queue, first);
         loop {
             if queue.is_empty() {
                 let Ok(cmd) = rx.recv() else { break };
                 enqueue(&mut queue, cmd);
             }
-            for cmd in rx.try_iter() {
+            while queue.len() < 16 {
+                let Ok(cmd) = rx.try_recv() else { break };
                 enqueue(&mut queue, cmd);
             }
             if let Some(cmd) = queue.pop_front() {

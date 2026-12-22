@@ -1,87 +1,11 @@
-name: Crash or freeze
-description: CleanDock closes, hangs or stops responding
-title: "[Crash]: "
-labels: [bug, crash]
-body:
-  - type: markdown
-    attributes:
-      value: |
-        Please search [existing issues](https://github.com/CleanDock-Team/CleanDock/issues) first.
-        Do not paste passwords, Wi-Fi keys, tokens or personal files. Remove personal paths and
-        network names from logs and screenshots. For security problems, do **not** open a public
-        issue; use the security link on the issue chooser page.
-  - type: input
-    id: version
-    attributes:
-      label: CleanDock version
-      description: Shown in CleanDock Settings, on the Updates and About pages.
-      placeholder: "e.g. 0.5.22"
-    validations:
-      required: true
-  - type: input
-    id: windows
-    attributes:
-      label: Windows version and build
-      description: "Press Win + R, type `winver` and copy the version and build."
-      placeholder: "e.g. Windows 11 24H2 (build 26100)"
-    validations:
-      required: true
-  - type: dropdown
-    id: mode
-    attributes:
-      label: Taskbar mode
-      options:
-        - Floating (alongside the Windows taskbar)
-        - Replacement (Windows taskbar hidden)
-        - Not sure
-    validations:
-      required: true
-  - type: dropdown
-    id: kind
-    attributes:
-      label: What kind of problem is it?
-      options:
-        - CleanDock closes by itself
-        - CleanDock freezes or stops responding
-        - Windows or Explorer becomes unstable
-        - Windows taskbar did not come back after CleanDock closed
-    validations:
-      required: true
-  - type: markdown
-    attributes:
-      value: |
-        If the Windows taskbar is still hidden, quit CleanDock and run
-        `cleandock.exe --restore-taskbar` (see the README, "Replacement mode and recovery").
-  - type: textarea
-    id: when
-    attributes:
-      label: What were you doing when it happened?
-    validations:
-      required: true
-  - type: dropdown
-    id: freq
-    attributes:
-      label: How often does it happen?
-      options:
-        - Once
-        - Sometimes
-        - Every time
-    validations:
-      required: true
-  - type: textarea
-    id: logs
-    attributes:
-      label: Logs or error messages
-      description: Windows Event Viewer entries, error dialogs or the diagnostic report from Settings, About.
-      render: text
-  - type: dropdown
-    id: ai_used
-    attributes:
-      label: Did you use an AI tool to write this issue?
-      description: It is fine to use tools, but describe the problem in your own words and verify anything a tool told you.
-      options:
-        - "No"
-        - "Yes, for grammar or translation only"
-        - "Yes, for part of the text (I checked it)"
-    validations:
-      required: true
+blank_issues_enabled: false
+contact_links:
+  - name: DesktopUI website
+    url: https://cleandock-web.web.app
+    about: Learn about DesktopUI and download official releases.
+  - name: Existing issues
+    url: https://github.com/DesktopUI-Team/DesktopUI/issues
+    about: Search for duplicate reports or existing discussions before opening an issue.
+  - name: Security guidance
+    url: https://github.com/DesktopUI-Team/DesktopUI/security
+    about: Review security policy and reporting options before public disclosure.

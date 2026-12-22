@@ -3,6 +3,7 @@
 //! observes only the two Windows keys and whether another key was involved.
 //! Standalone taps are consumed from key-down through release. Ordinary chords
 //! replay their initial Windows-down and chord event through SendInput.
+pub(crate) use super::global_hotkeys::status as shortcut_status;
 use crate::{
     bus::Event,
     shortcuts::Shortcuts,
@@ -188,7 +189,7 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 pub fn spawn(tx: Sender<Event>) {
     let error_tx = tx.clone();
-    if let Err(e) = std::thread::Builder::new().name("cleandock-win-key".into()).spawn(move || unsafe {
+    if let Err(e) = std::thread::Builder::new().name("desktopui-win-key".into()).spawn(move || unsafe {
         let mut msg = MSG::default();
         // Create the queue before publishing the thread ID.
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);

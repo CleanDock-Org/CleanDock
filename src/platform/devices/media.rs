@@ -830,7 +830,7 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>, mut out: Outbox) {
             let timeout = if out.has_pending() {
                 DELIVERY_RETRY
             } else {
-                SAFETY_REFRESH
+                super::resource_poll(SAFETY_REFRESH.as_secs(), 15, 30)
             };
             match rx.recv_timeout(timeout) {
                 Ok(m) => {
@@ -884,6 +884,12 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>, mut out: Outbox) {
         }
     }
     // `worker`, `_manager_subs` drop here (unsubscribing), then `_com`.
+}
+
+pub(crate) fn inactive_channels() -> (Sender<Command>, Receiver<Option<NowPlaying>>) {
+    let (tx, _) = mpsc::channel();
+    let (_, rx) = mpsc::channel();
+    (tx, rx)
 }
 
 pub fn spawn(ctx: eframe::egui::Context) -> (Sender<Command>, Receiver<Option<NowPlaying>>) {

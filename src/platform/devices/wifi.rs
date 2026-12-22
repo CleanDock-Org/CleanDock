@@ -4,7 +4,7 @@
 //! never leaves a bad profile behind: a new one is deleted and an overwritten
 //! one is restored.
 //!
-//! Passwords are never logged or written to CleanDock settings; Windows owns
+//! Passwords are never logged or written to DesktopUI settings; Windows owns
 //! the saved profile. Secrets are held in `Zeroizing` buffers for as short a
 //! time as possible, and the profile XML and its UTF-16 copy are each built in
 //! a single pre-sized buffer so no reallocation leaves the key on the heap.
@@ -805,8 +805,8 @@ fn enqueue(queue: &mut VecDeque<Cmd>, cmd: Cmd) {
     }
 }
 
-pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<Cmd> {
-    let (tx, rx) = mpsc::channel();
+pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<Cmd> {
+    let (tx, rx) = mpsc::sync_channel(16);
     std::thread::spawn(move || {
         let mut networks = vec![];
         let mut queue = VecDeque::new();
@@ -815,7 +815,8 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<Cmd> {
                 let Ok(cmd) = rx.recv() else { break };
                 enqueue(&mut queue, cmd);
             }
-            for cmd in rx.try_iter() {
+            while queue.len() < 16 {
+                let Ok(cmd) = rx.try_recv() else { break };
                 enqueue(&mut queue, cmd);
             }
             let Some(cmd) = queue.pop_front() else {

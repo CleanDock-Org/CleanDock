@@ -104,7 +104,7 @@ impl eframe::App for Downloader {
                 }
                 ui.add_space(4.);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("CleanDock").size(29.).strong());
+                    ui.label(RichText::new("DesktopUI").size(29.).strong());
                     ui.label(RichText::new("Online installer · Windows 11").color(Color32::from_gray(175)));
                 });
             });
@@ -117,7 +117,7 @@ impl eframe::App for Downloader {
                 Status::Available(r) => {
                     ui.heading(format!("Version {}", r.version));
                     ui.label(format!("{:.1} MB · 64-bit Windows", r.setup_size as f64 / 1_048_576.));
-                    ui.label("Install CleanDock for your user account. No administrator access required.");
+                    ui.label("Install DesktopUI for your user account. No administrator access required.");
                 }
                 Status::Downloading { release, received, total } => {
                     ui.heading(format!("Downloading {}", release.version));
@@ -129,7 +129,7 @@ impl eframe::App for Downloader {
                 Status::InstallerOpen => { ui.heading("Setup is open"); ui.label("Follow the installer instructions. You can close this downloader."); }
                 Status::Finished(s) => { ui.heading("Installation finished"); ui.label(s); }
                 Status::Failed(s) => { ui.heading("Unable to continue"); ui.label(s); }
-                Status::Unconfigured => { ui.heading("Repository not configured"); ui.label("Build this downloader with a CleanDock GitHub repository, or use the offline installer."); }
+                Status::Unconfigured => { ui.heading("Repository not configured"); ui.label("Build this downloader with a DesktopUI GitHub repository, or use the offline installer."); }
                 _ => { ui.label("Ready to check GitHub."); }
             }
             });
@@ -154,7 +154,7 @@ impl eframe::App for Downloader {
 }
 fn main() -> eframe::Result<()> {
     eframe::run_native(
-        "CleanDock Downloader",
+        "DesktopUI Downloader",
         eframe::NativeOptions {
             viewport: ViewportBuilder::default()
                 .with_inner_size([480., 365.])

@@ -117,8 +117,8 @@ fn set(
     Ok(())
 }
 
-pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<RadioCmd> {
-    let (tx, rx) = mpsc::channel::<RadioCmd>();
+pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<RadioCmd> {
+    let (tx, rx) = mpsc::sync_channel::<RadioCmd>(16);
     std::thread::spawn(move || {
         if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
             return;

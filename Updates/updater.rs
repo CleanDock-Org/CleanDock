@@ -16,11 +16,11 @@ use std::{
 
 const MAX_SETUP: u64 = 150 * 1024 * 1024;
 const MAX_METADATA: u64 = 1024 * 1024;
-const STAGE_OWNER: &str = "cleandock-owner-v1.txt";
+const STAGE_OWNER: &str = "DesktopUI-owner-v1.txt";
 
 fn stage_owner_bytes(dir: &Path) -> Vec<u8> {
     format!(
-        "CleanDock installer stage v1\n{}",
+        "DesktopUI installer stage v1\n{}",
         dir.file_name().unwrap_or_default().to_string_lossy()
     )
     .into_bytes()
@@ -43,7 +43,7 @@ fn allowed_host(url: &reqwest::Url) -> bool {
 }
 fn client() -> Result<reqwest::blocking::Client> {
     Ok(reqwest::blocking::Client::builder()
-        .user_agent(concat!("CleanDock/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("DesktopUI/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(240))
         .https_only(true)
@@ -96,7 +96,7 @@ fn parse_release(rel: &serde_json::Value) -> Result<Release> {
 }
 fn parse_release_for_channel(rel: &serde_json::Value, beta: bool) -> Result<Release> {
     let (tag, version, _) = release_version_for_channel(rel, beta)?;
-    let setup_name = format!("CleanDock-Setup-{version}.exe");
+    let setup_name = format!("DesktopUI-Setup-{version}.exe");
     let assets = rel["assets"].as_array().context("Release missing assets")?;
     let mut installers = assets
         .iter()
@@ -208,6 +208,37 @@ pub fn check() -> Status {
     }
 }
 
+/// Find the closest earlier public stable release with expected assets.
+#[allow(dead_code)]
+pub fn previous_stable() -> Status {
+    let result = (|| -> Result<Release> {
+        ensure!(valid_repo(REPO), "GitHub repository not configured");
+        let installed = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
+        let json: serde_json::Value = serde_json::from_slice(&get_small(
+            &client()?,
+            &format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+        )?)?;
+        let rows = json.as_array().context("Invalid release list")?;
+        let mut previous = Vec::new();
+        for row in rows.iter().take(20) {
+            if let Ok((_, _, version)) = release_version(row) {
+                if version < installed {
+                    if let Ok(release) = parse_release(row) {
+                        previous.push((version, release));
+                    }
+                }
+            }
+        }
+        previous.sort_by(|a,b| b.0.cmp(&a.0));
+        previous.into_iter().next().map(|(_, release)| release)
+            .context("No earlier stable release with matching installer assets was found")
+    })();
+    match result {
+        Ok(release) => Status::Available(release),
+        Err(error) => Status::Failed(format!("Rollback lookup failed: {error:#}")),
+    }
+}
+
 /// Opt-in preview channel. Stable releases remain eligible; never downgrade
 /// or execute a draft, invalid tag, or a release lacking verified assets.
 #[allow(dead_code)] // shared with the stable-only downloader binary
@@ -271,7 +302,7 @@ fn asset_url(release: &Release, name: &str) -> String {
 }
 fn temp_dir() -> Result<PathBuf> {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let path = std::env::temp_dir().join(format!("CleanDock-Setup-{}-{nonce}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("DesktopUI-Setup-{}-{nonce}", std::process::id()));
     let _parent_guard = storage::directory(&std::env::temp_dir(), false)?;
     fs::create_dir(&path)?;
     storage::write_new(&path.join(STAGE_OWNER), &stage_owner_bytes(&path))?;
@@ -281,7 +312,7 @@ fn temp_dir() -> Result<PathBuf> {
 // The updater owns only this exact private directory naming scheme. Never
 // recursively remove arbitrary temp folders or follow directory junctions.
 fn installer_dir_owner(name: &str) -> Option<u32> {
-    let (pid, nonce) = name.strip_prefix("CleanDock-Setup-")?.split_once('-')?;
+    let (pid, nonce) = name.strip_prefix("DesktopUI-Setup-")?.split_once('-')?;
     if pid.is_empty()
         || nonce.is_empty()
         || !pid.bytes().all(|b| b.is_ascii_digit())
@@ -304,7 +335,7 @@ fn installer_marker_pid(name: &str) -> Option<u32> {
 }
 
 fn verified_setup_name(name: &str) -> bool {
-    name.strip_prefix("CleanDock-Setup-")
+    name.strip_prefix("DesktopUI-Setup-")
         .and_then(|rest| rest.strip_suffix(".exe"))
         .is_some_and(|version| semver::Version::parse(version).is_ok())
 }
@@ -518,7 +549,7 @@ fn download_to(
     // Exact tag/name originate from validated semver and fixed asset names.
     ensure!(
         verified_setup_name(&release.setup_name)
-            && release.setup_name == format!("CleanDock-Setup-{}.exe", release.version),
+            && release.setup_name == format!("DesktopUI-Setup-{}.exe", release.version),
         "Invalid installer filename"
     );
     ensure!(!cancelled.load(Ordering::Acquire), "Download cancelled");
@@ -629,7 +660,7 @@ pub fn install(release: Release, cancelled: &AtomicBool, mut publish: impl FnMut
     })();
     publish(match result {
         Ok(()) => Status::Finished(
-            "Setup completed. Launch CleanDock from Start if it did not restart.".into(),
+            "Setup completed. Launch DesktopUI from Start if it did not restart.".into(),
         ),
         Err(e) => Status::Failed(format!("{e:#}")),
     });
@@ -640,27 +671,27 @@ mod tests {
     use super::*;
     #[test]
     fn cleanup_matches_only_owned_names() {
-        assert_eq!(installer_dir_owner("CleanDock-Setup-123-456789"), Some(123));
+        assert_eq!(installer_dir_owner("DesktopUI-Setup-123-456789"), Some(123));
         for bad in [
-            "CleanDock-Setup-0-123",
-            "CleanDock-Setup-other",
-            "CleanDock-Setup-2-3-extra",
-            "CleanDock-Setup-2-../x",
-            "CleanDock-setup-2-3",
+            "DesktopUI-Setup-0-123",
+            "DesktopUI-Setup-other",
+            "DesktopUI-Setup-2-3-extra",
+            "DesktopUI-Setup-2-../x",
+            "DesktopUI-setup-2-3",
         ] {
             assert_eq!(installer_dir_owner(bad), None);
         }
         assert_eq!(installer_marker_pid("installer-42.pid"), Some(42));
         assert_eq!(installer_marker_pid("installer-0.pid"), None);
         assert_eq!(installer_marker_pid("installer-42.exe"), None);
-        assert!(verified_setup_name("CleanDock-Setup-0.9.1-beta.2.exe"));
-        assert!(!verified_setup_name("CleanDock-Setup-unknown.exe"));
+        assert!(verified_setup_name("DesktopUI-Setup-0.9.1-beta.2.exe"));
+        assert!(!verified_setup_name("DesktopUI-Setup-unknown.exe"));
         assert!(!verified_setup_name("install-engine.exe"));
     }
 
     #[test]
     fn repo_validation() {
-        assert!(valid_repo("owner/CleanDock"));
+        assert!(valid_repo("owner/DesktopUI"));
         for bad in [
             "",
             "https://github.com/a/b",
@@ -689,7 +720,7 @@ mod tests {
     #[test]
     fn preview_requires_opt_in_and_matching_public_tag() {
         let beta = serde_json::json!({"tag_name":"v1.2.4-beta.1","draft":false,"prerelease":true,
-            "assets":[{"name":"CleanDock-Setup-1.2.4-beta.1.exe","size":100},{"name":"SHA256SUMS.txt"}]});
+            "assets":[{"name":"DesktopUI-Setup-1.2.4-beta.1.exe","size":100},{"name":"SHA256SUMS.txt"}]});
         assert!(parse_release(&beta).is_err());
         assert!(parse_release_for_channel(&beta, true).is_ok());
         let mut draft = beta.clone();
@@ -711,7 +742,7 @@ mod tests {
     #[test]
     fn release_requires_matching_installer_and_sums() {
         let mut r = serde_json::json!({"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":[
-            {"name":"CleanDock-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}
+            {"name":"DesktopUI-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}
         ]});
         assert_eq!(parse_release(&r).unwrap().version, "1.2.3");
         r["tag_name"] = "v1.2.4".into();
@@ -723,10 +754,10 @@ mod tests {
     #[test]
     fn rejects_ambiguous_release_assets() {
         let mut release = serde_json::json!({"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":[
-            {"name":"CleanDock-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}, {"name":"SHA256SUMS.txt"}
+            {"name":"DesktopUI-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}, {"name":"SHA256SUMS.txt"}
         ]});
         assert!(parse_release(&release).is_err());
-        release["assets"][2] = serde_json::json!({"name":"CleanDock-Setup-1.2.3.exe","size":100});
+        release["assets"][2] = serde_json::json!({"name":"DesktopUI-Setup-1.2.3.exe","size":100});
         assert!(parse_release(&release).is_err());
     }
     #[test]

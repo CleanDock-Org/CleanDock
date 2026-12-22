@@ -74,11 +74,13 @@ pub fn spawn(tx: Sender<Event>) {
         let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
         let mut health_at: Option<std::time::Instant> = None;
         let mut previous = None;
+        let mut previous_health = None;
         loop {
             let mut power = read().unwrap_or_default();
             if initialized {
                 power = fallback(power);
             }
+            super::set_power_saving(power.battery_saver);
             if previous.as_ref() != Some(&power) {
                 if tx.send(Event::Power(power.clone())).is_err() {
                     break;
@@ -92,9 +94,12 @@ pub fn spawn(tx: Sender<Event>) {
                 } else {
                     None
                 };
-                let _ = tx.send(Event::BatteryHealth(health));
+                if previous_health != Some(health) {
+                    let _ = tx.send(Event::BatteryHealth(health));
+                    previous_health = Some(health);
+                }
             }
-            match rx.recv_timeout(super::resource_poll(3, 5, 10)) {
+            match rx.recv_timeout(super::resource_poll(3, 8, 15)) {
                 Ok(()) => {
                     previous = None;
                 }

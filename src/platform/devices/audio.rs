@@ -19,6 +19,7 @@ pub enum AudioCmd {
     SetLevel(f32),
     ToggleMute,
     Refresh,
+    Observed,
 }
 
 unsafe fn endpoint() -> Result<(IMMDevice, IAudioEndpointVolume)> {
@@ -76,7 +77,7 @@ unsafe fn snapshot() -> Result<AudioState> {
 
 unsafe fn apply(cmd: AudioCmd) -> Result<()> {
     match cmd {
-        AudioCmd::Refresh => Ok(()),
+        AudioCmd::Refresh | AudioCmd::Observed => Ok(()),
         AudioCmd::SetLevel(level) => endpoint()?
             .1
             .SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null()),
@@ -87,24 +88,58 @@ unsafe fn apply(cmd: AudioCmd) -> Result<()> {
     }
 }
 
-pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<AudioCmd> {
-    let (tx, rx) = mpsc::channel::<AudioCmd>();
+/// Collapse slider bursts, but preserve mute and refresh ordering. A bounded
+/// drain prevents an active slider from postponing the actual audio update.
+fn coalesce(mut cmd: AudioCmd, rx: &mpsc::Receiver<AudioCmd>) -> (AudioCmd, Option<AudioCmd>) {
+    for _ in 0..32 {
+        let Ok(next) = rx.try_recv() else { break };
+        match (&cmd, &next) {
+            (AudioCmd::SetLevel(_), AudioCmd::SetLevel(_)) => cmd = next,
+            (AudioCmd::Refresh, AudioCmd::Refresh) | (AudioCmd::Observed, AudioCmd::Observed) => {}
+            _ => return (cmd, Some(next)),
+        }
+    }
+    (cmd, None)
+}
+
+static AUDIO_WAKE: std::sync::OnceLock<mpsc::SyncSender<AudioCmd>> = std::sync::OnceLock::new();
+extern "C" fn audio_changed(device: i32) {
+    if let Some(tx) = AUDIO_WAKE.get() {
+        let _ = tx.try_send(if device == 0 { AudioCmd::Observed } else { AudioCmd::Refresh });
+    }
+}
+extern "C" {
+    fn cd_audio_watch_start(wake: extern "C" fn(i32)) -> *mut std::ffi::c_void;
+    fn cd_audio_watch_refresh(watcher: *mut std::ffi::c_void) -> i32;
+    fn cd_audio_watch_stop(watcher: *mut std::ffi::c_void);
+}
+pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<AudioCmd> {
+    let (tx, rx) = mpsc::sync_channel::<AudioCmd>(32);
+    let _ = AUDIO_WAKE.set(tx.clone());
     std::thread::spawn(move || unsafe {
         if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
             let _ = bus.send(Event::Notice("Could not initialize Windows audio.".into()));
             return;
         }
+        let watcher = cd_audio_watch_start(audio_changed);
+        let mut notifications = !watcher.is_null() && cd_audio_watch_refresh(watcher) != 0;
         let mut previous = None;
         let mut previous_outputs = None;
         let mut command: Option<AudioCmd> = None;
         let mut outputs_at: Option<std::time::Instant> = None;
         loop {
             if let Some(cmd) = command.take() {
+                let (cmd, next) = coalesce(cmd, &rx);
+                command = next;
+                let refresh = matches!(cmd, AudioCmd::Refresh);
                 if let Err(e) = apply(cmd) {
                     let _ = bus.send(Event::Notice(format!("Audio control unavailable: {e}")));
                 }
                 previous = None; // always confirm the real endpoint after a change
-                outputs_at = None;
+                if refresh {
+                    outputs_at = None;
+                    notifications = !watcher.is_null() && cd_audio_watch_refresh(watcher) != 0;
+                }
             }
             let current = snapshot().unwrap_or_default();
             if previous.as_ref() != Some(&current) {
@@ -119,13 +154,35 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<AudioCmd> {
                 }
                 outputs_at = Some(std::time::Instant::now());
             }
-            match rx.recv_timeout(super::resource_poll(1, 3, 6)) {
+            if command.is_some() {
+                continue;
+            }
+            let delay = if notifications { super::resource_poll(8, 15, 30) } else { super::resource_poll(1, 3, 6) };
+            match rx.recv_timeout(delay) {
                 Ok(cmd) => command = Some(cmd),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => { notifications = !watcher.is_null() && cd_audio_watch_refresh(watcher) != 0; }
                 Err(_) => break,
             }
         }
+        cd_audio_watch_stop(watcher);
         CoUninitialize();
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volume_changes_merge_without_reordering_mute() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(AudioCmd::SetLevel(0.8)).unwrap();
+        tx.send(AudioCmd::ToggleMute).unwrap();
+        tx.send(AudioCmd::SetLevel(0.3)).unwrap();
+        let (first, next) = coalesce(AudioCmd::SetLevel(0.2), &rx);
+        assert!(matches!(first, AudioCmd::SetLevel(v) if v == 0.8));
+        assert!(matches!(next, Some(AudioCmd::ToggleMute)));
+        assert!(matches!(rx.recv().unwrap(), AudioCmd::SetLevel(v) if v == 0.3));
+    }
 }

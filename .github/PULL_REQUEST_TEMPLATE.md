@@ -1,5 +1,5 @@
 <!--
-Thanks for contributing to CleanDock! Please read CONTRIBUTING.md first.
+Thanks for contributing to DesktopUI! Please read CONTRIBUTING.md first.
 Open this pull request from your own fork. Write this description in your own words.
 Delete any comment lines (like this one) you do not need.
 -->
@@ -35,7 +35,7 @@ Manual test notes (see `WINDOWS-TEST-CHECKLIST.md` for areas such as taskbar rep
 
 ## Screenshots or recordings (UI changes)
 
-<!-- Only include images of your own work or screenshots of CleanDock itself. -->
+<!-- Only include images of your own work or screenshots of DesktopUI itself. -->
 
 ## AI assistance and asset disclosure
 

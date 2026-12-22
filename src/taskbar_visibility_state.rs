@@ -1,4 +1,4 @@
-//! Persisted identity of Explorer windows whose visibility CleanDock changed.
+//! Persisted identity of Explorer windows whose visibility DesktopUI changed.
 //! Process creation time prevents stale HWND/PID values from a previous
 //! Explorer instance (or Windows session) from being used for recovery.
 use serde::{Deserialize, Serialize};

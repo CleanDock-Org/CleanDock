@@ -1,31 +1,40 @@
-name: Documentation issue
-description: Something in the README or docs is wrong, missing or unclear
-title: "[Docs]: "
-labels: [documentation]
+name: Design or UI feedback
+description: Suggest changes to the look, layout, wording or accessibility
+title: "[Design]: "
+labels: [design]
 body:
   - type: markdown
     attributes:
       value: |
-        Please search [existing issues](https://github.com/CleanDock-Team/CleanDock/issues) first.
+        Please search [existing issues](https://github.com/OneUI-Team/OneUI/issues) first.
         Do not paste passwords, Wi-Fi keys, tokens or personal files. Remove personal paths and
         network names from logs and screenshots. For security problems, do **not** open a public
         issue; use the security link on the issue chooser page.
-  - type: input
+  - type: textarea
     id: where
     attributes:
-      label: Which file or page?
+      label: Which screen or part of the dock?
     validations:
       required: true
   - type: textarea
-    id: problem
+    id: feedback
     attributes:
-      label: What is wrong or missing?
+      label: What should change and why?
+      description: Mention theme (light or dark), display scaling and accessibility needs if relevant.
     validations:
       required: true
-  - type: textarea
-    id: fix
+  - type: markdown
     attributes:
-      label: Suggested wording or fix
+      value: |
+        Please do not attach images, icons or mockups copied from other products or apps.
+        Only share your own work, or work you have the right to share, and say where it comes from.
+  - type: textarea
+    id: assets
+    attributes:
+      label: Source of any images or mockups you attach
+      description: Written by you, or from another source and its license. Write "none" if you attach nothing.
+    validations:
+      required: true
   - type: dropdown
     id: ai_used
     attributes:

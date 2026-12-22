@@ -1,6 +1,6 @@
 //! `cargo run --bin release` — Rust stand-in for `npm run release`.
 //! git add . ; git commit -m "release" ; git tag v<version> ; git push ; git push origin v<version>
-//! GitHub Actions then builds and publishes the Release; running CleanDocks pick it up.
+//! GitHub Actions then builds and publishes the Release; running DesktopUIs pick it up.
 use std::process::{exit, Command};
 
 fn git(args: &[&str]) -> bool {

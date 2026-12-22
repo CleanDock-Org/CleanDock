@@ -105,14 +105,8 @@ pub(super) fn system_tab(
                     "Attention indicators clear when the app is opened. Exact counts require Windows notification access.",
                     Some(Icon::Gear),
                 );
-                if ui
-                    .add_enabled(
-                        next.show_notification_badges,
-                        Button::new("Allow Windows notification counts"),
-                    )
-                    .clicked()
-                {
-                    out.push(Command::NotificationAccess);
+                if ui.button("Manage notification permission").clicked() {
+                    open_settings_link(ui.ctx(), SettingsTab::Privacy, ());
                 }
                 ui.separator();
                 resettable_switch(
@@ -127,14 +121,14 @@ pub(super) fn system_tab(
                     p,
                     &mut next.update_notifications,
                     factory_settings().update_notifications,
-                    "Show CleanDock update notifications",
+                    "Show DesktopUI update notifications",
                 );
                 resettable_switch(
                     ui,
                     p,
                     &mut next.custom_notification_center,
                     factory_settings().custom_notification_center,
-                    "CleanDock notification center",
+                    "DesktopUI notification center",
                 );
             });
             settings_card(ui, p, "Activity and attention", |ui| {
@@ -185,7 +179,7 @@ pub(super) fn system_tab(
             settings_card(ui, p, "Startup", |ui| {
                 let mut startup = startup;
                 if settings_detail_switch(ui, p, &mut startup, "Launch when I sign in",
-                    "Start CleanDock when Windows creates your desktop, and restart it on unlock if needed.",
+                    "Start DesktopUI when Windows creates your desktop, and restart it on unlock if needed.",
                     Some(Icon::Power)).changed() {
                     out.push(Command::Startup(startup));
                 }
@@ -203,84 +197,13 @@ pub(super) fn system_tab(
                     out.push(Command::ShowWelcome);
                 }
             });
-            settings_card(ui, p, "Protection & recovery", |ui| {
-                resettable_detail_switch(ui,p,&mut next.lock_dock_layout,false,
-                    "Lock dock arrangement",
-                    "Prevent accidental drag, resize, pin, unpin and context-menu layout changes. You can still edit settings deliberately.",None);
-                ui.separator();
-                ui.label(RichText::new("Always-on file protection").strong());
-                msg(ui,p,"Guarded file writes, size limits, external-edit detection and two integrity-checked recovery generations are built in. Recycle Bin deletion is handled only by Windows Explorer.");
-                if ui.button("Restore last healthy layout…").clicked() {
-                    out.push(Command::RestoreRecoverySnapshot);
+            settings_card(ui, p, "Privacy & Safety", |ui| {
+                msg(ui, p, "Backups, recovery, diagnostic logging and permissions are now managed together.");
+                if ui.button("Open Privacy & Safety").clicked() {
+                    open_settings_link(ui.ctx(), SettingsTab::Privacy, ());
                 }
-                msg(ui,p,"Recovery changes preferences only. Protected Windows actions must be enabled again individually.");
-            });
-            settings_card(ui, p, "Maintenance", |ui| {
-                resettable_detail_switch(
-                    ui,
-                    p,
-                    &mut next.emergency_restore,
-                    factory_settings().emergency_restore,
-                    "Emergency restore shortcut",
-                    "Quickly restore the Windows taskbar if you need to recover it.",
-                    Some(Icon::Refresh),
-                );
-                shortcut_keycaps(ui, p, &["Ctrl", "Alt", "Shift", "D"]);
-                ui.separator();
-                let diagnostics_id = ui.id().with("diagnostics-and-backups");
-                let mut expanded = ui
-                    .ctx()
-                    .data_mut(|d| d.get_temp::<bool>(diagnostics_id).unwrap_or(false));
-                if settings_nav_detail_row(
-                    ui,
-                    p,
-                    "Diagnostics and backups",
-                    "Manage local backups and troubleshoot issues.",
-                    Icon::Clipboard,
-                    expanded,
-                ) {
-                    expanded = !expanded;
-                    ui.ctx()
-                        .data_mut(|d| d.insert_temp(diagnostics_id, expanded));
-                }
-                if expanded {
-                    resettable_detail_switch(
-                        ui,
-                        p,
-                        &mut next.diagnostic_logging,
-                        factory_settings().diagnostic_logging,
-                        "Keep session diagnostic log",
-                        "Recent errors and recovery events stay in memory; nothing is uploaded.",
-                        None,
-                    );
-                    ui.label(startup_summary());
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Export preferences").clicked() {
-                            out.push(Command::ExportProfile);
-                        }
-                        if ui.button("Import preferences").clicked() {
-                            out.push(Command::ImportProfile);
-                        }
-                        if ui.button("Create backup").clicked() {
-                            out.push(Command::BackupPreferences);
-                        }
-                        if ui.button("Restore update backup").clicked() {
-                            out.push(Command::RestoreBackup);
-                        }
-                        if !REPO.is_empty() {
-                            ui.hyperlink_to(
-                                "Previous releases",
-                                format!("https://github.com/{REPO}/releases"),
-                            );
-                        }
-                    });
-                    if ui
-                        .button(format!("Reset {} preferences", SettingsTab::System.label()))
-                        .clicked()
-                    {
-                        reset_general(next);
-                    }
-                    msg(ui, p, "Reset preserves taskbar mode, startup registration, pins and update channel.");
+                if ui.button("Reset General preferences").clicked() {
+                    reset_general(next);
                 }
             });
             ui.horizontal_wrapped(|ui| {
@@ -289,7 +212,7 @@ pub(super) fn system_tab(
                 }
                 if ui
                     .add(
-                        Button::new(RichText::new("Quit CleanDock").color(p.danger))
+                        Button::new(RichText::new("Quit DesktopUI").color(p.danger))
                             .fill(p.panel)
                             .stroke(Stroke::new(1.0_f32, p.danger)),
                     )
@@ -428,10 +351,10 @@ fn taskbar_preview(painter: &Painter, rect: Rect, mode: Mode, light: bool) {
 /// shell operations directly. It follows the existing validated Apply command.
 fn taskbar_choice(ui: &mut Ui, p: Palette, current: Mode, mode: Mode) -> bool {
     let (title, detail) = match mode {
-        Mode::Floating => ("Floating", "Keep the Windows taskbar alongside CleanDock."),
+        Mode::Floating => ("Floating", "Keep the Windows taskbar alongside DesktopUI."),
         Mode::Replacement => (
             "Replacement",
-            "Use CleanDock instead of the Windows taskbar.",
+            "Use DesktopUI instead of the Windows taskbar.",
         ),
     };
     let width = ui.available_width().max(1.0);
@@ -504,7 +427,7 @@ fn taskbar_choice(ui: &mut Ui, p: Palette, current: Mode, mode: Mode) -> bool {
     clicked
 }
 
-fn shortcut_keycaps(ui: &mut Ui, p: Palette, keys: &[&str]) {
+pub(crate) fn shortcut_keycaps(ui: &mut Ui, p: Palette, keys: &[&str]) {
     ui.horizontal_wrapped(|ui| {
         for (i, key) in keys.iter().enumerate() {
             if i > 0 {

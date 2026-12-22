@@ -1,48 +1,30 @@
 <div align="center">
 
-# CleanDock
+# DesktopUI
 
-**A modern, macOS-inspired dock for Windows 11.**
+### Your desktop, your way.
 
-A customizable desktop dock, searchable application launcher, live window previews and integrated system controls — built with Rust and egui.
+A modern, macOS-inspired dock and desktop customization experience for Windows 11. DesktopUI brings your applications, window management, media, and everyday system controls together in one customizable interface.
 
-[![Website](https://img.shields.io/badge/Website-CleanDock-2563eb?style=for-the-badge)](https://desktopui.1chenyip.dev)
-[![Download](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows)](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe)
+[![Download DesktopUI](https://img.shields.io/badge/Download-DesktopUI-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/DesktopUI-Team/DesktopUI/releases/latest/download/DesktopUI-Web-Installer.exe)
+[![Official website](https://img.shields.io/badge/Official-Website-2563EB?style=for-the-badge)](https://cleandock.1chenyip.dev/#)
 
-[![Latest release](https://img.shields.io/github/v/release/CleanDock-Org/CleanDock)](https://github.com/CleanDock-Org/CleanDock/releases/latest)
-![Platform](https://img.shields.io/badge/Platform-Windows%2011-blue)
-![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange?logo=rust)
+[![Latest release](https://img.shields.io/github/v/release/DesktopUI-Team/DesktopUI?label=Latest%20release)](https://github.com/DesktopUI-Team/DesktopUI/releases/latest)
+[![Windows checks](https://github.com/DesktopUI-Team/DesktopUI/actions/workflows/check.yml/badge.svg)](https://github.com/DesktopUI-Team/DesktopUI/actions)
+![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
+![Rust](https://img.shields.io/badge/Built%20with-Rust-orange?logo=rust&logoColor=white)
 
-[Official website](https://desktopui.1chenyip.dev) · [All releases](https://github.com/CleanDock-Org/CleanDock/releases) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/CleanDock-Org/CleanDock/issues)
+[Website](https://cleandock.1chenyip.dev/#) · [Releases](https://github.com/DesktopUI-Team/DesktopUI/releases) · [What's New](CHANGELOG.md) · [Report an Issue](https://github.com/DesktopUI-Team/DesktopUI/issues)
 
 </div>
 
 ---
 
-## About CleanDock
+## Overview
 
-CleanDock brings application launching, window management, media playback and everyday system controls together in a single customizable dock. Use it alongside the native Windows taskbar in Floating mode or enable reversible Replacement mode for a cleaner desktop.
+DesktopUI gives Windows a flexible desktop experience without replacing the Windows shell. It combines a customizable dock, searchable application launcher, live window previews, an optional top bar, media controls, and a dedicated settings application.
 
-## Official website
-
-Visit **[desktopui.1chenyip.dev](https://desktopui.1chenyip.dev)**, the official CleanDock website. Windows downloads and release history are also available directly through GitHub.
-
-## Contents
-
-- [Features](#features)
-- [Installation](#installation)
-- [Getting started](#getting-started)
-- [Dock and launcher controls](#dock-and-launcher-controls)
-- [Settings](#settings)
-- [Replacement mode and recovery](#replacement-mode-and-recovery)
-- [Software updates](#software-updates)
-- [Uninstall](#uninstall)
-- [Developer guide](#developer-guide)
-- [Troubleshooting](#troubleshooting)
-- [Project structure](#project-structure)
-- [Privacy and permissions](#privacy-and-permissions)
-- [Validation](#validation)
-- [Maintaining release notes](#maintaining-release-notes)
+Use DesktopUI alongside the native Windows taskbar in **Floating mode**, or opt in to **Replacement mode** to use DesktopUI as your primary dock.
 
 ## Features
 
@@ -55,68 +37,87 @@ Visit **[desktopui.1chenyip.dev](https://desktopui.1chenyip.dev)**, the official
 - **Startup and replacement:** launch at user sign-in, restore the selected dock mode and use the optional Ctrl + K shortcut (off by default; enable it under General → Keyboard Shortcuts) to toggle CleanDock's launcher.
 - **Automatic update checks:** check the public GitHub release feed at launch and every two minutes when enabled.
 - **Performance-conscious rendering:** compact native rendering surfaces, event-driven system updates, cached icons and artwork, and native DWM thumbnails rather than continuous screen capture.
+| Feature | Description |
+| --- | --- |
+| **Customizable dock** | Pin, reorder and launch applications, customize icon size, dock size, spacing, opacity, themes, and animations. |
+| **Application launcher** | Search installed apps, Windows system shortcuts, and optionally personal filenames. Pin apps directly from the launcher. |
+| **Live window previews** | Preview and switch between running windows using native Windows DWM thumbnails. |
+| **Desktop & TopBar** | Configure dock positioning, auto-hide, multi-monitor behavior, and an optional top bar. |
+| **Control Center** | Access supported Wi-Fi, Bluetooth, volume, brightness, battery information, media, and other quick controls. |
+| **Media playback** | Display current media information, album artwork when available, and playback controls. |
+| **Notifications** | Optional notification badges and attention indicators, subject to Windows permissions. |
+| **Personalization** | Light and dark themes, configurable glass materials, icon styles, animation profiles, and layout preferences. |
+| **Searchable settings** | Find individual preferences and navigate directly to their settings sections. |
+| **Accessibility** | Reduced motion, high-contrast settings, configurable global shortcuts, and presentation mode. |
+| **Performance controls** | Adaptive rendering, cached artwork, background workers, low-resource mode, and inactive-display suspension. |
+| **Privacy & Safety** | Permission controls, system-modification warnings, configuration backups, recovery tools, diagnostic information, and compatibility checks. |
+| **Software updates** | In-app update checks, verified installer downloads, and a What's New page. |
 
-## Installation
+Feature availability depends on your Windows version, hardware, drivers, permissions, and other applications.
 
-### Requirements
+## Download & installation
 
-- Windows 11, version 21H2 (build 22000) or later.
-- A 64-bit Windows PC. Published builds target x86-64.
-- Internet access for the online installer and update checker.
-- Administrator rights are not normally required.
+### System requirements
 
-### Recommended: web installer
+- Windows 11 (build 22000 or newer).
+- 64-bit x86-64 compatible Windows PC.
+- Internet connection for the web installer and online update checks.
+- Administrator access is not normally required.
 
-Visit the [official website](https://desktopui.1chenyip.dev) or use the direct GitHub download below.
+### Recommended: DesktopUI Web Installer
 
-1. [Download CleanDock-Web-Installer.exe](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe).
-2. Open the downloaded file. The online installer checks GitHub for the newest stable version.
-3. Select **Download & install**, wait for verification, and confirm **Install CleanDock** when setup opens.
-4. Open CleanDock from the Windows Start menu if it does not launch automatically.
+**[Download DesktopUI-Web-Installer.exe](https://github.com/DesktopUI-Team/DesktopUI/releases/latest/download/DesktopUI-Web-Installer.exe)**
 
-The main download link always points to the `CleanDock-Web-Installer.exe` asset in the latest public release. You do not need to update the link when publishing a new version, provided that the asset keeps the same name.
+The web installer obtains the latest stable setup from the official GitHub release feed.
 
-For an offline installation, open [All releases](https://github.com/CleanDock-Org/CleanDock/releases) and download the versioned `CleanDock-Setup-<version>.exe` asset instead.
+1. Download and open **DesktopUI-Web-Installer.exe**.
+2. Select **Download & install**.
+3. Allow the installer to download and verify the setup package.
+4. Confirm **Install DesktopUI** when prompted.
+5. Launch DesktopUI from the Start menu if it does not open automatically.
 
-The default installation directory is:
+You can also download DesktopUI from the [official website](https://cleandock.1chenyip.dev/#).
 
-```text
-%LOCALAPPDATA%\Programs\CleanDock
-```
+### Alternative downloads
 
-Existing pinned apps, dock layout and preferences are preserved during upgrades.
+All available packages and their checksums are listed on the [GitHub Releases page](https://github.com/DesktopUI-Team/DesktopUI/releases).
 
-The distributed installers are unsigned unless a separate signing workflow is configured. Verify the source of the download and its SHA-256 checksum before running an installer.
+| Download | Description |
+| --- | --- |
+| `DesktopUI-Web-Installer.exe` | Recommended online installer. |
+| `DesktopUI-Setup-<version>.exe` | Full offline installer. |
+| `DesktopUI-Downloader.exe` | Graphical downloader for the stable installer. |
+| `DesktopUI-v<version>-x86_64-pc-windows-msvc.zip` | Portable Windows x64 build. |
+| `SHA256SUMS.txt` | SHA-256 checksums for release assets. |
 
-### Portable version
+For the portable version, extract the ZIP to a permanent folder before opening `DesktopUI.exe`. If you enable startup, keep the executable in a stable location. To stay portable when updating, download and extract a new portable ZIP manually.
 
-Download `cleandock-v<version>-x86_64-pc-windows-msvc.zip` from the release assets, extract it to a permanent directory and open `cleandock.exe`.
+Download only from official project sources. Installer signatures depend on the release's signing configuration; check the published SHA-256 checksum and signature, if provided.
 
-Do not run the portable app directly from inside the ZIP. If you enable startup, keep the executable in a stable location so the logon task can find it. The in-app updater uses the installer-based upgrade path; download the newer portable ZIP separately if you want to remain portable.
+### Upgrading from CleanDock
 
-For an existing checkout upgrading to the organized source tree, see [MIGRATION.md](MIGRATION.md).
+DesktopUI is the renamed CleanDock project. For the first upgrade, download and run the new DesktopUI installer manually, as previous builds may not recognize the renamed installer asset.
+
+The existing installation identity and compatible settings profile are retained to help preserve pinned apps, preferences, and taskbar recovery information. See [MIGRATION.md](MIGRATION.md) for more details.
 
 ## Getting started
 
-1. Click the pinned **CleanDock Settings** icon, or open the control center and select its settings gear.
-2. Open **General → Taskbar Integration** and choose a taskbar mode:
-   - **Floating:** keep the Windows taskbar and use CleanDock alongside it.
-   - **Replacement:** hide the Windows taskbar and use CleanDock instead.
-3. Enable **Launch when I sign in** if you want CleanDock to start automatically.
-4. In Replacement mode, keep **Prevent native taskbar edge reveal** enabled for the intended replacement experience. Change keyboard shortcuts in General → Keyboard Shortcuts.
-5. Open **Desktop & Dock** to personalize the dock. Your changes are saved automatically.
+1. Open **DesktopUI Settings** from the dock or Control Center.
+2. Under **General → Taskbar Integration**, choose Floating or Replacement mode.
+3. Customize your dock under **Desktop & Dock**.
+4. Review permissions and safety options before enabling system integrations.
+5. Enable **Launch when I sign in** under **General → Startup & Maintenance** if desired.
 
-### Launch at sign-in
+### Dock modes
 
-CleanDock uses a per-user Windows Task Scheduler task with an immediate logon trigger and a session-unlock recovery trigger. It uses the interactive user token, supports battery power and does not require elevation. Existing enabled Run entries and older task definitions are migrated when possible. The task ignores duplicate launches; if you deliberately quit CleanDock, the next unlock can relaunch it while startup is enabled.
+| Mode | Behavior |
+| --- | --- |
+| **Floating** | Keep the native Windows taskbar visible and use DesktopUI alongside it. |
+| **Replacement** | Hide the native Windows taskbar using reversible desktop integration. |
 
-When Replacement mode is saved, CleanDock retries taskbar replacement once Explorer becomes available instead of discarding your preference during early startup.
+DesktopUI uses a per-user startup task when launch at sign-in is enabled. It starts within your interactive Windows session, not before sign-in. Explorer and the native taskbar may appear briefly while Windows initializes.
 
-CleanDock starts building its user interface without waiting for Explorer to finish loading; actual startup depends on Windows and system load. It cannot run on the secure sign-in desktop before your interactive session exists. Once signed in, it stays running through lock/unlock unless closed. The native taskbar may appear briefly.
-
-To stop CleanDock from opening at sign-in, turn off **Launch when I sign in** in General → Startup & Maintenance.
-
-## Dock and launcher controls
+### Dock and launcher controls
 
 | Action | Result |
 | --- | --- |
@@ -165,408 +166,266 @@ CleanDock cannot guarantee discovery of every portable executable or application
 ### Control center
 
 | Control | What it does |
+| Click the launcher icon | Open the app and file launcher. |
+| Click an app | Launch, activate, or minimize it as applicable. |
+| Hover over a running app | View its available window previews. |
+| Click a window preview | Switch to that window. |
+| Click a preview's close button | Request the window to close normally. |
+| Right-click an app | Open its context menu. |
+| Drag an app onto the dock | Pin the application. |
+| Drag a pinned icon | Reorder or remove its shortcut. |
+| Scroll over a crowded dock | Browse overflow icons. |
+| Click the status cluster | Open Control Center. |
+| Right-click empty dock space | Open dock actions and settings. |
+
+### Keyboard shortcuts
+
+| Default shortcut | Action |
 | --- | --- |
-| Wi-Fi | View nearby networks, connection state and saved profiles; connect, disconnect or forget supported networks |
-| Bluetooth | View paired or discoverable devices, request pairing/removal and toggle radio state when permitted |
-| Volume | Adjust the real default audio endpoint and mute/unmute |
-| Sound output | View available devices and open Windows sound settings when necessary |
-| Brightness | Adjust compatible displays supported by Windows' brightness provider |
-| Battery | View percentage, charging state, battery saver and remaining time or battery health when reported |
-| Media | View song/video information and thumbnail artwork; skip, play or pause the active media session |
-| Accessibility, airplane mode, night light | Open available controls and relevant native Windows settings |
+| `Ctrl + K` | Open or close the launcher. |
+| `Ctrl + Space` | Play or pause media. |
+| `Ctrl + N` | Next track. |
+| `Ctrl + S` | Previous track. |
+| `Ctrl + Alt + Shift + D` | Emergency Windows desktop restoration, when registered. |
 
-Radio access, network information, pairing, brightness and battery health depend on hardware, drivers and Windows permissions. External monitors may require their own brightness controls. Windows may ask for Wi-Fi location consent or Bluetooth pairing confirmation. Media artwork depends on what Spotify, browsers or other media applications expose through Windows' media-session API.
-
-### Widgets and additional quick controls
-
-The dock's Widgets button opens the native Windows Widgets board. It respects
-the available Windows Widgets preference and can be hidden in CleanDock
-Appearance settings. Windows does not expose an API to embed arbitrary
-Explorer taskbar widgets in CleanDock; their original native content is not
-copied. Quick toggles for Airplane mode and Night light use the Windows
-accessibility provider on demand. The native flyout may appear; if Windows
-does not expose those controls (including localized or unsupported builds),
-right-click the CleanDock tile to open its Windows settings.
-Brightness is hardware-dependent: WMI is used on supported single-display
-systems, and compatible external monitors can use DDC/CI when enabled.
+Global launcher and media shortcuts are customizable in **General → Keyboard Shortcuts**. Other apps and Windows may reserve the same shortcuts; DesktopUI reports registration conflicts where detected.
 
 ## Settings
 
-### System
+| Page | Purpose |
+| --- | --- |
+| **General** | Taskbar integration, startup and maintenance, notifications, and keyboard shortcuts. |
+| **Desktop & Dock** | Appearance, dock and icons, position and displays, TopBar, animations, and performance. |
+| **Control Center** | Quick controls, sound, display, and media preferences. |
+| **App Updates** | Installed version, update checks, installation, and What's New. |
+| **About** | App version, build details, and device information. |
+| **Privacy & Safety** | Integration permissions, accessibility, local storage, backups, recovery, and diagnostics. |
+| **Issues** | Bug reports, suggestions, and support through GitHub Issues. |
 
-- Floating or Replacement mode.
-- Prevent native taskbar edge reveal.
-- Reserve a bottom work-area strip (optional).
-- Configurable global launcher and media shortcuts; native Windows-key suppression in Replacement mode.
-- Launch when I sign in.
-- Restore taskbar, refresh system status and quit CleanDock.
+Use the settings search to locate individual options. The Privacy & Safety page also provides category resets, recent-change review, and recovery options for supported settings.
 
-### Appearance
+## Performance & resource management
 
-- Follow Windows, Light or Dark theme.
-- Dock height, icon size and icon spacing.
-- Hover zoom and dock opacity.
-- Smooth animations and compact rendering.
-- Running application visibility, app-name tooltips and clock.
-- Display selection, reset dock position and reset appearance.
+DesktopUI includes several optimizations intended to reduce background activity:
 
-Dock height and icon size have separate controls. The minimum dock height follows the icon dimensions so the icons cannot be clipped by an undersized dock. Use **Compact dock (minimum fit)** for the smallest supported height with your current icon size.
+- Windows event-based detection with fallback polling.
+- Adaptive background polling and rendering rates.
+- Asynchronous icon loading and persistent icon caching.
+- Low-resource and battery-aware animation settings.
+- Inactive-display suspension and fullscreen-aware behavior.
+- Coalesced settings writes, bounded write budgets, and a final-save path.
+- Background worker health monitoring and performance diagnostics.
 
-### Updates
+These features help limit unnecessary CPU, GPU, memory, and disk activity. Actual resource use varies with your enabled settings, applications, hardware, display count, and Windows configuration.
 
-- View the installed version.
-- Enable or disable automatic update checks.
-- Check GitHub for a newer stable release.
-- Download and install an available update.
+## Privacy & Safety
 
-## Replacement mode and recovery
+DesktopUI provides controls for choosing which desktop and system integrations to enable.
 
-CleanDock enables Windows' native auto-hide state through the AppBar API. With edge suppression enabled, a visibility guard attempts to keep Explorer's primary and secondary taskbar windows hidden using DWM cloaking or reversible hide operations.
+- Protected system modifications require confirmation.
+- Restore normal Windows desktop behavior from Privacy & Safety.
+- Pause desktop integrations and manage notification or session permissions.
+- Review compatibility information, application exclusions, and local activity.
+- Back up, import, export, and restore supported configuration data.
+- Review diagnostic reports before sharing them with support.
+- Personal file search, when enabled, indexes supported file names and paths rather than file contents.
+- The Issues page opens GitHub; it does not submit feedback automatically through a Discord webhook.
 
-The app does **not** replace the Windows shell, kill Explorer, install a driver, or permanently change undocumented taskbar configuration. Suppression and keyboard remapping are best-effort and depend on Windows compatibility.
+Read the [Privacy Policy](https://cleandock.1chenyip.dev/privacy) and [Terms of Service](https://cleandock.1chenyip.dev/terms) for more information.
 
-- Native taskbar state and owned visibility changes are recorded before modification.
-- Switching to Floating mode or quitting CleanDock restores the original taskbar state.
-- A separate watchdog helps recover taskbar visibility after an unexpected process exit.
-- If you explicitly turn off native auto-hide in Windows Settings, CleanDock relinquishes Replacement mode.
-- The optional bottom-strip reservation changes usable work area only when appropriate. It is off by default to avoid a full-width wallpaper band.
+### Control Center compatibility
 
-If the native taskbar does not return, open **CleanDock Settings → System → Restore taskbar** or quit CleanDock. If needed, run the following for an installed copy after quitting the app:
+Some system controls depend on capabilities exposed by Windows and hardware providers. Wi-Fi and Bluetooth may require Windows consent or pairing confirmation, and external monitor brightness may depend on DDC/CI support.
+
+Airplane mode does not automatically open Windows Quick Settings. Direct control is limited to an available, verified native switch; when unavailable, use the separate Windows Settings option. Night light and other quick controls may similarly require supported Windows integration or manual configuration.
+
+## Recovery & troubleshooting
+
+### Restore the Windows taskbar
+
+DesktopUI is designed to restore the original taskbar configuration when switching to Floating mode or exiting normally. Recovery records and a separate watchdog help recover from unexpected shutdowns.
+
+If the Windows taskbar is missing:
+
+1. Open **Privacy & Safety → Restore Windows Desktop**.
+2. Use the emergency restoration shortcut, **Ctrl + Alt + Shift + D**, if registered.
+3. Quit DesktopUI before attempting command-line recovery.
+
+For a default installed copy, open PowerShell and run:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CleanDock\cleandock.exe" --restore-taskbar
+& "$env:LOCALAPPDATA\Programs\DesktopUI\DesktopUI.exe" --restore-taskbar
 ```
 
-For a portable installation, run `cleandock.exe --restore-taskbar` using its actual path. If Explorer is unresponsive, restart Windows Explorer through Task Manager and retry.
+For an upgraded or portable installation, use the actual path to `DesktopUI.exe` instead. If Explorer is unresponsive, restart **Windows Explorer** through Task Manager and retry.
 
 The Windows-key hook consumes standalone left/right Windows-key taps in the supported replacement configuration and replays key combinations on a best-effort basis. Protected/elevated foreground apps, secure desktops, remote sessions and third-party keyboard remappers can affect its behavior. Switch to Floating if you prefer the native Windows Start menu. When enabled, Ctrl + K is registered independently of Windows-key suppression. The keyboard shortcuts are off by default because they are system-wide and can take keys such as Ctrl + S from other apps.
+DesktopUI does not replace the Windows shell or install a driver. Taskbar suppression is best-effort; third-party desktop customization tools and Windows updates may affect compatibility.
+
+### Common issues
+
+- **DesktopUI does not start at sign-in:** check General → Startup & Maintenance and the DesktopUI task in Windows Task Scheduler.
+- **An icon is missing:** refresh application discovery; some Windows Shell entries do not expose usable icons.
+- **A quick control is unavailable:** confirm that Windows and the device support it, then use the native settings option when necessary.
+- **A global shortcut does not work:** choose an alternative combination if Windows or another application already owns it.
+- **An update is not available:** check the latest public stable release and confirm its matching setup asset and checksum file are present.
 
 ## Software updates
 
-CleanDock checks for updates on startup and approximately every two minutes when automatic checks are enabled. An available release remains listed until you act on it or check again.
+Open **Settings → App Updates** to check for a new version, view What's New, and download an available update.
 
-1. Open **CleanDock Settings → Updates**.
-2. Choose **Check for updates** if needed.
-3. When a newer version is available, select **Download & install**.
-4. Confirm through the custom installer. CleanDock cooperatively shuts down, restores the taskbar as needed and the installer replaces the app and relaunches it.
+DesktopUI uses the public [DesktopUI GitHub Releases](https://github.com/DesktopUI-Team/DesktopUI/releases) feed by default. Available installers are checked against the expected asset filename, size, and published SHA-256 checksum, with GitHub asset-digest validation when available.
 
-Automatic checking is not the same as unattended installation: the current in-app update flow requires user confirmation.
+Automatic update checks can be disabled. Installation requires confirmation; automatic checking does not mean unattended installation. The installer requests a cooperative shutdown and restores the native taskbar as necessary before replacing application files.
 
-Only public, stable GitHub releases with a newer version are eligible. Downloads are validated against the exact installer filename, declared size, SHA-256 checksum and GitHub asset digest when available. The HTTPS download is restricted to supported GitHub endpoints.
-
-No GitHub access token is required for the public release feed. Checksums validate integrity against the configured repository; they are not a substitute for Authenticode signatures.
+View the [changelog](CHANGELOG.md) for the latest changes.
 
 ## Uninstall
 
-Use **Windows Settings → Apps → Installed apps → CleanDock → Uninstall**, or the **Uninstall CleanDock** Start menu shortcut.
+To uninstall an installed copy, open **Windows Settings → Apps → Installed apps → DesktopUI → Uninstall**, or use the Uninstall DesktopUI Start menu shortcut.
 
-The installed uninstaller requests a cooperative shutdown, restores the Windows taskbar, removes the startup registration, installed files and shortcuts, and offers to remove saved settings. Recovery failures are reported instead of blindly removing files.
+The uninstaller requests a safe shutdown, restores the Windows taskbar, removes the startup registration, and offers to remove saved preferences.
 
-For the portable version, disable startup, restore the taskbar and quit CleanDock before deleting the extracted application directory.
+For a portable copy, disable startup, restore the taskbar, and exit DesktopUI before deleting its extracted directory.
 
-Settings and pins are stored in:
+By default, new profiles are stored in:
 
 ```text
-%APPDATA%\CleanDock\settings.toml
+%APPDATA%\DesktopUI\settings.toml
 ```
 
-The same folder contains taskbar recovery journals and the startup-task registration marker. Do not delete recovery journals while the native taskbar is hidden.
+Existing CleanDock profiles may continue to use their original directory. Do not remove taskbar recovery records while Replacement mode is active.
 
 ---
 
-## Developer guide
+## Building from source
 
 ### Prerequisites
 
-Install:
+- [Rust](https://rustup.rs/) with the stable MSVC toolchain.
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with Desktop development with C++ and the Windows SDK.
+- [Git](https://git-scm.com/).
+- [Inno Setup 6](https://jrsoftware.org/isdl.php) for Windows installer packaging.
 
-- [Rust](https://rustup.rs/) using the current stable MSVC toolchain.
-- [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++** and the Windows SDK.
-- [Git](https://git-scm.com/) for repository and release operations.
-- [Inno Setup 6](https://jrsoftware.org/isdl.php) for packaging installers.
-
-Clone the source:
+### Clone and run
 
 ```powershell
-git clone https://github.com/CleanDock-Org/CleanDock.git
-cd CleanDock
+git clone https://github.com/DesktopUI-Team/DesktopUI.git
+cd DesktopUI
 rustup default stable
 rustup target add x86_64-pc-windows-msvc
 rustup component add rustfmt
+cargo run
 ```
 
-If you already have a CleanDock checkout, apply changed source files to that checkout instead. Preserve your existing `.git` directory.
-
-### Development and testing
-
-From the project root:
+### Check and test
 
 ```powershell
 cargo fmt --all
 cargo check --locked --all-targets --target x86_64-pc-windows-msvc
 cargo test --locked --target x86_64-pc-windows-msvc
-cargo run
 ```
 
-For an optimized build:
+For an optimized executable:
 
 ```powershell
-cargo run --release --locked --target x86_64-pc-windows-msvc
+cargo build --locked --release --bin DesktopUI --target x86_64-pc-windows-msvc
 ```
 
-To build the main executable without launching it:
-
-```powershell
-cargo build --locked --release --bin cleandock --target x86_64-pc-windows-msvc
-```
-
-The optimized executable is written to:
+Output:
 
 ```text
-target\x86_64-pc-windows-msvc\release\cleandock.exe
+target\x86_64-pc-windows-msvc\release\DesktopUI.exe
 ```
 
-The release build hides the console window. You can also run `.\build.ps1 -Run` to test, build and launch the optimized app using the project's build script.
-
-### Build Windows installers
+### Build installers
 
 ```powershell
 .\build.ps1 -Package
 ```
 
-The build script detects Inno Setup in the user's local Programs folder, the standard Program Files locations or PATH. It installs the required Rust target, runs tests, builds the application and three installer executables, compiles the Inno Setup installation engine, embeds that engine into the custom installer, and generates the portable ZIP and checksums.
-
-The finished downloads are in the project root's **`dist\`** directory.
-
-| File | Purpose |
-| --- | --- |
-| `CleanDock-Setup-<version>.exe` | Custom graphical offline installer with embedded Inno Setup engine |
-| `CleanDock-Downloader.exe` | Graphical online downloader and installer launcher |
-| `CleanDock-Web-Installer.exe` | Rust-based graphical web installer that obtains the latest stable setup |
-| `cleandock-v<version>-x86_64-pc-windows-msvc.zip` | Portable Windows x64 application |
-| `SHA256SUMS.txt` | SHA-256 hashes for the four distributed assets |
-
-All packages use the public release repository `CleanDock-Org/CleanDock` by default. The script can also infer the GitHub repository from the current Git origin or accept an explicit override:
+To rebuild the distribution directory from scratch, remove its old generated artifacts first:
 
 ```powershell
-.\build.ps1 -Package -Repo owner/repository
+if (Test-Path .\dist) { Remove-Item -LiteralPath .\dist -Recurse -Force }
+.\build.ps1 -Package
 ```
 
-The repository value is embedded into the compiled update checker and downloaders. The current packaged web installer is the Rust executable; the older PowerShell bootstrap source remains in the installer directory.
+The script runs tests, builds the app and installers, packages the offline setup and portable ZIP, and generates checksums. Completed packages are placed in `dist\`.
 
-After packaging, the release verification script can check the expected asset names, executable format and checksums:
+The optional `DESKTOPUI_UPDATE_REPO` environment variable or `-Repo owner/repository` argument changes the embedded update repository for deliberate custom builds. Official builds should use `DesktopUI-Team/DesktopUI`.
+
+### Publish a release
+
+Before publishing, update [CHANGELOG.md](CHANGELOG.md) with the changes for the upcoming release, complete the [Windows test checklist](WINDOWS-TEST-CHECKLIST.md), and verify the working tree and Git remotes.
 
 ```powershell
-$version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-.\Updates\verify-package.ps1 -Directory dist -Version $version
-```
-
-### Add an icon to Windows executables (optional)
-
-The project already includes a multi-resolution Windows icon at `Icons/cleandock.ico`. To embed it in the web installer and other Rust executables, add the resource build dependency from the project root:
-
-```powershell
-cargo add winresource --build
-```
-
-Create `build.rs` beside `Cargo.toml`:
-
-```rust
-fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=Icons/cleandock.ico");
-
-    if std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() == "windows" {
-        winresource::WindowsResource::new()
-            .set_icon("Icons/cleandock.ico")
-            .compile()
-            .expect("Could not embed the CleanDock icon");
-    }
-}
-```
-
-Run `cargo check` to update the lockfile and verify the resource build, then run `.\build.ps1 -Package`. The newly compiled executables should contain the Windows icon. The resource compiler is part of the Windows SDK installed with the Visual Studio C++ Build Tools.
-
-Commit the new build script, updated Cargo.toml and Cargo.lock with the next release. Build the icon into the executable before packaging so the generated SHA-256 checksums remain correct.
-
-### Publish a release automatically
-
-Run the following from the **main** branch after reviewing and testing your changes:
-
-```powershell
-git status --short
 git add .
-git diff --cached --stat
+git commit -m "Prepare DesktopUI update"
 .\release.ps1 patch
 ```
 
-Review the list of staged changes before running the release script. Do not commit credentials, local build artifacts or unrelated files.
+Use `minor` or `major` instead of `patch` when appropriate. The release script handles versioning and tagging, and [GitHub Actions](https://github.com/DesktopUI-Team/DesktopUI/actions) builds and publishes the release assets.
 
-The existing release script:
-
-1. Fetches remote tags and checks that your local branch includes the remote main branch.
-2. Chooses the next version using Cargo.toml and existing stable version tags.
-3. Updates Cargo.toml and refreshes Cargo.lock through Cargo.
-4. Checks and formats the source.
-5. Creates the release commit and annotated version tag.
-6. Pushes the commit and tag to GitHub atomically.
-
-There is no need to manually edit Cargo.toml, run a separate Cargo release command, or upload the five release assets yourself. Select the bump type as needed:
+For an existing checkout, verify the remote before releasing:
 
 ```powershell
-.\release.ps1 patch
-# OR:
-.\release.ps1 minor
-# OR:
-.\release.ps1 major
+git remote -v
+git remote set-url origin https://github.com/DesktopUI-Team/DesktopUI.git
+git remote set-url --push origin https://github.com/DesktopUI-Team/DesktopUI.git
 ```
 
-You may also supply an explicit stable version greater than the current manifest version and latest stable tag, for example `.\release.ps1 0.6.0` when that version is new.
+Do not release until the build and Windows tests pass. Microsoft Store publication and code signing are separate processes.
 
-After the push, [GitHub Actions](https://github.com/CleanDock-Org/CleanDock/actions) builds and tests the tagged source, packages Windows executables, verifies checksums, uploads the build artifact and publishes the stable release with all five files.
+### Project structure
 
-Wait until the workflow succeeds and the [release](https://github.com/CleanDock-Org/CleanDock/releases) is public before testing the update checker. Existing releases are not silently overwritten.
-
-### Build or publish using GitHub Actions
-
-If you do not need to create a release locally:
-
-1. Push the intended source to GitHub, including both workflow files under `.github/workflows/` and the installer scripts.
-2. Open **Actions → Build Windows installer and release → Run workflow**.
-3. Leave **Publish to GitHub Releases** unchecked for a build-only run.
-4. Download the **`CleanDock-Windows-<version>`** artifact from the successful workflow. It is retained for 30 days.
-
-To publish manually through Actions, select the default branch and enable **Publish to GitHub Releases**. The workflow validates a stable Cargo version and exact source commit, creates or verifies the matching tag and publishes the verified assets. A pushed matching version tag also triggers publication.
-
-The separate **Windows checks** workflow verifies formatting, checks all Cargo targets and runs Windows-target tests on main and pull requests.
-
-## Troubleshooting
-
-### CleanDock does not start when I sign in
-
-- Open the installed app and enable **System → Launch when I sign in**.
-- Confirm Replacement mode is selected if you want to use it instead of the Windows taskbar.
-- If necessary, turn startup off and back on to refresh the task registration.
-- Check **Task Scheduler → Task Scheduler Library** for the CleanDock logon task.
-
-In PowerShell, you can inspect the task for your user account:
-
-```powershell
-$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-Get-ScheduledTask -TaskName "CleanDock-Logon-$sid"
-```
-
-If Windows rejects registration, verify that Task Scheduler is available and that account policy permits per-user tasks. Enterprise-managed PCs may restrict this feature.
-
-### Release has no matching Windows installer
-
-The release tag, Cargo version and installer filename must match exactly. For example, a release tagged `v0.5.12` requires `CleanDock-Setup-0.5.12.exe` and a corresponding `SHA256SUMS.txt`.
-
-Do not rename an old setup executable to match a new version: rebuild the intended version so the binary, filename and checksum agree.
-
-Inspect the latest publicly published release:
-
-```powershell
-$r = Invoke-RestMethod "https://api.github.com/repos/CleanDock-Org/CleanDock/releases/latest"
-$r.tag_name
-$r.assets | Select-Object name
-```
-
-GitHub's automatically generated source-code ZIP and TAR files are not the Windows installer assets. A release must be public, non-draft and not a prerelease for the updater to discover it.
-
-### Inno Setup cannot be located
-
-Install Inno Setup 6. If it is already installed under your user account, check:
-
-```powershell
-Test-Path "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
-```
-
-Then rerun `.\build.ps1 -Package`. The current build script searches that location automatically. A custom installation path may need to be added to PATH.
-
-### Cargo is waiting for a build-directory lock
-
-Another Cargo build, test, check or development session may be running. Let it finish or stop the extra build you started. Then retry the command.
-
-### Icons or app search results are missing
-
-Refresh the CleanDock launcher. Registered applications and shortcuts are discovered through the Windows Shell; unregistered portable apps may need to be pinned manually. Actual icons may be unavailable for certain Shell items.
-
-### Media artwork or controls are missing
-
-Play media in a player or browser that exposes a Windows media session. Some apps do not publish thumbnails or all playback commands, so CleanDock displays a neutral fallback and disables unsupported controls.
-
-### A native taskbar, keyboard shortcut or thumbnail behaves incorrectly
-
-Use Floating mode, disable the relevant replacement option or restore the original taskbar. DWM previews and input hooks depend on Windows' shell and foreground input permissions. Some minimized, protected or hardware-accelerated windows may not produce usable thumbnails.
-
-## Project structure
-
-| File or directory | Responsibility |
+| Path | Purpose |
 | --- | --- |
-| `src/main.rs` | Application startup, maintenance commands and worker initialization |
-| `src/app.rs` | Dock rendering, layout, actions, settings window integration and update timer |
-| `Icons/` | All original icon and installer image assets |
-| `Updates/` | Update checks, installer verification, update UI, changelog and online installer tools |
-| `src/ui/` | General, Desktop & Dock and shortcut Settings pages |
-| `src/shortcuts.rs`, `src/platform/input/global_hotkeys.rs` | Shortcut definitions and Windows registration |
-| `src/controls.rs` | Launcher, control center, media card, settings UI and UI tests |
-| `src/settings.rs` | Preference defaults, validation, persistence and migration |
-| `src/geometry.rs` | Dock and popup layout geometry |
-| `src/platform/system/autostart.rs` | Per-user logon/unlock task and legacy startup migration |
-| `src/platform/desktop/taskbar.rs`, `appbar.rs`, `taskbar_visibility.rs` | Reversible replacement, work-area reservation and visibility recovery |
-| `src/platform/input/win_key.rs`, `src/win_key_state.rs` | Windows-key suppression and tap/chord state machine |
-| `src/platform/desktop/launcher.rs`, `icons.rs`, `file_search.rs` | Application discovery, real Shell icons and bounded file search |
-| `src/platform/desktop/preview.rs` | Live DWM window thumbnails, window selection and close buttons |
-| `src/platform/devices/media.rs` | Media-session events, playback commands and track/video artwork |
-| `src/platform/desktop/menu.rs` | Native context menus |
-| `src/platform/desktop/theme.rs`, `monitors.rs` | Windows appearance and monitor integration |
-| `src/platform/devices/audio.rs`, `power.rs`, `net.rs`, `wifi.rs`, `bluetooth.rs`, `brightness.rs` | System-control backends |
-| `Updates/updater.rs`, `Updates/update_state.rs` | Stable release checks, verified downloads and update state |
-| `src/bin/setup.rs`, `Updates/downloader.rs`, `Updates/web_installer.rs` | Custom graphical installer and online downloaders |
-| `src/platform/system/maintenance.rs`, `installer/cleandock.iss` | Safe update, installation and uninstallation |
-| `build.ps1`, `release.ps1` | Local Windows builds, packaging and automated releases |
-| `.github/workflows/` | GitHub Actions validation and publishing |
+| `src/main.rs` | Application startup and command-line recovery. |
+| `src/app.rs` | Dock behavior, rendering, and application state. |
+| `src/controls.rs`, `src/ui/` | Settings, Control Center, launcher, and interface components. |
+| `src/platform/` | Windows desktop, device, input, and system integrations. |
+| `src/settings.rs` | Settings, persistence, validation, and backups. |
+| `src/settings_writer.rs`, `src/write_budget.rs` | Coalesced preference writes and write-rate limits. |
+| `Updates/` | Update management, web installer, downloader, and package verification. |
+| `native/` | Native Windows components. |
+| `config/artwork.ini`, `icons/` | Artwork configuration and supplied icons. |
+| `installer/DesktopUI.iss` | Inno Setup installation engine. |
+| `build.ps1`, `release.ps1` | Build, packaging, and release automation. |
+| `.github/workflows/` | Windows validation and release workflows. |
 
-## Privacy and permissions
+## Issues & contributions
 
-For the project website, visit [desktopui.1chenyip.dev](https://desktopui.1chenyip.dev).
+Have a bug, compatibility problem, or feature request? Open an issue on the [official GitHub issue tracker](https://github.com/DesktopUI-Team/DesktopUI/issues).
 
-CleanDock runs in user space with normal user privileges. It uses native Windows APIs for system integrations, including radio access requested from user actions and best-effort replacement of the visible taskbar. It does not record typed text, passwords or general keyboard input. Windows manages saved Wi-Fi credentials.
+For bug reports, include:
 
-File search examines local filenames and paths rather than file contents. The update checker accesses the configured GitHub repository, and the updater does not require a private GitHub token for a public release.
+- Your DesktopUI version and Windows build.
+- A clear description and steps to reproduce.
+- What you expected and what actually happened.
+- Relevant error messages and optional screenshots.
 
-## Validation
+Review diagnostic information before posting. Do not include credentials, personal data, or sensitive files in public issues.
 
-Unit tests cover settings migration, search ranking, geometry, Windows-key state, window-preview hit targets, update integrity and several UI/system-state regressions. Passing a build or automated test does not guarantee hardware compatibility.
+For contributions, read [CONTRIBUTING.md](CONTRIBUTING.md) and the [project license](LICENSE) before submitting changes.
 
-Use [WINDOWS-TEST-CHECKLIST.md](WINDOWS-TEST-CHECKLIST.md) before publishing, particularly after changes to startup, Explorer replacement, Windows-key shortcuts, monitor DPI, media playback, previews or installation. Test sign-in, application upgrades, exit and uninstall on Windows 11.
+## Legal
 
-For problems, include your CleanDock version, Windows build, steps to reproduce and relevant compiler or application errors in a [GitHub issue](https://github.com/CleanDock-Org/CleanDock/issues).
+DesktopUI is provided under the project's custom code license. The source-code permissions and restrictions on branding, interface designs, artwork, and redistribution are defined in [LICENSE](LICENSE). Third-party components remain subject to their own licenses.
 
+DesktopUI is an independent desktop customization project for Windows. It is not affiliated with or endorsed by Microsoft or Apple.
 
-## Maintaining release notes
-
-Before releasing a new version, replace the contents of the repository's
-`CHANGELOG.md` with the changes for that version. The file is embedded in
-CleanDock's Updates tab when compiled. GitHub Actions also uses the same file
-as the release description, so older CleanDock versions can show the upcoming
-release's notes before installation.
-
-After editing the source and changelog:
-
-```powershell
-cargo fmt --all
-cargo test --locked --target x86_64-pc-windows-msvc
-git add .
-git commit -m "Improve CleanDock and update release notes"
-.\release.ps1 patch
-```
+- **Official website:** [cleandock.1chenyip.dev](https://cleandock.1chenyip.dev/#)
+- **Terms of Service:** [Read the Terms of Service](https://cleandock.1chenyip.dev/terms) · [Repository copy](Terms%20of%20Service.md)
+- **Privacy Policy:** [Read the Privacy Policy](https://cleandock.1chenyip.dev/privacy) · [Repository copy](Privacy%20Policy.md)
+- **License:** [LICENSE](LICENSE)
 
 ---
 
 <div align="center">
 
-**CleanDock — a cleaner Windows desktop.**
+**DesktopUI** — Built for a more personal Windows desktop.
 
-[Official website](https://desktopui.1chenyip.dev) · [Download](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/CleanDock-Org/CleanDock)
+[Website](https://cleandock.1chenyip.dev/#) · [Download](https://github.com/DesktopUI-Team/DesktopUI/releases/latest/download/DesktopUI-Web-Installer.exe) · [GitHub](https://github.com/DesktopUI-Team/DesktopUI) · [Issues](https://github.com/DesktopUI-Team/DesktopUI/issues)
+
+</div>

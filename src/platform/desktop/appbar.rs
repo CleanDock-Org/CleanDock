@@ -120,7 +120,7 @@ pub fn register(monitor: RECT) -> bool {
             return false;
         };
         let instance = HINSTANCE(module.0);
-        let class = w!("CleanDock.WorkAreaReservation");
+        let class = w!("DesktopUI.WorkAreaReservation");
 
         // Register the class once; later calls (e.g. after a monitor switch)
         // reuse it instead of relying on RegisterClassW failing harmlessly.
@@ -137,7 +137,7 @@ pub fn register(monitor: RECT) -> bool {
         let Ok(host) = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("CleanDock work area"),
+            w!("DesktopUI work area"),
             WS_POPUP,
             monitor.left,
             monitor.top,

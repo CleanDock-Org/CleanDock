@@ -1,20 +1,20 @@
-name: Compatibility problem
-description: A specific app, device, display or Windows setup does not work
-title: "[Compat]: "
-labels: [compatibility]
+name: Bug report
+description: Something in DesktopUI does not work as expected
+title: "[Bug]: "
+labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Please search [existing issues](https://github.com/CleanDock-Team/CleanDock/issues) first.
+        Please search [existing issues](https://github.com/DesktopUI-Team/DesktopUI/issues) first.
         Do not paste passwords, Wi-Fi keys, tokens or personal files. Remove personal paths and
         network names from logs and screenshots. For security problems, do **not** open a public
         issue; use the security link on the issue chooser page.
   - type: input
     id: version
     attributes:
-      label: CleanDock version
-      description: Shown in CleanDock Settings, on the Updates and About pages.
+      label: DesktopUI version
+      description: Shown in DesktopUI Settings, on the Updates and About pages.
       placeholder: "e.g. 0.5.22"
     validations:
       required: true
@@ -36,33 +36,39 @@ body:
         - Not sure
     validations:
       required: true
-  - type: dropdown
-    id: area
+  - type: textarea
+    id: what
     attributes:
-      label: Which feature?
-      options:
-        - Window previews
-        - App launcher or search
-        - Media controls or artwork
-        - Wi-Fi, Bluetooth, volume or brightness
-        - Notifications and badges
-        - Multiple monitors or display scaling
-        - Another application or tool
-    validations:
-      required: true
-  - type: input
-    id: target
-    attributes:
-      label: App, device or setup involved
-      description: Name and version of the app, device or monitor.
+      label: What happened?
+      description: What did you expect, and what happened instead?
     validations:
       required: true
   - type: textarea
-    id: details
+    id: steps
     attributes:
-      label: What goes wrong?
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
     validations:
       required: true
+  - type: dropdown
+    id: safe
+    attributes:
+      label: Does it also happen in Floating mode?
+      options:
+        - "Yes"
+        - "No"
+        - "Not tested"
+    validations:
+      required: true
+  - type: textarea
+    id: diag
+    attributes:
+      label: Diagnostics and screenshots
+      description: In DesktopUI Settings, About, you can review and copy a diagnostic report. Review it before pasting.
+      render: text
   - type: dropdown
     id: ai_used
     attributes:

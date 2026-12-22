@@ -61,10 +61,14 @@ pub(super) struct SecondaryPanel {
     topbar_foreground: Option<isize>,
 }
 
+impl SecondaryPanel {
+    pub(super) fn is_launcher(&self) -> bool { self.page == Page::Launcher }
+}
+
 impl Drop for SecondaryPanel {
     fn drop(&mut self) {
         if self.topbar {
-            let title = format!("CleanDock TopBar panel {}", self.device);
+            let title = format!("DesktopUI TopBar panel {}", self.device);
             if let Some(hwnd) = appearance::owned_viewport(&title) {
                 appearance::hide_topbar_popup(hwnd);
             }
@@ -168,6 +172,12 @@ impl DockApp {
         let foreground = self.foreground_cache;
         for (slot, mon) in monitors.iter().enumerate() {
             let name = mon.identity();
+            // Retire inactive secondary viewports and their preview/blur resources;
+            // pointer/foreground activity re-creates them without extra input polls.
+            if self.settings.suspend_inactive_displays && self.activity.dormant(mon.handle.0 as isize)
+                && !self.secondary_panel.as_ref().is_some_and(|p| p.device == name) {
+                continue;
+            }
             let mut state = self.secondary_docks.remove(&name).unwrap_or_default();
             self.draw_secondary_dock(ctx, *mon, slot, &mut state, foreground);
             retained.insert(name, state);
@@ -185,7 +195,7 @@ impl DockApp {
         self.draw_secondary_panel(ctx);
         if !self.secondary_docks.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(
-                if self.gaming_active || self.settings.low_resource_mode {
+                if self.gaming_active || self.settings.low_resource_mode || self.settings.performance_profile.constrained() || self.activity.user_idle {
                     350
                 } else {
                     120
@@ -214,10 +224,10 @@ impl DockApp {
             );
             let location = physical_rect(rect, mon.work, scale);
             let identity = mon.identity();
-            let title = format!("CleanDock identify {}", mon.name());
+            let title = format!("DesktopUI identify {}", mon.name());
             let previous = appearance::foreground_window();
             ctx.show_viewport_immediate(
-                ViewportId::from_hash_of(("cleandock-display-id", &identity)),
+                ViewportId::from_hash_of(("desktopui-display-id", &identity)),
                 viewport_builder(&title, location, scale),
                 |child, class| {
                     if class == ViewportClass::Embedded {
@@ -296,10 +306,11 @@ impl DockApp {
         if state.generation != Some(self.dock_model_generation) || state.filter != filter {
             let desired = self.desired(&mut state.order, filter, false, Some(slot as u8 + 2));
             state.icon_check = None;
+            let mut old: std::collections::HashMap<_, _> = std::mem::take(&mut state.items).into_iter().map(|item| (item.key.clone(), item)).collect();
             state.items = desired
                 .into_iter()
                 .map(|d| {
-                    let mut item = AnimItem::new(&d.key);
+                    let mut item = old.remove(&d.key).unwrap_or_else(|| AnimItem::new(&d.key));
                     item.apply(d);
                     item.cache_appearance(&self.settings);
                     item.presence = Spring::at(1.0);
@@ -346,7 +357,7 @@ impl DockApp {
         let motion = self.settings.animations
             && !self.gaming_active
             && !self.settings.low_resource_mode
-            && !self.settings.reduced_motion
+            && !self.motion_reduced()
             && !(self.settings.battery_saver_mode && self.power.battery_saver);
         let animate_length = motion && self.settings.smooth_dock_resize && !state.visibility.hidden;
         if animate_length && state.length.v > 0.0 {
@@ -495,8 +506,8 @@ impl DockApp {
                 }
             }
         }
-        let title = format!("CleanDock display {}", name);
-        let id = ViewportId::from_hash_of(("cleandock-monitor", &name));
+        let title = format!("DesktopUI display {}", name);
+        let id = ViewportId::from_hash_of(("desktopui-monitor", &name));
         let mut intents = Vec::new();
         let mut targets = Vec::new();
         let mut scroll = 0.0;
@@ -608,7 +619,7 @@ impl DockApp {
                             ui,
                             settings,
                             Id::new(("secondary-settings", &name)),
-                            "CleanDock Settings",
+                            "DesktopUI Settings",
                             fg,
                         );
                         controls::settings_app_icon(
@@ -1082,6 +1093,7 @@ impl DockApp {
                         [window] => shell::activate_window(window),
                         windows if self.settings.application_overview => {
                             if self.settings.live_previews
+                                && !self.app_no_previews && !self.app_quiet && !self.activity.user_idle && !self.settings.performance_profile.constrained()
                                 && !self.settings.low_resource_mode
                                 && !self.gaming_active
                             {
@@ -1227,6 +1239,7 @@ impl DockApp {
         }
         if !state.hwnd.0.is_null()
             && self.settings.live_previews
+            && !self.app_no_previews && !self.app_quiet && !self.activity.user_idle && !self.settings.performance_profile.constrained()
             && !self.settings.low_resource_mode
             && !self.gaming_active
             && self.secondary_panel.is_none()
@@ -1424,9 +1437,9 @@ impl DockApp {
         };
         let place = physical_rect(layout, work, scale);
         let title = if panel.topbar {
-            format!("CleanDock TopBar panel {}", panel.device)
+            format!("DesktopUI TopBar panel {}", panel.device)
         } else {
-            format!("CleanDock panel {}", panel.device)
+            format!("DesktopUI panel {}", panel.device)
         };
         // Use native foreground information for the TopBar popup. In
         // particular, a brand new inactive viewport may report focused=false
@@ -1457,7 +1470,7 @@ impl DockApp {
             builder = builder.with_visible(false);
         }
         ctx.show_viewport_immediate(
-            ViewportId::from_hash_of(("cleandock-secondary-panel", &panel.device, panel.topbar)),
+            ViewportId::from_hash_of(("desktopui-secondary-panel", &panel.device, panel.topbar)),
             builder,
             |child, class| {
                 if class == ViewportClass::Embedded
@@ -1512,6 +1525,7 @@ impl DockApp {
                             notice: self.notice.as_ref().map(|(s, _)| s.as_str()),
                             light: self.light,
                         };
+                        panel.input.catalogue_revision = self.catalogue_revision;
                         match panel.page {
                             Page::Launcher => controls::launcher(
                                 ui,
