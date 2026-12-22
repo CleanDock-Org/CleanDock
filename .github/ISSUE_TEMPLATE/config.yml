@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: CleanDock website
-    url: https://cleandock.1chenyip.dev
+    url: https://desktopui.1chenyip.dev
     about: Learn about CleanDock and download official releases.
   - name: Existing issues
     url: https://github.com/CleanDock-Team/CleanDock/issues

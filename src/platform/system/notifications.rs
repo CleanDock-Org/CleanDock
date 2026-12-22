@@ -354,8 +354,9 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         }
         if (state.taskbar_created != 0 && m == state.taskbar_created) || m == WM_TIMER {
             let enabled = EMERGENCY_ENABLED.load(Ordering::Relaxed);
-            if enabled && !state.emergency_attempted.get() {
-                state.emergency_attempted.set(true);
+            if enabled && !state.emergency_registered.get() {
+                // Retry on later ticks if another app held the key at first; tell the user once.
+                let first_attempt = !state.emergency_attempted.replace(true);
                 let ok = register_restore_hotkey(
                     h,
                     RESTORE_HOTKEY,
@@ -364,7 +365,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 )
                 .as_bool();
                 state.emergency_registered.set(ok);
-                if !ok {
+                if !ok && first_attempt {
                     publish(
                         &state.tx,
                         &state.ctx,
