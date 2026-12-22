@@ -29,7 +29,9 @@ fn system_tool(name: &str, args: &[&str]) -> Result<Output> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    command.output().with_context(|| format!("Could not run {name}"))
+    command
+        .output()
+        .with_context(|| format!("Could not run {name}"))
 }
 
 fn succeed(name: &str, args: &[&str]) -> Result<()> {
@@ -110,7 +112,9 @@ fn remove_marker() -> Result<()> {
 }
 
 fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn register(name: &str) -> Result<()> {
@@ -141,12 +145,20 @@ fn register(name: &str) -> Result<()> {
     fs::create_dir_all(crate::settings::dir())?;
     let file = crate::settings::dir().join(format!("startup-task-{}.xml", std::process::id()));
     // `create_new` never replaces an existing file.
-    let mut handle = fs::OpenOptions::new().write(true).create_new(true).open(&file)?;
+    let mut handle = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)?;
     let written = io::Write::write_all(&mut handle, &bytes);
     drop(handle);
     let result = written.map_err(anyhow::Error::from).and_then(|()| {
-        let path = file.to_str().context("Settings path is not valid Unicode")?;
-        succeed("schtasks.exe", &["/Create", "/TN", name, "/XML", path, "/F"])
+        let path = file
+            .to_str()
+            .context("Settings path is not valid Unicode")?;
+        succeed(
+            "schtasks.exe",
+            &["/Create", "/TN", name, "/XML", path, "/F"],
+        )
     });
     let _ = fs::remove_file(&file);
     result

@@ -1666,7 +1666,7 @@ impl Settings {
                     storage::write_new(&keep, &data)?;
                 }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
         self.save_to(&dir().join("settings.pre-rollback.toml"))
@@ -2641,18 +2641,35 @@ fn glass_appearance_preset_round_trip_preserves_integration() {
 /// Compare serialized preference keys only; history never displays private data.
 pub(crate) fn changed_preference_names(previous: &Settings, next: &Settings) -> Vec<String> {
     let (Ok(toml::Value::Table(old)), Ok(toml::Value::Table(new))) =
-        (toml::Value::try_from(previous), toml::Value::try_from(next)) else { return Vec::new(); };
+        (toml::Value::try_from(previous), toml::Value::try_from(next))
+    else {
+        return Vec::new();
+    };
     let keys: std::collections::BTreeSet<_> = old.keys().chain(new.keys()).collect();
-    keys.into_iter().filter(|key| {
-        !matches!(key.as_str(), "version" | "last_update_check" | "recent_apps" | "display_profiles" | "monitor_device" | "remembered_running_order")
-            && old.get(*key) != new.get(*key)
-    }).map(|key| key.replace('_', " ")).collect()
+    keys.into_iter()
+        .filter(|key| {
+            !matches!(
+                key.as_str(),
+                "version"
+                    | "last_update_check"
+                    | "recent_apps"
+                    | "display_profiles"
+                    | "monitor_device"
+                    | "remembered_running_order"
+            ) && old.get(*key) != new.get(*key)
+        })
+        .map(|key| key.replace('_', " "))
+        .collect()
 }
 
 impl Settings {
     pub(crate) fn undo_preference_keys(&self, previous: &Self, names: &[String]) -> Option<Self> {
-        let toml::Value::Table(old) = toml::Value::try_from(previous).ok()? else { return None; };
-        let toml::Value::Table(mut current) = toml::Value::try_from(self).ok()? else { return None; };
+        let toml::Value::Table(old) = toml::Value::try_from(previous).ok()? else {
+            return None;
+        };
+        let toml::Value::Table(mut current) = toml::Value::try_from(self).ok()? else {
+            return None;
+        };
         for name in names {
             let key = name.replace(' ', "_");
             if let Some(value) = old.get(&key) {
@@ -2676,9 +2693,16 @@ mod readiness_tests {
     use super::*;
     #[test]
     fn migration_v6_keeps_explicit_shortcuts_and_personalization() {
-        let old = Settings { version: 6, icon_size: 55.0, shortcuts: crate::shortcuts::Shortcuts {
-            enabled: true, launcher: crate::shortcuts::Shortcut::ctrl(b'Q'), ..Default::default()
-        }, ..Settings::default() };
+        let old = Settings {
+            version: 6,
+            icon_size: 55.0,
+            shortcuts: crate::shortcuts::Shortcuts {
+                enabled: true,
+                launcher: crate::shortcuts::Shortcut::ctrl(b'Q'),
+                ..Default::default()
+            },
+            ..Settings::default()
+        };
         let migrated = old.validate();
         assert_eq!(migrated.version, SCHEMA_VERSION);
         assert_eq!(migrated.icon_size, 55.0);
@@ -2688,11 +2712,22 @@ mod readiness_tests {
     }
     #[test]
     fn undo_keeps_unrelated_changes_and_does_not_grant_integration() {
-        let previous = Settings { opacity: 75, mode: Mode::Replacement, ..Settings::default() };
-        let next = Settings { opacity: 85, mode: Mode::Floating, ..previous.clone() };
+        let previous = Settings {
+            opacity: 75,
+            mode: Mode::Replacement,
+            ..Settings::default()
+        };
+        let next = Settings {
+            opacity: 85,
+            mode: Mode::Floating,
+            ..previous.clone()
+        };
         let names = changed_preference_names(&previous, &next);
         assert!(names.iter().any(|name| name == "opacity"));
-        let current = Settings { show_clock: !next.show_clock, ..next.clone() };
+        let current = Settings {
+            show_clock: !next.show_clock,
+            ..next.clone()
+        };
         let undo = current.undo_preference_keys(&previous, &names).unwrap();
         assert_eq!(undo.opacity, 75);
         assert_eq!(undo.mode, Mode::Floating);

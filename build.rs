@@ -199,7 +199,9 @@ fn build_native_topbar() {
 
     build.compile("cd_native_topbar");
 
-    for lib in ["d3d11", "dxgi", "d2d1", "dcomp", "dwrite", "user32", "ole32", "shell32", "gdi32"] {
+    for lib in [
+        "d3d11", "dxgi", "d2d1", "dcomp", "dwrite", "user32", "ole32", "shell32", "gdi32",
+    ] {
         println!("cargo:rustc-link-lib={lib}");
     }
 }
@@ -237,12 +239,17 @@ fn main() {
         // Only the new, explicit placeholder entries are allowed to remain
         // unfilled in a package; custom paths must still contain valid ICOs.
         let issue_placeholder = match output {
-            "SettingsIssues-Light.ico" => input.as_path() == Path::new("icons/Settings-Issues-LightMode.ico"),
-            "SettingsIssues-Dark.ico" => input.as_path() == Path::new("icons/Settings-Issues-DarkMode.ico"),
+            "SettingsIssues-Light.ico" => {
+                input.as_path() == Path::new("icons/Settings-Issues-LightMode.ico")
+            }
+            "SettingsIssues-Dark.ico" => {
+                input.as_path() == Path::new("icons/Settings-Issues-DarkMode.ico")
+            }
             _ => false,
         };
         let placeholder = OPTIONAL_ARTWORK.contains(&output)
-            && (issue_placeholder || input == &PathBuf::from(format!("icons/PLACEHOLDER-{output}")))
+            && (issue_placeholder
+                || input == &PathBuf::from(format!("icons/PLACEHOLDER-{output}")))
             && !input.exists();
         if placeholder {
             println!("cargo:rerun-if-changed={}", input.display());

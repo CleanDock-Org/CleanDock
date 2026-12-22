@@ -2,7 +2,13 @@
 //! Never kill Explorer or rewrite its private Taskband/registry data.
 use crate::protected_storage as storage;
 use anyhow::{ensure, Context, Result};
-use std::{fs, os::windows::process::CommandExt, process::Child, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
+use std::{
+    fs,
+    os::windows::process::CommandExt,
+    process::Child,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 use windows::{
     core::w,
     Win32::{
@@ -125,9 +131,15 @@ pub fn hide() -> Result<()> {
     );
     // Limit repeated attempts to open a NEW journal. Never perform a new
     // hide without its durable original state; actual recovery is exempt.
-    let budget = HIDE_BUDGET.get_or_init(|| Mutex::new(crate::write_budget::Window::new(6, Duration::from_secs(60))));
-    ensure!(budget.lock().unwrap_or_else(|e| e.into_inner()).take(Instant::now()),
-        "New taskbar replacement attempts are paused by write-rate protection");
+    let budget = HIDE_BUDGET
+        .get_or_init(|| Mutex::new(crate::write_budget::Window::new(6, Duration::from_secs(60))));
+    ensure!(
+        budget
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(Instant::now()),
+        "New taskbar replacement attempts are paused by write-rate protection"
+    );
     // Persist the exact original state before changing any Windows preference.
     storage::write_new(&flag(), orig.to_string().as_bytes())
         .context("write protected recovery journal")?;
@@ -231,8 +243,10 @@ pub fn set_edge_suppression(enabled: bool) -> Result<()> {
 /// Preserve the pre-replacement preference journal rather than capturing the
 /// new shell's transient default as the user's original setting.
 pub fn resume_replacement() -> Result<()> {
-    ensure!(super::taskbar_visibility::verified_shell_taskbar(abd()?.hWnd)?,
-        "Waiting for Windows taskbar initialization");
+    ensure!(
+        super::taskbar_visibility::verified_shell_taskbar(abd()?.hWnd)?,
+        "Waiting for Windows taskbar initialization"
+    );
     if fs::symlink_metadata(flag()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
         return hide();
     }

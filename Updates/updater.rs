@@ -229,8 +229,11 @@ pub fn previous_stable() -> Status {
                 }
             }
         }
-        previous.sort_by(|a,b| b.0.cmp(&a.0));
-        previous.into_iter().next().map(|(_, release)| release)
+        previous.sort_by(|a, b| b.0.cmp(&a.0));
+        previous
+            .into_iter()
+            .next()
+            .map(|(_, release)| release)
             .context("No earlier stable release with matching installer assets was found")
     })();
     match result {

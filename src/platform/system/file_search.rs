@@ -14,11 +14,20 @@ use std::{
     os::windows::fs::MetadataExt,
     panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
-    sync::{mpsc, atomic::{AtomicU64, Ordering}},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::broadcast::Sender;
-use windows::{core::PCWSTR, Win32::{Foundation::HANDLE, Storage::FileSystem::GetDriveTypeW, System::Com::CoTaskMemFree, UI::Shell::*}};
+use windows::{
+    core::PCWSTR,
+    Win32::{
+        Foundation::HANDLE, Storage::FileSystem::GetDriveTypeW, System::Com::CoTaskMemFree,
+        UI::Shell::*,
+    },
+};
 
 pub struct Request {
     pub id: u64,
@@ -56,8 +65,12 @@ pub fn clear_cache() {
     cancel();
     CACHE_GENERATION.fetch_add(1, Ordering::AcqRel);
 }
-pub fn epoch() -> u64 { SEARCH_EPOCH.load(Ordering::Acquire) }
-pub fn cancel() { SEARCH_EPOCH.fetch_add(1, Ordering::AcqRel); }
+pub fn epoch() -> u64 {
+    SEARCH_EPOCH.load(Ordering::Acquire)
+}
+pub fn cancel() {
+    SEARCH_EPOCH.fetch_add(1, Ordering::AcqRel);
+}
 
 fn fixed_drive(path: &Path) -> bool {
     use std::path::{Component, Prefix};
@@ -68,19 +81,27 @@ fn fixed_drive(path: &Path) -> bool {
         },
         _ => return false,
     };
-    if !path.is_absolute() { return false; }
+    if !path.is_absolute() {
+        return false;
+    }
     let root = [u16::from(drive), b':' as u16, b'\\' as u16, 0];
     // DRIVE_FIXED == 3. Never probe paths on mapped network or removable drives.
     unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == 3 }
 }
 
 pub(super) fn plain_path(path: &Path) -> bool {
-    if !fixed_drive(path) { return false; }
+    if !fixed_drive(path) {
+        return false;
+    }
     // Check the ancestors from the drive root down before touching a child.
     // This prevents traversal through junctions and offline/cloud directories.
-    let ancestors: Vec<_> = path.ancestors().filter(|p| !p.as_os_str().is_empty() && p.is_absolute()).collect();
-    ancestors.into_iter().rev().all(|part| fs::symlink_metadata(part)
-        .is_ok_and(|meta| meta.file_attributes() & ATTR_UNSAFE == 0))
+    let ancestors: Vec<_> = path
+        .ancestors()
+        .filter(|p| !p.as_os_str().is_empty() && p.is_absolute())
+        .collect();
+    ancestors.into_iter().rev().all(|part| {
+        fs::symlink_metadata(part).is_ok_and(|meta| meta.file_attributes() & ATTR_UNSAFE == 0)
+    })
 }
 
 struct Cache {
@@ -127,7 +148,12 @@ fn walk(roots: Vec<PathBuf>, limits: &Limits) -> Indexed {
     walk_cancellable(roots, limits, || false, |_| {})
 }
 
-fn walk_cancellable(roots: Vec<PathBuf>, limits: &Limits, cancelled: impl Fn() -> bool, mut progress: impl FnMut(&[FileEntry])) -> Indexed {
+fn walk_cancellable(
+    roots: Vec<PathBuf>,
+    limits: &Limits,
+    cancelled: impl Fn() -> bool,
+    mut progress: impl FnMut(&[FileEntry]),
+) -> Indexed {
     let start = Instant::now();
     let mut entries = Vec::new();
     let mut queue: VecDeque<(PathBuf, u8)> = VecDeque::new();
@@ -135,7 +161,9 @@ fn walk_cancellable(roots: Vec<PathBuf>, limits: &Limits, cancelled: impl Fn() -
     // Known folders can be redirected to the same place; list each only once.
     let mut unique = HashSet::new();
     for root in roots {
-        if cancelled() { break; }
+        if cancelled() {
+            break;
+        }
         if !plain_path(&root) || !root.is_dir() || !unique.insert(crate::types::key_of(&root)) {
             continue;
         }
@@ -164,13 +192,18 @@ fn walk_cancellable(roots: Vec<PathBuf>, limits: &Limits, cancelled: impl Fn() -
         if !seen.insert(crate::types::key_of(&folder)) {
             continue;
         }
-        if !fs::symlink_metadata(&folder).is_ok_and(|meta| meta.file_attributes() & ATTR_UNSAFE == 0) { continue; }
+        if !fs::symlink_metadata(&folder)
+            .is_ok_and(|meta| meta.file_attributes() & ATTR_UNSAFE == 0)
+        {
+            continue;
+        }
         let Ok(items) = fs::read_dir(&folder) else {
             continue;
         };
         for item in items.flatten() {
             tick = tick.wrapping_add(1);
-            if cancelled() || entries.len() >= limits.files
+            if cancelled()
+                || entries.len() >= limits.files
                 || (tick % CLOCK_EVERY == 0 && start.elapsed() > limits.time)
             {
                 limited = true;
@@ -200,7 +233,10 @@ fn walk_cancellable(roots: Vec<PathBuf>, limits: &Limits, cancelled: impl Fn() -
                 path,
                 folder: is_folder,
             });
-            if tick % CLOCK_EVERY == 0 && last_progress.elapsed() >= Duration::from_millis(250) && !cancelled() {
+            if tick % CLOCK_EVERY == 0
+                && last_progress.elapsed() >= Duration::from_millis(250)
+                && !cancelled()
+            {
                 progress(&entries);
                 last_progress = Instant::now();
             }
@@ -226,7 +262,9 @@ fn exact_path(query: &str) -> Option<FileEntry> {
     if !p.is_absolute() || !local_drive {
         return None;
     }
-    if !plain_path(p) { return None; }
+    if !plain_path(p) {
+        return None;
+    }
     let meta = fs::symlink_metadata(p).ok()?;
     Some(FileEntry {
         // Drive roots such as `C:\` have no file name.
@@ -283,7 +321,9 @@ fn handle(
     cache: &mut Option<Cache>,
     mut req: Request,
 ) {
-    if req.epoch != epoch() { return; }
+    if req.epoch != epoch() {
+        return;
+    }
     if let Some(files) = instant(&req.query) {
         publish(bus, req.id, req.query, files, false, false);
         return;
@@ -306,18 +346,37 @@ fn handle(
     let request_epoch = req.epoch;
     let generation = CACHE_GENERATION.load(Ordering::Acquire);
     let limits = if crate::platform::constrained_resources() {
-        Limits { files: 8_000, ..LIMITS }
-    } else { LIMITS };
-    let fresh = walk_cancellable(roots(), &limits, || request_epoch != epoch(), |entries| {
-        let files = ranked_matches(entries, &req.query, MAX_RESULTS);
-        if request_epoch == epoch() {
-            publish(bus, req.id, req.query.clone(), files, true, true);
+        Limits {
+            files: 8_000,
+            ..LIMITS
         }
-    });
-    if generation != CACHE_GENERATION.load(Ordering::Acquire) { *cache = None; return; }
+    } else {
+        LIMITS
+    };
+    let fresh = walk_cancellable(
+        roots(),
+        &limits,
+        || request_epoch != epoch(),
+        |entries| {
+            let files = ranked_matches(entries, &req.query, MAX_RESULTS);
+            if request_epoch == epoch() {
+                publish(bus, req.id, req.query.clone(), files, true, true);
+            }
+        },
+    );
+    if generation != CACHE_GENERATION.load(Ordering::Acquire) {
+        *cache = None;
+        return;
+    }
     if request_epoch != epoch() {
         if !fresh.entries.is_empty() {
-            *cache = Some(Cache { entries: fresh.entries, limited: true, at: Instant::now().checked_sub(CACHE_TTL + Duration::from_secs(1)).unwrap_or_else(Instant::now) });
+            *cache = Some(Cache {
+                entries: fresh.entries,
+                limited: true,
+                at: Instant::now()
+                    .checked_sub(CACHE_TTL + Duration::from_secs(1))
+                    .unwrap_or_else(Instant::now),
+            });
         }
         return;
     }
@@ -328,7 +387,9 @@ fn handle(
     });
     // Latest request wins; the UI also rejects stale request IDs.
     while let Ok(next) = rx.try_recv() {
-        if next.epoch == epoch() { req = next; }
+        if next.epoch == epoch() {
+            req = next;
+        }
     }
     if req.epoch == epoch() {
         if let Some(c) = cache.as_ref() {
@@ -351,7 +412,9 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<Request> {
             let mut req = match rx.recv_timeout(Duration::from_secs(1)) {
                 Ok(req) => req,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if cache.as_ref().is_some_and(|c| c.at.elapsed() > CACHE_TTL) { cache = None; }
+                    if cache.as_ref().is_some_and(|c| c.at.elapsed() > CACHE_TTL) {
+                        cache = None;
+                    }
                     continue;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -360,13 +423,19 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<Request> {
             // key, without losing a refresh request that got coalesced away.
             let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
             while deadline > std::time::Instant::now() {
-                let wait = DEBOUNCE.min(deadline.saturating_duration_since(std::time::Instant::now()));
-                let Ok(mut next) = rx.recv_timeout(wait) else { break };
+                let wait =
+                    DEBOUNCE.min(deadline.saturating_duration_since(std::time::Instant::now()));
+                let Ok(mut next) = rx.recv_timeout(wait) else {
+                    break;
+                };
                 next.refresh |= next.epoch == req.epoch && req.refresh;
                 req = next;
             }
             let current = CACHE_GENERATION.load(Ordering::Acquire);
-            if current != generation { cache = None; generation = current; }
+            if current != generation {
+                cache = None;
+                generation = current;
+            }
             let (id, query) = (req.id, req.query.clone());
             // A panic must not kill the worker and silently end all searching.
             let outcome = catch_unwind(AssertUnwindSafe(|| handle(&bus, &rx, &mut cache, req)));

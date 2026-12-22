@@ -273,7 +273,9 @@ extern "system" {
 
 static EMERGENCY_ENABLED: AtomicBool = AtomicBool::new(true);
 static EMERGENCY_STATUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-pub(crate) fn emergency_status() -> u8 { EMERGENCY_STATUS.load(Ordering::Acquire) }
+pub(crate) fn emergency_status() -> u8 {
+    EMERGENCY_STATUS.load(Ordering::Acquire)
+}
 static RESUME_PENDING: AtomicBool = AtomicBool::new(false);
 static SHELL_CHANGED: AtomicBool = AtomicBool::new(false);
 static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
@@ -323,14 +325,25 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut ShellState;
     if !ptr.is_null() {
         let state = &*ptr;
-        if m == RECOVERY_TRAY && w.0 == 1 && (l.0 as u32 == WM_RBUTTONUP || l.0 as u32 == WM_LBUTTONUP) {
+        if m == RECOVERY_TRAY
+            && w.0 == 1
+            && (l.0 as u32 == WM_RBUTTONUP || l.0 as u32 == WM_LBUTTONUP)
+        {
             let items = [
                 ("Privacy && Safety".to_owned(), Update::RecoverySettings),
-                ("Pause / resume integrations".to_owned(), Update::TogglePause),
-                ("Restore Windows Desktop".to_owned(), Update::EmergencyRestore),
+                (
+                    "Pause / resume integrations".to_owned(),
+                    Update::TogglePause,
+                ),
+                (
+                    "Restore Windows Desktop".to_owned(),
+                    Update::EmergencyRestore,
+                ),
                 ("Exit DesktopUI".to_owned(), Update::TrayQuit),
             ];
-            if let Some(action) = super::menu::popup(h, &items) { publish(&state.tx, &state.ctx, action); }
+            if let Some(action) = super::menu::popup(h, &items) {
+                publish(&state.tx, &state.ctx, action);
+            }
             return LRESULT(0);
         }
         if m == WM_DISPLAYCHANGE {
@@ -379,7 +392,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             return LRESULT(0);
         }
         if (state.taskbar_created != 0 && m == state.taskbar_created) || m == WM_TIMER {
-            if m == state.taskbar_created || (!state.tray_registered.get() && state.tray_attempt.get().elapsed() >= Duration::from_secs(30)) {
+            if m == state.taskbar_created
+                || (!state.tray_registered.get()
+                    && state.tray_attempt.get().elapsed() >= Duration::from_secs(30))
+            {
                 state.tray_attempt.set(Instant::now());
                 state.tray_registered.set(cd_tray_add(h) != 0);
             }
@@ -420,7 +436,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                     let _ = deregister_shell_listener(h);
                 }
                 state.registered.set(register_shell_listener(h).as_bool());
-        state.tray_registered.set(cd_tray_add(h) != 0);
+                state.tray_registered.set(cd_tray_add(h) != 0);
                 if changed {
                     SHELL_CHANGED.store(true, Ordering::Release);
                     state.ctx.request_repaint();

@@ -71,12 +71,7 @@ pub(super) fn update_status_ui(
         if !paint_themed_settings_icon(ui.painter(), rect, p, false) {
             glyph(ui.painter(), rect.center(), Icon::Refresh, p.text);
         }
-        ui.label(
-            RichText::new("DesktopUI")
-                .size(19.0)
-                .strong()
-                .color(p.text),
-        );
+        ui.label(RichText::new("DesktopUI").size(19.0).strong().color(p.text));
     });
     ui.add_space(4.0);
     ui.separator();
@@ -123,28 +118,50 @@ pub(super) fn update_status_ui(
             ui.label(RichText::new("You're up to date").strong().color(green));
         }
         UpdateStatus::Available(release) => {
-            let rollback = semver::Version::parse(&release.version).ok().zip(semver::Version::parse(env!("CARGO_PKG_VERSION")).ok()).is_some_and(|(target, current)| target < current);
+            let rollback = semver::Version::parse(&release.version)
+                .ok()
+                .zip(semver::Version::parse(env!("CARGO_PKG_VERSION")).ok())
+                .is_some_and(|(target, current)| target < current);
             ui.label(
-                RichText::new(if rollback { format!("Earlier version {} is available", release.version) } else { format!("Version {} is available", release.version) })
-                    .strong()
-                    .color(p.text),
+                RichText::new(if rollback {
+                    format!("Earlier version {} is available", release.version)
+                } else {
+                    format!("Version {} is available", release.version)
+                })
+                .strong()
+                .color(p.text),
             );
             msg(
                 ui,
                 p,
                 &format!("{:.1} MB · Windows installer", mb(release.setup_size)),
             );
-            if ui.add_sized(
-                [ui.available_width().max(1.0), 42.0],
-                Button::new(RichText::new(if rollback { "Install earlier version…" } else { "Update Now…" }).strong().color(p.on_accent))
+            if ui
+                .add_sized(
+                    [ui.available_width().max(1.0), 42.0],
+                    Button::new(
+                        RichText::new(if rollback {
+                            "Install earlier version…"
+                        } else {
+                            "Update Now…"
+                        })
+                        .strong()
+                        .color(p.on_accent),
+                    )
                     .fill(p.accent),
-            ).clicked() {
+                )
+                .clicked()
+            {
                 out.push(Command::InstallUpdate);
             }
             msg(
                 ui,
                 p,
-                if rollback { "Older releases may not understand newer settings. Backups are preserved." } else { "Your settings and pinned apps are kept when setup finishes." },
+                if rollback {
+                    "Older releases may not understand newer settings. Backups are preserved."
+                } else {
+                    "Your settings and pinned apps are kept when setup finishes."
+                },
             );
         }
         UpdateStatus::Downloading {
@@ -208,9 +225,13 @@ pub(super) fn update_status_ui(
     } else {
         Button::new(label)
     };
-    if ui.add_enabled_ui(can_check, |ui| {
-        ui.add_sized([ui.available_width().max(1.0), 42.0], button)
-    }).inner.clicked() {
+    if ui
+        .add_enabled_ui(can_check, |ui| {
+            ui.add_sized([ui.available_width().max(1.0), 42.0], button)
+        })
+        .inner
+        .clicked()
+    {
         out.push(Command::CheckUpdates);
     }
 }
@@ -248,19 +269,27 @@ pub(super) fn updates_ui(
                         .strong()
                         .color(p.text),
                 );
-                msg(ui, p, "See the latest improvements and changes in your installed version.");
+                msg(
+                    ui,
+                    p,
+                    "See the latest improvements and changes in your installed version.",
+                );
                 if update_navigation_row(ui, p, "What's new") {
                     out.push(Command::ShowWhatsNew);
                 }
             });
             settings_card(ui, p, "Update preferences", |ui| {
                 settings_switch(
-                    ui, p, &mut settings.auto_check_updates,
+                    ui,
+                    p,
+                    &mut settings.auto_check_updates,
                     "Automatically check for updates",
                 );
                 ui.separator();
                 settings_switch(
-                    ui, p, &mut settings.update_notifications,
+                    ui,
+                    p,
+                    &mut settings.update_notifications,
                     "Notify when an update is available",
                 );
                 ui.separator();
@@ -332,10 +361,13 @@ pub(super) fn updates_ui(
         InfoPage::Fourth => {
             settings_card(ui, p, "", |ui| {
                 ui.label(
-                    RichText::new(format!("What's new in DesktopUI {}", env!("CARGO_PKG_VERSION")))
-                        .size(20.0)
-                        .strong()
-                        .color(p.text),
+                    RichText::new(format!(
+                        "What's new in DesktopUI {}",
+                        env!("CARGO_PKG_VERSION")
+                    ))
+                    .size(20.0)
+                    .strong()
+                    .color(p.text),
                 );
                 changelog_ui::installed_highlights(ui, p);
             });
@@ -363,7 +395,13 @@ mod tests {
                 |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
                         ScrollArea::vertical().show(ui, |ui| {
-                            updates_ui(ui, Palette::new(light), &mut settings, &UpdateStatus::Current, &mut out);
+                            updates_ui(
+                                ui,
+                                Palette::new(light),
+                                &mut settings,
+                                &UpdateStatus::Current,
+                                &mut out,
+                            );
                         });
                     });
                 },

@@ -55,9 +55,19 @@ fn write_journal(journal: &VisibilityJournal) -> Result<()> {
     );
     // This path records NEW hides only. Restoration never consumes this
     // budget, and no window is hidden when its required journal write fails.
-    let budget = JOURNAL_BUDGET.get_or_init(|| Mutex::new(crate::write_budget::Window::new(24, Duration::from_secs(60))));
-    ensure!(budget.lock().unwrap_or_else(|e| e.into_inner()).take(Instant::now()),
-        "New taskbar hides are paused by the write-rate limit");
+    let budget = JOURNAL_BUDGET.get_or_init(|| {
+        Mutex::new(crate::write_budget::Window::new(
+            24,
+            Duration::from_secs(60),
+        ))
+    });
+    ensure!(
+        budget
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(Instant::now()),
+        "New taskbar hides are paused by the write-rate limit"
+    );
     crate::settings::write_atomic(&path(), &data)
 }
 
@@ -292,9 +302,12 @@ pub fn spawn(tx: Sender<Event>) {
                             }
                         }
                     }
-                    let delay = if last_error.is_some() { Duration::from_secs(2) } else { INTERVAL };
-                    if let Err(mpsc::RecvTimeoutError::Disconnected) =
-                        receiver.recv_timeout(delay)
+                    let delay = if last_error.is_some() {
+                        Duration::from_secs(2)
+                    } else {
+                        INTERVAL
+                    };
+                    if let Err(mpsc::RecvTimeoutError::Disconnected) = receiver.recv_timeout(delay)
                     {
                         break;
                     }

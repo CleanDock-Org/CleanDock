@@ -72,7 +72,11 @@ pub(super) fn show(ui: &mut Ui, p: Palette, shortcuts: &mut Shortcuts) {
                     let error = Id::new(("shortcut-conflict", action.label()));
                     if shortcuts.enabled && original.is_some() && candidate == original {
                         let status = crate::platform::win_key::shortcut_status(action);
-                        ui.label(match status { 1 => "Registered with Windows", 2 => "Unavailable — Windows refused this shortcut", _ => "Awaiting registration" });
+                        ui.label(match status {
+                            1 => "Registered with Windows",
+                            2 => "Unavailable — Windows refused this shortcut",
+                            _ => "Awaiting registration",
+                        });
                     }
                     if candidate != original {
                         if candidate.is_some_and(|b| shortcuts.conflicts(action, b)) {

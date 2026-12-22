@@ -5,7 +5,10 @@ use crate::updater;
 impl DockApp {
     pub(super) fn find_rollback(&mut self, _ctx: &Context) {
         if self.update.busy() || self.safe_mode || !platform::standalone_distribution() {
-            self.notify("Rollback is only available in a normal standalone session with no update running.".into());
+            self.notify(
+                "Rollback is only available in a normal standalone session with no update running."
+                    .into(),
+            );
             return;
         }
         if !self.confirm_system_change("Find an earlier release",
@@ -14,7 +17,9 @@ impl DockApp {
         }
         self.settings.auto_check_updates = false;
         if let Err(error) = self.settings.save() {
-            self.notify(format!("Failed · Could not save rollback preference: {error}"));
+            self.notify(format!(
+                "Failed · Could not save rollback preference: {error}"
+            ));
             return;
         }
         self.save_at = None;
@@ -24,7 +29,9 @@ impl DockApp {
         self.settings_tab = controls::SettingsTab::Updates;
         self.open_panel(true);
         let tx = self.bus_tx.clone();
-        std::thread::spawn(move || { let _ = tx.send(Event::UpdateStatus(updater::previous_stable())); });
+        std::thread::spawn(move || {
+            let _ = tx.send(Event::UpdateStatus(updater::previous_stable()));
+        });
     }
 
     pub(super) fn check_updates(&mut self) {
@@ -64,9 +71,10 @@ impl DockApp {
             self.notify("Failed · Release is not on the selected update channel.".into());
             return;
         }
-        let rollback = semver::Version::parse(&release.version).ok()
+        let rollback = semver::Version::parse(&release.version)
+            .ok()
             .zip(semver::Version::parse(env!("CARGO_PKG_VERSION")).ok())
-            .is_some_and(|(target,current)| target < current);
+            .is_some_and(|(target, current)| target < current);
         if !self.confirm_system_change(
             if rollback { "Install earlier DesktopUI release" } else { "Install DesktopUI update" },
             &if rollback {
@@ -89,8 +97,12 @@ impl DockApp {
         let preferences = self.settings.clone();
         std::thread::spawn(move || {
             let backup = if rollback {
-                preferences.preserve_before_rollback().and_then(|_| preferences.backup_before_update())
-            } else { preferences.backup_before_update() };
+                preferences
+                    .preserve_before_rollback()
+                    .and_then(|_| preferences.backup_before_update())
+            } else {
+                preferences.backup_before_update()
+            };
             if let Err(e) = backup {
                 let _ = tx.send(Event::UpdateStatus(UpdateStatus::Failed(format!(
                     "Settings backup failed; update not started: {e}"
@@ -123,7 +135,11 @@ impl DockApp {
         }
     }
     pub(super) fn handle_update_timer(&mut self, _ctx: &Context) {
-        if self.safe_mode || !self.settings.auto_check_updates || REPO.is_empty() || !platform::standalone_distribution() {
+        if self.safe_mode
+            || !self.settings.auto_check_updates
+            || REPO.is_empty()
+            || !platform::standalone_distribution()
+        {
             return;
         }
         if self.update_at.elapsed() >= Duration::from_secs(2 * 60) {

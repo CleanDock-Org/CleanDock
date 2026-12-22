@@ -2,10 +2,10 @@
 //! items by PIDL, not by invoking the old Start/taskbar.
 use crate::{bus::Event, platform::wide, types::LauncherEntry};
 use std::{
+    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::mpsc,
     time::{Duration, Instant},
-    os::windows::fs::MetadataExt,
 };
 use tokio::sync::broadcast::Sender;
 use windows::{
@@ -65,16 +65,26 @@ unsafe fn catalogue(deadline: Instant) -> anyhow::Result<Vec<LauncherEntry>> {
     Ok(list)
 }
 fn shortcuts(root: &Path, entries: &mut Vec<LauncherEntry>, depth: usize, deadline: Instant) {
-    if depth > 8 || Instant::now() >= deadline || entries.len() >= MAX_APPS || !super::file_search::plain_path(root) {
+    if depth > 8
+        || Instant::now() >= deadline
+        || entries.len() >= MAX_APPS
+        || !super::file_search::plain_path(root)
+    {
         return;
     }
     let Ok(dir) = std::fs::read_dir(root) else {
         return;
     };
     for item in dir.flatten() {
-        if Instant::now() >= deadline || entries.len() >= MAX_APPS { break; }
+        if Instant::now() >= deadline || entries.len() >= MAX_APPS {
+            break;
+        }
         let path = item.path();
-        if !item.metadata().is_ok_and(|m| m.file_attributes() & (0x2 | 0x4 | 0x400 | 0x1000 | 0x40000 | 0x400000) == 0) { continue; }
+        if !item.metadata().is_ok_and(|m| {
+            m.file_attributes() & (0x2 | 0x4 | 0x400 | 0x1000 | 0x40000 | 0x400000) == 0
+        }) {
+            continue;
+        }
         let Ok(kind) = item.file_type() else { continue };
         if kind.is_dir() {
             shortcuts(&path, entries, depth + 1, deadline);
@@ -89,12 +99,20 @@ fn shortcuts(root: &Path, entries: &mut Vec<LauncherEntry>, depth: usize, deadli
                     .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
                 {
                     super::shell::resolve_lnk(&path)
-                        .filter(|(target, _)| super::file_search::plain_path(target) && (target.is_file() || target.is_dir()))
+                        .filter(|(target, _)| {
+                            super::file_search::plain_path(target)
+                                && (target.is_file() || target.is_dir())
+                        })
                         .unwrap_or_else(|| (path.clone(), String::new()))
                 } else {
                     (path.clone(), String::new())
                 };
-                if !target.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) { continue; }
+                if !target
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                {
+                    continue;
+                }
                 entries.push(LauncherEntry {
                     name: stem.to_string_lossy().into_owned(),
                     target,
@@ -128,7 +146,10 @@ const APP_PATHS: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\App 
 /// Win32 applications may register their executable without a Start shortcut.
 /// Enumerate both registry views for both machine-wide and per-user apps.
 unsafe fn registered_apps(entries: &mut Vec<LauncherEntry>, deadline: Instant) {
-    let mut seen: std::collections::HashSet<_> = entries.iter().map(|e| crate::types::key_of(&e.target)).collect();
+    let mut seen: std::collections::HashSet<_> = entries
+        .iter()
+        .map(|e| crate::types::key_of(&e.target))
+        .collect();
     for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
             let mut key = HKEY::default();
@@ -136,7 +157,9 @@ unsafe fn registered_apps(entries: &mut Vec<LauncherEntry>, deadline: Instant) {
                 continue;
             }
             for index in 0.. {
-                if Instant::now() >= deadline || entries.len() >= MAX_APPS { break; }
+                if Instant::now() >= deadline || entries.len() >= MAX_APPS {
+                    break;
+                }
                 let mut sub = [0u16; 256];
                 let mut length = sub.len() as u32;
                 let result = RegEnumKeyExW(
@@ -208,74 +231,76 @@ pub(super) fn parsing_name(target: &Path) -> Vec<u16> {
 pub(super) fn read_catalogue() -> (Vec<LauncherEntry>, bool) {
     // SAFETY: called on the initialized COM child thread; returned entries own their data.
     unsafe {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    let mut entries = catalogue(deadline).unwrap_or_default();
-    // Merge real Win32 shortcuts with the AppsFolder catalogue, preferring
-    // a resolved executable path for matching names (dock running-window
-    // tracking uses the executable path). Packaged apps keep their namespace target.
-    let mut start = Vec::new();
-    for id in [
-        &FOLDERID_StartMenu,
-        &FOLDERID_CommonStartMenu,
-        &FOLDERID_Desktop,
-        &FOLDERID_PublicDesktop,
-    ] {
-        if Instant::now() >= deadline { break; }
-        if let Ok(p) = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, HANDLE::default()) {
-            if let Ok(s) = p.to_string() {
-                shortcuts(Path::new(&s), &mut start, 0, deadline);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut entries = catalogue(deadline).unwrap_or_default();
+        // Merge real Win32 shortcuts with the AppsFolder catalogue, preferring
+        // a resolved executable path for matching names (dock running-window
+        // tracking uses the executable path). Packaged apps keep their namespace target.
+        let mut start = Vec::new();
+        for id in [
+            &FOLDERID_StartMenu,
+            &FOLDERID_CommonStartMenu,
+            &FOLDERID_Desktop,
+            &FOLDERID_PublicDesktop,
+        ] {
+            if Instant::now() >= deadline {
+                break;
             }
-            CoTaskMemFree(Some(p.0 as *const _));
+            if let Ok(p) = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, HANDLE::default()) {
+                if let Ok(s) = p.to_string() {
+                    shortcuts(Path::new(&s), &mut start, 0, deadline);
+                }
+                CoTaskMemFree(Some(p.0 as *const _));
+            }
         }
-    }
-    for shortcut in start {
-        if let Some(existing) = entries
-            .iter_mut()
-            .find(|e| e.name.eq_ignore_ascii_case(&shortcut.name))
-        {
-            if shortcut
-                .target
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
-                && shortcut.target.is_file()
+        for shortcut in start {
+            if let Some(existing) = entries
+                .iter_mut()
+                .find(|e| e.name.eq_ignore_ascii_case(&shortcut.name))
             {
-                *existing = shortcut;
-            }
-        } else if entries.len() < MAX_APPS {
-            entries.push(shortcut);
-        }
-    }
-    registered_apps(&mut entries, deadline);
-    if !entries
-        .iter()
-        .any(|e| e.name.eq_ignore_ascii_case("File Explorer"))
-    {
-        if let Some(root) = std::env::var_os("SystemRoot") {
-            let target = PathBuf::from(root).join("explorer.exe");
-            if target.is_file() {
-                entries.push(LauncherEntry {
-                    name: "File Explorer".into(),
-                    target,
-                    args: String::new(),
-                });
+                if shortcut
+                    .target
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                    && shortcut.target.is_file()
+                {
+                    *existing = shortcut;
+                }
+            } else if entries.len() < MAX_APPS {
+                entries.push(shortcut);
             }
         }
-    }
-    for system in system_entries() {
-        if let Some(existing) = entries
-            .iter_mut()
-            .find(|e| e.name.eq_ignore_ascii_case(&system.name))
+        registered_apps(&mut entries, deadline);
+        if !entries
+            .iter()
+            .any(|e| e.name.eq_ignore_ascii_case("File Explorer"))
         {
-            if system.name == "Recycle Bin" {
-                *existing = system;
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                let target = PathBuf::from(root).join("explorer.exe");
+                if target.is_file() {
+                    entries.push(LauncherEntry {
+                        name: "File Explorer".into(),
+                        target,
+                        args: String::new(),
+                    });
+                }
             }
-        } else {
-            entries.push(system);
         }
-    }
-    entries.sort_by_cached_key(|e| e.name.to_lowercase());
-    let mut seen = std::collections::HashSet::new();
-    entries.retain(|e| seen.insert((crate::types::key_of(&e.target), e.args.clone())));
+        for system in system_entries() {
+            if let Some(existing) = entries
+                .iter_mut()
+                .find(|e| e.name.eq_ignore_ascii_case(&system.name))
+            {
+                if system.name == "Recycle Bin" {
+                    *existing = system;
+                }
+            } else {
+                entries.push(system);
+            }
+        }
+        entries.sort_by_cached_key(|e| e.name.to_lowercase());
+        let mut seen = std::collections::HashSet::new();
+        entries.retain(|e| seen.insert((crate::types::key_of(&e.target), e.args.clone())));
         (entries, Instant::now() >= deadline)
     }
 }
@@ -287,15 +312,26 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<()> {
         let mut previous = system_entries();
         loop {
             match rx.recv_timeout(Duration::from_secs(60)) {
-                Ok(()) => {},
-                Err(mpsc::RecvTimeoutError::Timeout) => { worker.release(); continue; },
+                Ok(()) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    worker.release();
+                    continue;
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            match worker.request(super::shell_worker::Request::Catalogue, Duration::from_secs(12)) {
+            match worker.request(
+                super::shell_worker::Request::Catalogue,
+                Duration::from_secs(12),
+            ) {
                 Some(super::shell_worker::Reply::Catalogue(entries, limited)) => {
                     previous = entries;
                     let _ = bus.send(Event::Launcher(previous.clone()));
-                    if limited { let _ = bus.send(Event::Notice("App catalogue reached its time budget; some entries may be missing.".into())); }
+                    if limited {
+                        let _ = bus.send(Event::Notice(
+                            "App catalogue reached its time budget; some entries may be missing."
+                                .into(),
+                        ));
+                    }
                 }
                 _ => {
                     let _ = bus.send(Event::Launcher(previous.clone()));
@@ -380,23 +416,46 @@ mod tests {
     }
 }
 
-
 // Only offer unique, fixed-drive executable replacements with matching names.
 // Do not resolve arbitrary moved files, shell targets, arguments or network paths.
-pub(crate) fn repair_pins(pins: &[crate::settings::PinnedApp], apps: &[LauncherEntry]) -> Vec<(crate::settings::PinnedApp, crate::settings::PinnedApp)> {
+pub(crate) fn repair_pins(
+    pins: &[crate::settings::PinnedApp],
+    apps: &[LauncherEntry],
+) -> Vec<(crate::settings::PinnedApp, crate::settings::PinnedApp)> {
     let mut result = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);
     for pin in pins.iter().take(128) {
-        if result.len() >= 5 || Instant::now() >= deadline { break; }
-        if !pin.args.is_empty() || !pin.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) 
-            || !pin.path.parent().is_some_and(super::file_search::plain_path)
-            || !std::fs::symlink_metadata(&pin.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) { continue; }
-        let mut candidates = apps.iter().filter(|a| a.args.is_empty() && a.name.eq_ignore_ascii_case(&pin.name)
-            && a.target.file_name().zip(pin.path.file_name()).is_some_and(|(a,b)| a.eq_ignore_ascii_case(b))
-            && super::file_search::plain_path(&a.target) && a.target.is_file());
+        if result.len() >= 5 || Instant::now() >= deadline {
+            break;
+        }
+        if !pin.args.is_empty()
+            || !pin
+                .path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+            || !pin
+                .path
+                .parent()
+                .is_some_and(super::file_search::plain_path)
+            || !std::fs::symlink_metadata(&pin.path)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        let mut candidates = apps.iter().filter(|a| {
+            a.args.is_empty()
+                && a.name.eq_ignore_ascii_case(&pin.name)
+                && a.target
+                    .file_name()
+                    .zip(pin.path.file_name())
+                    .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+                && super::file_search::plain_path(&a.target)
+                && a.target.is_file()
+        });
         if let Some(app) = candidates.next() {
             if candidates.next().is_none() {
-                let mut new = pin.clone(); new.path = app.target.clone();
+                let mut new = pin.clone();
+                new.path = app.target.clone();
                 result.push((pin.clone(), new));
             }
         }

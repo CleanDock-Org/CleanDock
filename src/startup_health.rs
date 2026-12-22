@@ -2,11 +2,9 @@
 //! This stores only version strings and a bounded attempt counter, not logs
 //! or user preferences. The main single-instance lock serializes updates.
 use serde::{Deserialize, Serialize};
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex, OnceLock,
-    },
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -246,7 +244,12 @@ mod tests {
 
     #[test]
     fn old_crash_counter_is_migrated_once() {
-        let mut state = State { attempt_version: "1.0.0".into(), unfinished_starts: 3, session_open: true, ..State::default() };
+        let mut state = State {
+            attempt_version: "1.0.0".into(),
+            unfinished_starts: 3,
+            session_open: true,
+            ..State::default()
+        };
         assert!(!state.begin_session("1.0.0", true));
         assert_eq!(state.unfinished_starts, 1);
         assert!(!state.begin_session("1.0.0", true));

@@ -6,7 +6,12 @@ use crate::update_state::{Status as UpdateStatus, REPO};
 use eframe::egui::{self, *};
 use std::sync::Arc;
 #[cfg(test)]
-use std::{collections::{BTreeSet, HashSet}, io::Read, sync::Mutex, time::Duration};
+use std::{
+    collections::{BTreeSet, HashSet},
+    io::Read,
+    sync::Mutex,
+    time::Duration,
+};
 
 const INSTALLED: &str = env!("CARGO_PKG_VERSION");
 const BUNDLED: &str = include_str!("../CHANGELOG.md");

@@ -7,8 +7,6 @@
 
 #![cfg(target_os = "windows")]
 
-#[path = "system/health_monitor.rs"]
-pub(crate) mod health_monitor;
 #[path = "system/activity.rs"]
 pub(crate) mod activity;
 #[path = "desktop/appbar.rs"]
@@ -33,8 +31,8 @@ pub mod compatibility;
 pub mod file_search;
 #[path = "input/global_hotkeys.rs"]
 mod global_hotkeys;
-#[path = "system/shell_worker.rs"]
-pub(crate) mod shell_worker;
+#[path = "system/health_monitor.rs"]
+pub(crate) mod health_monitor;
 #[path = "system/icons.rs"]
 pub mod icons;
 #[path = "desktop/launcher.rs"]
@@ -55,14 +53,16 @@ pub mod net;
 pub mod notifications;
 #[path = "devices/power.rs"]
 pub mod power;
-#[path = "system/process_metrics.rs"]
-pub mod process_metrics;
 #[path = "desktop/preview.rs"]
 pub mod preview;
+#[path = "system/process_metrics.rs"]
+pub mod process_metrics;
 #[path = "devices/radios.rs"]
 pub mod radios;
 #[path = "desktop/shell.rs"]
 pub mod shell;
+#[path = "system/shell_worker.rs"]
+pub(crate) mod shell_worker;
 #[path = "desktop/taskbar.rs"]
 pub mod taskbar;
 #[path = "desktop/taskbar_visibility.rs"]
@@ -244,9 +244,9 @@ pub(crate) fn standalone_distribution() -> bool {
     }
     static STANDALONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *STANDALONE.get_or_init(|| {
-    let mut length = 0;
-    // A null output buffer is documented for querying the required size.
-    // APPMODEL_ERROR_NO_PACKAGE (15700) means there is no package identity.
-    unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) == 15700 }
+        let mut length = 0;
+        // A null output buffer is documented for querying the required size.
+        // APPMODEL_ERROR_NO_PACKAGE (15700) means there is no package identity.
+        unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) == 15700 }
     })
 }

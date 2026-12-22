@@ -890,11 +890,17 @@ pub(super) fn appearance_tab(
 
             settings_card(ui, p, "Performance and animation", |ui| {
                 ui.label("Performance profile");
-                ComboBox::from_id_salt("performance-profile").selected_text(next.performance_profile.label()).show_ui(ui, |ui| {
-                    for profile in crate::performance::Profile::ALL {
-                        ui.selectable_value(&mut next.performance_profile, profile, profile.label());
-                    }
-                });
+                ComboBox::from_id_salt("performance-profile")
+                    .selected_text(next.performance_profile.label())
+                    .show_ui(ui, |ui| {
+                        for profile in crate::performance::Profile::ALL {
+                            ui.selectable_value(
+                                &mut next.performance_profile,
+                                profile,
+                                profile.label(),
+                            );
+                        }
+                    });
                 resettable_detail_switch(ui, p, &mut next.suspend_inactive_displays, true,
                     "Suspend inactive displays", "After five minutes, release secondary dock and TopBar rendering resources. Wake when activity is observed; primary navigation remains available.", Some(Icon::Power));
 
@@ -1872,8 +1878,20 @@ fn app_rules(ui: &mut Ui, p: Palette, next: &mut Settings, icons: bool) {
                         false,
                         "Exclude from launcher app results",
                     );
-                    resettable_switch(ui, p, &mut rule.quiet_dock, false, "Reduce dock motion and alerts while this app is focused");
-                    resettable_switch(ui, p, &mut rule.no_previews, false, "Disable live previews while this app is focused");
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut rule.quiet_dock,
+                        false,
+                        "Reduce dock motion and alerts while this app is focused",
+                    );
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut rule.no_previews,
+                        false,
+                        "Disable live previews while this app is focused",
+                    );
                     ui.add_enabled_ui(rule.saved_window.is_some(), |ui| {
                         resettable_switch(
                             ui,

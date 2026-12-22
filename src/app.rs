@@ -292,8 +292,10 @@ impl SessionConsent {
 /// Only newly enabled or materially changed desktop integrations require
 /// consent here. Disabling them, especially for recovery, must remain easy.
 fn desktop_change_needs_confirmation(old: &Settings, next: &Settings) -> bool {
-    (old.mode == Mode::Replacement && next.mode == Mode::Replacement
-        && next.hide_native_taskbar && !old.hide_native_taskbar)
+    (old.mode == Mode::Replacement
+        && next.mode == Mode::Replacement
+        && next.hide_native_taskbar
+        && !old.hide_native_taskbar)
         || (next.avoid_window_overlap && !old.avoid_window_overlap)
         || (next.top_bar_enabled
             && (!old.top_bar_enabled
@@ -308,7 +310,9 @@ fn desktop_change_needs_confirmation(old: &Settings, next: &Settings) -> bool {
         || (next.show_notification_badges && !old.show_notification_badges)
         || (next.app_rules.iter().any(|rule| {
             rule.restore_window_on_open
-                && !old.app_rule(&rule.app).is_some_and(|previous| previous.restore_window_on_open)
+                && !old
+                    .app_rule(&rule.app)
+                    .is_some_and(|previous| previous.restore_window_on_open)
         }))
 }
 
@@ -509,7 +513,10 @@ impl DockApp {
         launcher_tx: mpsc::SyncSender<()>,
         file_search_tx: mpsc::SyncSender<platform::file_search::Request>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        platform::set_resource_mode(settings.low_resource_mode || settings.performance_profile.constrained(), false);
+        platform::set_resource_mode(
+            settings.low_resource_mode || settings.performance_profile.constrained(),
+            false,
+        );
         platform::health_monitor::allow_exit(settings.exit_on_unresponsive && !safe_mode);
         platform::health_monitor::start(cc.egui_ctx.clone());
         controls::set_diagnostic_logging(settings.diagnostic_logging);
@@ -517,12 +524,18 @@ impl DockApp {
             RawWindowHandle::Win32(h) => HWND(h.hwnd.get() as *mut c_void),
             _ => return Err("not a Win32 window".into()),
         };
-        let media_active = settings.show_media || (settings.top_bar_enabled && settings.top_bar_media)
-            || settings.cc_always_media || settings.shortcuts.enabled;
+        let media_active = settings.show_media
+            || (settings.top_bar_enabled && settings.top_bar_media)
+            || settings.cc_always_media
+            || settings.shortcuts.enabled;
         let (media_tx, media_rx) = if media_active {
             platform::media::spawn(cc.egui_ctx.clone())
-        } else { platform::media::inactive_channels() };
-        platform::notifications::set_emergency_enabled(settings.emergency_restore || settings.mode == Mode::Replacement);
+        } else {
+            platform::media::inactive_channels()
+        };
+        platform::notifications::set_emergency_enabled(
+            settings.emergency_restore || settings.mode == Mode::Replacement,
+        );
         let (notification_tx, notification_rx) =
             platform::notifications::spawn(cc.egui_ctx.clone(), settings.show_notification_badges);
         let (native_switch_tx, native_switch_rx) =
@@ -553,7 +566,9 @@ impl DockApp {
                         let mut pending = false;
                         for _ in 0..128 {
                             match wake.try_recv() {
-                                Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => pending = true,
+                                Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                                    pending = true
+                                }
                                 Err(_) => break,
                             }
                         }
@@ -664,7 +679,9 @@ impl DockApp {
             media_tx,
             media_rx,
             media_active,
-            media_retry_at: Instant::now().checked_sub(Duration::from_secs(15)).unwrap_or_else(Instant::now),
+            media_retry_at: Instant::now()
+                .checked_sub(Duration::from_secs(15))
+                .unwrap_or_else(Instant::now),
             media: None,
             media_text_widths: controls::MediaTextWidths::default(),
             media_measure_ppp: 0.0,
@@ -802,7 +819,9 @@ impl DockApp {
             this.check_updates();
         }
         // Warm the existing asynchronous catalogue worker, without opening a window.
-        if !this.safe_mode { this.refresh_launcher(); }
+        if !this.safe_mode {
+            this.refresh_launcher();
+        }
         controls::record_startup_stage("Dock model initialized");
         Ok(this)
     }
@@ -1107,7 +1126,10 @@ impl DockApp {
     fn request_icon(&mut self, path: PathBuf) {
         let key = key_of(&path);
         if (self.icons.contains_key(&key)
-            && self.icon_validated.get(&key).is_some_and(|at| at.elapsed() < Duration::from_secs(300)))
+            && self
+                .icon_validated
+                .get(&key)
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(300)))
             || self
                 .requested
                 .get(&key)
@@ -1145,12 +1167,20 @@ impl DockApp {
 
     fn trim_icon_cache(&mut self) {
         // Keep all dock items, and a bounded number of recently loaded other icons.
-        let constrained = self.settings.low_resource_mode || self.settings.performance_profile.constrained()
-            || self.activity.user_idle || self.environment.memory_constrained || self.environment.remote || self.power.battery_saver;
+        let constrained = self.settings.low_resource_mode
+            || self.settings.performance_profile.constrained()
+            || self.activity.user_idle
+            || self.environment.memory_constrained
+            || self.environment.remote
+            || self.power.battery_saver;
         let limit = if constrained { 96 } else { 256 };
-        let byte_limit = if constrained { 8 * 1024 * 1024 } else { 24 * 1024 * 1024 };
+        let byte_limit = if constrained {
+            8 * 1024 * 1024
+        } else {
+            24 * 1024 * 1024
+        };
         let bytes = |texture: &TextureHandle| {
-            let [w,h] = texture.size();
+            let [w, h] = texture.size();
             w.saturating_mul(h).saturating_mul(4)
         };
         let mut total_bytes = self.icons.values().map(bytes).sum::<usize>();
@@ -1179,7 +1209,9 @@ impl DockApp {
             if live.contains(&key) {
                 self.icon_order.push_back(key);
             } else {
-                if let Some(texture) = self.icons.remove(&key) { total_bytes = total_bytes.saturating_sub(bytes(&texture)); }
+                if let Some(texture) = self.icons.remove(&key) {
+                    total_bytes = total_bytes.saturating_sub(bytes(&texture));
+                }
                 self.icon_validated.remove(&key);
                 self.icon_digests.remove(&key);
             }
@@ -1374,8 +1406,11 @@ impl DockApp {
             }
             if !self.confirm_system_change(
                 "Change application startup",
-                if enable { "Add an application shortcut to your Windows Startup folder." }
-                else { "Remove DesktopUI's application startup shortcut, if present." },
+                if enable {
+                    "Add an application shortcut to your Windows Startup folder."
+                } else {
+                    "Remove DesktopUI's application startup shortcut, if present."
+                },
             ) {
                 return;
             }
@@ -1654,9 +1689,13 @@ impl DockApp {
         let mut latest_snapshot = None;
         let started = Instant::now();
         for i in 0..128 {
-            if i > 0 && started.elapsed() >= Duration::from_millis(3) { break; }
+            if i > 0 && started.elapsed() >= Duration::from_millis(3) {
+                break;
+            }
             let event = self.rx.try_recv();
-            if event.is_ok() { platform::process_metrics::event(); }
+            if event.is_ok() {
+                platform::process_metrics::event();
+            }
             match event {
                 Ok(Event::Windows(s)) => latest_snapshot = Some(s),
                 Ok(Event::Power(p)) => self.power = p,
@@ -1721,7 +1760,9 @@ impl DockApp {
                 }
                 Ok(Event::BatteryHealth(h)) => self.battery_health = h,
                 Ok(Event::ClickAway) => {
-                    if self.page != Page::Launcher { self.close_panel(); }
+                    if self.page != Page::Launcher {
+                        self.close_panel();
+                    }
                 }
                 Ok(Event::Shortcut(crate::shortcuts::ShortcutAction::Launcher)) => {
                     if self.settings.shortcuts.enabled && !self.safe_mode {
@@ -1781,10 +1822,12 @@ impl DockApp {
                         || !matches!(status, UpdateStatus::Downloading { .. })
                     {
                         if let UpdateStatus::Available(release) = &status {
-                            let newer = semver::Version::parse(&release.version).ok()
+                            let newer = semver::Version::parse(&release.version)
+                                .ok()
                                 .zip(semver::Version::parse(env!("CARGO_PKG_VERSION")).ok())
                                 .is_some_and(|(target, installed)| target > installed);
-                            if newer && self.settings.update_notifications
+                            if newer
+                                && self.settings.update_notifications
                                 && !self.quiet_now()
                                 && !self.safe_mode
                             {
@@ -1819,7 +1862,9 @@ impl DockApp {
                     hash.update(size[1].to_le_bytes());
                     hash.update(rgba.as_slice());
                     let digest: [u8; 32] = hash.finalize().into();
-                    if self.icon_digests.get(&key) != Some(&digest) || !self.icons.contains_key(&key) {
+                    if self.icon_digests.get(&key) != Some(&digest)
+                        || !self.icons.contains_key(&key)
+                    {
                         let img = ColorImage::from_rgba_premultiplied(size, &rgba);
                         self.icons.insert(
                             key.clone(),
@@ -1966,7 +2011,10 @@ impl DockApp {
                 }
                 Update::Access(message) => self.notify(message),
                 Update::EmergencyRestore => self.control(Control::Restore, ctx),
-                Update::RecoverySettings => { self.settings_tab = controls::SettingsTab::Privacy; self.open_panel(true); },
+                Update::RecoverySettings => {
+                    self.settings_tab = controls::SettingsTab::Privacy;
+                    self.open_panel(true);
+                }
                 Update::TogglePause => self.control(Control::ToggleIntegrationPause, ctx),
                 Update::TrayQuit => self.control(Control::Quit, ctx),
                 _ => {}
@@ -2009,7 +2057,10 @@ impl DockApp {
     }
 
     fn notification_badges(&self) -> HashMap<String, platform::notifications::Badge> {
-        if self.presentation || !self.settings.show_notification_badges || self.settings.do_not_disturb {
+        if self.presentation
+            || !self.settings.show_notification_badges
+            || self.settings.do_not_disturb
+        {
             return HashMap::new();
         }
         let apps: Vec<_> = self
@@ -2378,7 +2429,11 @@ impl DockApp {
             + self.status_w()
     }
     fn media_w(&self) -> f32 {
-        if self.presentation || !self.settings.show_media || self.media.is_none() || self.media_on_topbar_active() {
+        if self.presentation
+            || !self.settings.show_media
+            || self.media.is_none()
+            || self.media_on_topbar_active()
+        {
             return 0.0;
         }
         if self.settings.dock_edge.vertical() {
@@ -2417,7 +2472,9 @@ impl DockApp {
         self.settings.icon_size
     }
     fn quiet_now(&self) -> bool {
-        self.app_quiet || self.presentation || self.settings.do_not_disturb
+        self.app_quiet
+            || self.presentation
+            || self.settings.do_not_disturb
             || self.settings.focus_profile != 0
             || (self.settings.quiet_fullscreen && self.fullscreen_active)
     }
@@ -2444,20 +2501,47 @@ impl DockApp {
                 self.settings.dock_display_count.saturating_sub(1),
             ))
             .fold(first, |limit, (_, m)| limit.min(hz(m)));
-        let constrained = self.settings.performance_profile.constrained() || self.activity.user_idle || self.environment.remote || self.presentation || (self.settings.battery_saver_mode && self.power.battery_saver) || (self.settings.adaptive_effects
-            && (self.settings.low_resource_mode || self.gaming_active || self.power.battery_saver
-                || (self.power.ac_known && !self.power.ac_online && self.settings.battery_saver_mode)));
+        let constrained = self.settings.performance_profile.constrained()
+            || self.activity.user_idle
+            || self.environment.remote
+            || self.presentation
+            || (self.settings.battery_saver_mode && self.power.battery_saver)
+            || (self.settings.adaptive_effects
+                && (self.settings.low_resource_mode
+                    || self.gaming_active
+                    || self.power.battery_saver
+                    || (self.power.ac_known
+                        && !self.power.ac_online
+                        && self.settings.battery_saver_mode)));
         let configured = self.settings.frame_rate_limit;
         let profile_limit = match self.settings.performance_profile {
-            crate::performance::Profile::Balanced => if configured == 0 { 60 } else { configured.min(60) },
-            crate::performance::Profile::Lightweight | crate::performance::Profile::BatterySaver => if configured == 0 { 30 } else { configured.min(30) },
+            crate::performance::Profile::Balanced => {
+                if configured == 0 {
+                    60
+                } else {
+                    configured.min(60)
+                }
+            }
+            crate::performance::Profile::Lightweight
+            | crate::performance::Profile::BatterySaver => {
+                if configured == 0 {
+                    30
+                } else {
+                    configured.min(30)
+                }
+            }
             _ => configured,
         };
         crate::dock_features::frame_budget(ceiling, profile_limit, constrained)
     }
 
     fn motion_reduced(&self) -> bool {
-        self.app_quiet || self.settings.reduced_motion || self.settings.performance_profile.constrained() || self.activity.user_idle || self.presentation || self.environment.remote
+        self.app_quiet
+            || self.settings.reduced_motion
+            || self.settings.performance_profile.constrained()
+            || self.activity.user_idle
+            || self.presentation
+            || self.environment.remote
             || (self.settings.follow_windows_motion && self.environment.reduced_motion)
     }
     fn animation_enabled(&self) -> bool {
@@ -4052,7 +4136,9 @@ impl DockApp {
     }
 
     fn quick_rect(&self, lay: &DockLayout) -> Rect {
-        if self.page == Page::Launcher { return lay.screen; }
+        if self.page == Page::Launcher {
+            return lay.screen;
+        }
         let width = match self.page {
             Page::Launcher => controls::LAUNCHER_WIDTH,
             Page::Quick => controls::QUICK_WIDTH,
@@ -4089,14 +4175,19 @@ impl DockApp {
     }
     /// Upload artwork only when the worker publishes new pixels.
     fn receive_media(&mut self, ctx: &Context) {
-        let wanted = self.settings.show_media || (self.settings.top_bar_enabled && self.settings.top_bar_media)
-            || self.settings.cc_always_media || self.settings.shortcuts.enabled
-            || self.quick_open || self.secondary_panel.is_some();
+        let wanted = self.settings.show_media
+            || (self.settings.top_bar_enabled && self.settings.top_bar_media)
+            || self.settings.cc_always_media
+            || self.settings.shortcuts.enabled
+            || self.quick_open
+            || self.secondary_panel.is_some();
         if !wanted {
             if self.media_active {
                 (self.media_tx, self.media_rx) = platform::media::inactive_channels();
                 self.media_active = false;
-                self.media_retry_at = Instant::now().checked_sub(Duration::from_secs(15)).unwrap_or_else(Instant::now);
+                self.media_retry_at = Instant::now()
+                    .checked_sub(Duration::from_secs(15))
+                    .unwrap_or_else(Instant::now);
                 self.media = None;
                 self.media_artwork = None;
                 self.media_text_widths = controls::MediaTextWidths::default();
@@ -4105,7 +4196,10 @@ impl DockApp {
         }
         if !self.media_active {
             if self.media_retry_at.elapsed() < Duration::from_secs(15) {
-                ctx.request_repaint_after(Duration::from_secs(15) - self.media_retry_at.elapsed().min(Duration::from_secs(15)));
+                ctx.request_repaint_after(
+                    Duration::from_secs(15)
+                        - self.media_retry_at.elapsed().min(Duration::from_secs(15)),
+                );
                 return;
             }
             (self.media_tx, self.media_rx) = platform::media::spawn(ctx.clone());
@@ -4211,33 +4305,65 @@ impl DockApp {
             DockEdge::Left => bounds.min.x = panel.right() + 12.0,
             DockEdge::Right => bounds.max.x = panel.left() - 12.0,
         }
-        if self.settings.top_bar_enabled { bounds.min.y = bounds.min.y.max(screen.top() + 34.0); }
-        if bounds.width() < 320.0 || bounds.height() < 240.0 { bounds = screen; }
-        let progress = if self.settings.animations && !self.motion_reduced() && !self.settings.low_resource_mode {
-            self.launcher_opened_at.map_or(1.0_f32, |at| (at.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0))
-        } else { 1.0 };
+        if self.settings.top_bar_enabled {
+            bounds.min.y = bounds.min.y.max(screen.top() + 34.0);
+        }
+        if bounds.width() < 320.0 || bounds.height() < 240.0 {
+            bounds = screen;
+        }
+        let progress = if self.settings.animations
+            && !self.motion_reduced()
+            && !self.settings.low_resource_mode
+        {
+            self.launcher_opened_at.map_or(1.0_f32, |at| {
+                (at.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0)
+            })
+        } else {
+            1.0
+        };
         let ease = 1.0 - (1.0 - progress).powi(3);
         self.panel_input.catalogue_revision = self.catalogue_revision;
         ctx.data_mut(|d| d.insert_temp(Id::new("primary-launcher-presentation"), (bounds, ease)));
-        CentralPanel::default().frame(Frame::none().fill(Color32::from_rgb(45, 53, 68))).show(ctx, |ui| {
-            let rect = ui.max_rect();
-            controls::launcher(ui, rect, self.light, &self.launcher_apps, &self.file_search,
-                &self.recent_documents, &self.settings, &self.icons, &mut self.panel_input,
-                self.launcher_loading, self.notice.as_ref().map(|(s, _)| s.as_str()), &mut commands);
-            // Dock widgets are registered after launcher widgets, in a separate
-            // child with a stable identity and dock-only hit bounds.
-            let mut dock_ui = ui.new_child(UiBuilder::new()
-                .id_salt("launcher-visible-dock")
-                .max_rect(lay.panel)
-                .layout(Layout::top_down(Align::Min)));
-            dock_ui.set_clip_rect(ui.clip_rect().intersect(lay.panel.expand(8.0)));
-            self.draw(&mut dock_ui, &lay, &mut actions);
-        });
+        CentralPanel::default()
+            .frame(Frame::none().fill(Color32::from_rgb(45, 53, 68)))
+            .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                controls::launcher(
+                    ui,
+                    rect,
+                    self.light,
+                    &self.launcher_apps,
+                    &self.file_search,
+                    &self.recent_documents,
+                    &self.settings,
+                    &self.icons,
+                    &mut self.panel_input,
+                    self.launcher_loading,
+                    self.notice.as_ref().map(|(s, _)| s.as_str()),
+                    &mut commands,
+                );
+                // Dock widgets are registered after launcher widgets, in a separate
+                // child with a stable identity and dock-only hit bounds.
+                let mut dock_ui = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt("launcher-visible-dock")
+                        .max_rect(lay.panel)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                dock_ui.set_clip_rect(ui.clip_rect().intersect(lay.panel.expand(8.0)));
+                self.draw(&mut dock_ui, &lay, &mut actions);
+            });
         ctx.data_mut(|d| d.remove::<(Rect, f32)>(Id::new("primary-launcher-presentation")));
-        for command in commands { self.control(command, ctx); }
-        for action in actions { self.handle(action, ctx, &lay); }
+        for command in commands {
+            self.control(command, ctx);
+        }
+        for action in actions {
+            self.handle(action, ctx, &lay);
+        }
         self.draw_secondary_docks(ctx);
-        if progress < 1.0 { ctx.request_repaint(); }
+        if progress < 1.0 {
+            ctx.request_repaint();
+        }
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 
@@ -4407,7 +4533,13 @@ impl DockApp {
     }
 
     fn notify(&mut self, message: String) {
-        if self.notice.as_ref().is_some_and(|(old, at)| old == &message && at.elapsed() < Duration::from_secs(2)) { return; }
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(old, at)| old == &message && at.elapsed() < Duration::from_secs(2))
+        {
+            return;
+        }
         controls::record_diagnostic(&message);
         self.notice = Some((message, Instant::now()));
     }
@@ -4451,7 +4583,9 @@ impl DockApp {
         }
     }
     fn flush_file_search(&mut self, ctx: &Context) {
-        let Some(req) = self.pending_file_search.take() else { return };
+        let Some(req) = self.pending_file_search.take() else {
+            return;
+        };
         if req.id != self.file_search_id {
             return;
         }
@@ -4526,8 +4660,8 @@ impl DockApp {
         if page == Page::Launcher {
             if !self.quick_open || self.page != Page::Launcher {
                 self.launcher_opened_at = Some(Instant::now());
-                self.launcher_previous_foreground = appearance::foreground_window()
-                    .filter(|hwnd| *hwnd != self.hwnd.0 as isize);
+                self.launcher_previous_foreground =
+                    appearance::foreground_window().filter(|hwnd| *hwnd != self.hwnd.0 as isize);
             }
             // Never retain a desktop-wide drag region while a text field is open.
             self.dragging = None;
@@ -4755,7 +4889,8 @@ impl DockApp {
                     child.send_viewport_cmd(ViewportCommand::Minimized(false));
                     child.send_viewport_cmd(ViewportCommand::Focus);
                 }
-                self.settings_visible = focus || !child.input(|i| i.viewport().minimized == Some(true));
+                self.settings_visible =
+                    focus || !child.input(|i| i.viewport().minimized == Some(true));
                 if !self.settings_visible {
                     return;
                 }
@@ -4770,21 +4905,41 @@ impl DockApp {
                         monitors: self.monitors.len(),
                     },
                 );
-                controls::set_release_safety_state(child, controls::ReleaseSafetyState {
-                    preview_seconds: self.desktop_preview.as_ref().map(|(_, until)| until.saturating_duration_since(Instant::now()).as_secs().saturating_add(1)),
-                    history: self.preference_history.iter().rev().map(|(_, names)| names.clone()).collect(),
-                    presentation: self.presentation,
-                    remote: self.environment.remote,
-                    os_reduced_motion: self.environment.reduced_motion,
-                    constrained_memory: self.environment.memory_constrained,
-                    idle_displays: self.activity.count(),
-                    idle_session: self.activity.user_idle,
-                    health_misses: platform::health_monitor::missed(),
-                    paused: self.integration_pause.is_some(),
-                    texture_bytes: self.icons.values().map(|icon| { let [w,h] = icon.size(); w.saturating_mul(h).saturating_mul(4) }).sum(),
-                    settings_pending: self.writer.pending(),
-                    repair_pending: self.pin_repair_rx.is_some(),
-                });
+                controls::set_release_safety_state(
+                    child,
+                    controls::ReleaseSafetyState {
+                        preview_seconds: self.desktop_preview.as_ref().map(|(_, until)| {
+                            until
+                                .saturating_duration_since(Instant::now())
+                                .as_secs()
+                                .saturating_add(1)
+                        }),
+                        history: self
+                            .preference_history
+                            .iter()
+                            .rev()
+                            .map(|(_, names)| names.clone())
+                            .collect(),
+                        presentation: self.presentation,
+                        remote: self.environment.remote,
+                        os_reduced_motion: self.environment.reduced_motion,
+                        constrained_memory: self.environment.memory_constrained,
+                        idle_displays: self.activity.count(),
+                        idle_session: self.activity.user_idle,
+                        health_misses: platform::health_monitor::missed(),
+                        paused: self.integration_pause.is_some(),
+                        texture_bytes: self
+                            .icons
+                            .values()
+                            .map(|icon| {
+                                let [w, h] = icon.size();
+                                w.saturating_mul(h).saturating_mul(4)
+                            })
+                            .sum(),
+                        settings_pending: self.writer.pending(),
+                        repair_pending: self.pin_repair_rx.is_some(),
+                    },
+                );
                 controls::settings_window(
                     child,
                     &self.settings,
@@ -4878,12 +5033,18 @@ impl DockApp {
         }
     }
     fn sync_replacement_controls(&mut self) {
-        platform::notifications::set_emergency_enabled(self.settings.emergency_restore || self.settings.mode == Mode::Replacement);
+        platform::notifications::set_emergency_enabled(
+            self.settings.emergency_restore || self.settings.mode == Mode::Replacement,
+        );
         platform::win_key::set_enabled(
-            self.settings.windows_key_enabled() && !self.replacement_pending && !self.startup_restore_pending,
+            self.settings.windows_key_enabled()
+                && !self.replacement_pending
+                && !self.startup_restore_pending,
         );
         if let Err(e) = platform::taskbar::set_edge_suppression(
-            self.settings.edge_suppression_enabled() && !self.replacement_pending && !self.startup_restore_pending,
+            self.settings.edge_suppression_enabled()
+                && !self.replacement_pending
+                && !self.startup_restore_pending,
         ) {
             self.notify(format!("Failed · Taskbar visibility: {e}"));
         }
@@ -5025,7 +5186,11 @@ impl DockApp {
     }
 
     fn allow_session_change(&mut self, audio: bool) -> bool {
-        let consent = if audio { self.audio_consent } else { self.brightness_consent };
+        let consent = if audio {
+            self.audio_consent
+        } else {
+            self.brightness_consent
+        };
         if consent.allowed {
             return true;
         }
@@ -5033,9 +5198,15 @@ impl DockApp {
             return false;
         }
         let (title, detail) = if audio {
-            ("Change Windows audio", "Allow DesktopUI to adjust system volume and mute until DesktopUI closes?")
+            (
+                "Change Windows audio",
+                "Allow DesktopUI to adjust system volume and mute until DesktopUI closes?",
+            )
         } else {
-            ("Change display brightness", "Allow DesktopUI to adjust display brightness until DesktopUI closes?")
+            (
+                "Change display brightness",
+                "Allow DesktopUI to adjust display brightness until DesktopUI closes?",
+            )
         };
         let allowed = self.confirm_system_change(title, detail);
         if audio {
@@ -5053,13 +5224,19 @@ impl DockApp {
 
     fn remember_preference_change(&mut self, previous: Settings) {
         let names = crate::settings::changed_preference_names(&previous, &self.settings);
-        if names.is_empty() { return; }
-        if self.preference_history.len() >= 12 { self.preference_history.pop_front(); }
+        if names.is_empty() {
+            return;
+        }
+        if self.preference_history.len() >= 12 {
+            self.preference_history.pop_front();
+        }
         self.preference_history.push_back((previous, names));
     }
 
     fn revert_desktop_preview(&mut self, ctx: &Context) {
-        let Some((previous, _)) = self.desktop_preview.take() else { return; };
+        let Some((previous, _)) = self.desktop_preview.take() else {
+            return;
+        };
         self.reverting_preview = true;
         self.control(Control::Apply(previous), ctx);
         self.reverting_preview = false;
@@ -5806,7 +5983,10 @@ impl DockApp {
             Action::Click(i) => {
                 if self.quick_open && self.page == Page::Launcher {
                     if let Some(it) = self.items.get(i) {
-                        if matches!(it.kind, ItemKind::App | ItemKind::Recent | ItemKind::Minimized) {
+                        if matches!(
+                            it.kind,
+                            ItemKind::App | ItemKind::Recent | ItemKind::Minimized
+                        ) {
                             let target = it.path.clone();
                             let args = it.args.clone();
                             self.control(Control::Launch { target, args }, ctx);
@@ -6459,7 +6639,13 @@ impl DockApp {
             self.previews.dismiss();
             return;
         };
-        let disabled = self.app_no_previews || self.app_quiet || self.activity.user_idle || self.settings.performance_profile.constrained() || self.presentation || self.environment.remote || self.settings.low_resource_mode
+        let disabled = self.app_no_previews
+            || self.app_quiet
+            || self.activity.user_idle
+            || self.settings.performance_profile.constrained()
+            || self.presentation
+            || self.environment.remote
+            || self.settings.low_resource_mode
             || self.gaming_active
             || !self.settings.live_previews
             || self.quick_open
@@ -6540,8 +6726,10 @@ impl DockApp {
         ppp: f32,
         viewport: Rect,
     ) {
-        let dragging = !(self.quick_open && self.page == Page::Launcher) && (self.dragging.is_some() || self.dock_drag.is_some());
-        let popup = (self.page != Page::Launcher && (self.quick_open || self.quick.v > 0.01)).then(|| self.quick_rect(lay));
+        let dragging = !(self.quick_open && self.page == Page::Launcher)
+            && (self.dragging.is_some() || self.dock_drag.is_some());
+        let popup = (self.page != Page::Launcher && (self.quick_open || self.quick.v > 0.01))
+            .then(|| self.quick_rect(lay));
         let full = dragging; // Only an active drag needs a monitor-wide dock surface.
         let mut origin = viewport.min;
         let mut w = (viewport.width() * ppp).round().max(1.) as i32;
@@ -6629,7 +6817,8 @@ impl DockApp {
             }
         }
         // Wait for egui to observe the resized drawable before exposing it.
-        if self.last_hit.is_empty() && self.last_place.2 > 0
+        if self.last_hit.is_empty()
+            && self.last_place.2 > 0
             && (((viewport.width() * ppp).round() as i32 - w).abs() > 2
                 || ((viewport.height() * ppp).round() as i32 - h).abs() > 2)
         {
@@ -6957,8 +7146,16 @@ impl eframe::App for DockApp {
         controls::preload_launcher_wallpaper(ctx);
         if let Some((announce, result)) = self.writer.take_result() {
             match result {
-                Ok(()) if announce && !self.notice.as_ref().is_some_and(|(m, _)| m.starts_with("Failed")) => self.notify("Success · Settings saved".into()),
-                Ok(()) => {},
+                Ok(())
+                    if announce
+                        && !self
+                            .notice
+                            .as_ref()
+                            .is_some_and(|(m, _)| m.starts_with("Failed")) =>
+                {
+                    self.notify("Success · Settings saved".into())
+                }
+                Ok(()) => {}
                 Err(error) => self.notify(format!("Failed · Settings not saved: {error}")),
             }
         }
@@ -6966,12 +7163,32 @@ impl eframe::App for DockApp {
             match result {
                 Ok(repairs) => {
                     self.pin_repair_rx = None;
-                    if repairs.is_empty() { self.notify("No unambiguous broken pins found. Refresh the app catalogue if needed.".into()); }
-                    else if !self.safe_mode && self.desktop_preview.is_none() {
-                        let review = repairs.iter().map(|(old, new)| format!("{}: {} → {}", old.name, old.path.display(), new.path.display())).collect::<Vec<_>>().join("\n");
-                        if shell::confirm_user_action(self.hwnd, "Repair pinned shortcuts", &format!("Replace these missing paths?\n\n{review}")) {
+                    if repairs.is_empty() {
+                        self.notify("No unambiguous broken pins found. Refresh the app catalogue if needed.".into());
+                    } else if !self.safe_mode && self.desktop_preview.is_none() {
+                        let review = repairs
+                            .iter()
+                            .map(|(old, new)| {
+                                format!(
+                                    "{}: {} → {}",
+                                    old.name,
+                                    old.path.display(),
+                                    new.path.display()
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        if shell::confirm_user_action(
+                            self.hwnd,
+                            "Repair pinned shortcuts",
+                            &format!("Replace these missing paths?\n\n{review}"),
+                        ) {
                             for (old, new) in repairs {
-                                if let Some(pin) = self.settings.pinned.iter_mut().find(|p| **p == old) { *pin = new; }
+                                if let Some(pin) =
+                                    self.settings.pinned.iter_mut().find(|p| **p == old)
+                                {
+                                    *pin = new;
+                                }
                             }
                             self.rebuild();
                             self.inspect_pins();
@@ -6979,7 +7196,10 @@ impl eframe::App for DockApp {
                         }
                     }
                 }
-                Err(mpsc::TryRecvError::Disconnected) => { self.pin_repair_rx = None; self.notify("Pinned shortcut check could not finish.".into()); }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pin_repair_rx = None;
+                    self.notify("Pinned shortcut check could not finish.".into());
+                }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
@@ -7022,30 +7242,68 @@ impl eframe::App for DockApp {
         self.cursor_cache = appearance::cursor_position();
         if self.settings.suspend_inactive_displays {
             if previous_cursor != self.cursor_cache {
-                let display = self.cursor_cache.and_then(|(x,y)| self.monitors.iter()
-                    .find(|m| x>=m.full.left && x<m.full.right && y>=m.full.top && y<m.full.bottom)
-                    .map(|m| m.handle.0 as isize));
+                let display = self.cursor_cache.and_then(|(x, y)| {
+                    self.monitors
+                        .iter()
+                        .find(|m| {
+                            x >= m.full.left
+                                && x < m.full.right
+                                && y >= m.full.top
+                                && y < m.full.bottom
+                        })
+                        .map(|m| m.handle.0 as isize)
+                });
                 self.activity.activate(display, now);
             }
             if self.activity_foreground != self.snapshot.foreground {
                 self.activity_foreground = self.snapshot.foreground;
-                let display = self.snapshot.windows.iter().find(|w| w.hwnd == self.snapshot.foreground).map(|w| w.monitor_handle);
+                let display = self
+                    .snapshot
+                    .windows
+                    .iter()
+                    .find(|w| w.hwnd == self.snapshot.foreground)
+                    .map(|w| w.monitor_handle);
                 self.activity.activate(display, now);
             }
             if self.activity.due(now) {
                 let idle = platform::activity::input_idle();
                 let displays: Vec<_> = self.monitors.iter().map(|m| m.handle.0 as isize).collect();
-                let foreground = self.snapshot.windows.iter().find(|w| w.hwnd == self.snapshot.foreground).map(|w| w.monitor_handle);
-                let pointer = self.cursor_cache.and_then(|(x,y)| self.monitors.iter().find(|m| x>=m.full.left && x<m.full.right && y>=m.full.top && y<m.full.bottom).map(|m| m.handle.0 as isize));
-                self.activity.sample(now, idle, &displays, foreground.or(pointer));
-                if self.activity.user_idle { self.trim_icon_cache(); }
+                let foreground = self
+                    .snapshot
+                    .windows
+                    .iter()
+                    .find(|w| w.hwnd == self.snapshot.foreground)
+                    .map(|w| w.monitor_handle);
+                let pointer = self.cursor_cache.and_then(|(x, y)| {
+                    self.monitors
+                        .iter()
+                        .find(|m| {
+                            x >= m.full.left
+                                && x < m.full.right
+                                && y >= m.full.top
+                                && y < m.full.bottom
+                        })
+                        .map(|m| m.handle.0 as isize)
+                });
+                self.activity
+                    .sample(now, idle, &displays, foreground.or(pointer));
+                if self.activity.user_idle {
+                    self.trim_icon_cache();
+                }
             }
             // Focus/interaction in any DesktopUI panel always wakes navigation.
-            if self.quick_open || self.settings_open && self.settings_visible || self.secondary_panel.is_some() {
+            if self.quick_open
+                || self.settings_open && self.settings_visible
+                || self.secondary_panel.is_some()
+            {
                 self.activity.user_idle = false;
             }
         }
-        let rule = self.snapshot.windows.iter().find(|w| w.hwnd == self.snapshot.foreground)
+        let rule = self
+            .snapshot
+            .windows
+            .iter()
+            .find(|w| w.hwnd == self.snapshot.foreground)
             .and_then(|w| self.settings.app_rule(&w.exe));
         self.app_quiet = rule.is_some_and(|r| r.quiet_dock);
         self.app_no_previews = rule.is_some_and(|r| r.no_previews);
@@ -7069,7 +7327,11 @@ impl eframe::App for DockApp {
                 || self.foreground_at.elapsed()
                     >= Duration::from_millis(if self.settings.low_resource_mode {
                         250
-                    } else if self.quick_open || self.secondary_panel.is_some() || self.settings.intelligent_hide || self.settings.fullscreen_hide {
+                    } else if self.quick_open
+                        || self.secondary_panel.is_some()
+                        || self.settings.intelligent_hide
+                        || self.settings.fullscreen_hide
+                    {
                         100
                     } else {
                         200
@@ -7118,11 +7380,24 @@ impl eframe::App for DockApp {
             }
         }
         if self.settings.gaming_optimization || self.settings.quiet_fullscreen {
-            ctx.request_repaint_after(Duration::from_millis(if self.activity.user_idle { 1000 } else { 250 }));
+            ctx.request_repaint_after(Duration::from_millis(if self.activity.user_idle {
+                1000
+            } else {
+                250
+            }));
         }
         platform::set_resource_mode(
-            self.settings.low_resource_mode || self.settings.performance_profile.constrained() || self.activity.user_idle || self.gaming_active || self.environment.remote || self.environment.memory_constrained || self.presentation || (self.settings.battery_saver_mode && self.power.battery_saver),
-            self.quick_open || self.secondary_panel.is_some() || (self.settings_open && self.settings_visible),
+            self.settings.low_resource_mode
+                || self.settings.performance_profile.constrained()
+                || self.activity.user_idle
+                || self.gaming_active
+                || self.environment.remote
+                || self.environment.memory_constrained
+                || self.presentation
+                || (self.settings.battery_saver_mode && self.power.battery_saver),
+            self.quick_open
+                || self.secondary_panel.is_some()
+                || (self.settings_open && self.settings_visible),
         );
         if resumed {
             self.activity.reset(now);
@@ -7182,18 +7457,27 @@ impl eframe::App for DockApp {
             );
         }
         if (self.quick_open && self.page == Page::Launcher)
-            || self.secondary_panel.as_ref().is_some_and(|p| p.is_launcher()) {
+            || self
+                .secondary_panel
+                .as_ref()
+                .is_some_and(|p| p.is_launcher())
+        {
             if self.file_search.busy && self.file_search_at.elapsed() > Duration::from_secs(12) {
                 let query = self.file_search.query.clone();
                 self.cancel_file_search();
                 self.file_search.query = query;
                 self.file_search.limited = true;
-                self.notify("File search timed out. Try again or use Windows File Explorer.".into());
+                self.notify(
+                    "File search timed out. Try again or use Windows File Explorer.".into(),
+                );
             } else {
                 self.flush_file_search(ctx);
             }
         } else {
-            if self.pending_file_search.is_some() || self.file_search.busy || !self.file_search.query.is_empty() {
+            if self.pending_file_search.is_some()
+                || self.file_search.busy
+                || !self.file_search.query.is_empty()
+            {
                 self.cancel_file_search();
             }
             ctx.memory_mut(|memory| memory.surrender_focus(Id::new("launcher-search")));
@@ -7377,7 +7661,8 @@ impl eframe::App for DockApp {
             ctx.request_repaint_after(Duration::from_millis(75));
         }
         if platform::notifications::take_display_changed()
-            || self.monitors_at.elapsed() > Duration::from_secs(if self.gaming_active { 10 } else { 3 })
+            || self.monitors_at.elapsed()
+                > Duration::from_secs(if self.gaming_active { 10 } else { 3 })
         {
             self.refresh_monitor_selection();
             self.native_widgets = platform::widgets::enabled();
@@ -8002,7 +8287,8 @@ impl eframe::App for DockApp {
         }
         // Quick Settings: dismiss on outside click (inside our window here; other windows via the mouse hook)
         platform::clickaway::set_active(self.quick_open && self.page != Page::Launcher);
-        if self.quick_open && self.page != Page::Launcher && ctx.input(|i| i.pointer.any_pressed()) {
+        if self.quick_open && self.page != Page::Launcher && ctx.input(|i| i.pointer.any_pressed())
+        {
             if let Some(p) = ptr {
                 if !self.quick_rect(&lay).contains(p)
                     && !lay.status.contains(p)
@@ -8276,7 +8562,11 @@ mod system_confirmation_tests {
 
     #[test]
     fn new_desktop_integration_needs_consent_but_restoration_does_not() {
-        let old = Settings { top_bar_enabled: false, avoid_window_overlap: false, ..Settings::default() };
+        let old = Settings {
+            top_bar_enabled: false,
+            avoid_window_overlap: false,
+            ..Settings::default()
+        };
         let mut next = old.clone();
         next.icon_size += 1.0;
         assert!(!desktop_change_needs_confirmation(&old, &next));

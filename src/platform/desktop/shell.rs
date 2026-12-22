@@ -23,9 +23,7 @@ pub(crate) fn set_confirmation_theme(light: bool) {
 }
 
 extern "C" {
-    fn cd_confirm_action(
-        hwnd: HWND, title: *const u16, message: *const u16, light: i32,
-    ) -> i32;
+    fn cd_confirm_action(hwnd: HWND, title: *const u16, message: *const u16, light: i32) -> i32;
 }
 
 /// Deliberate user confirmation for operations that can disrupt unsaved work.

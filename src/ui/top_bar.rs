@@ -1138,7 +1138,13 @@ impl DockApp {
         // Check once for all displays. A focused TopBar-owned search/control
         // flyout is part of the desktop experience, so opening it must not
         // immediately dismiss itself. Other DesktopUI windows are not exempt.
-        if !self.presentation && self.settings.top_bar_enabled && self.settings.top_bar_desktop_only && !self.safe_mode && !self.startup_restore_pending && !self.replacement_pending {
+        if !self.presentation
+            && self.settings.top_bar_enabled
+            && self.settings.top_bar_desktop_only
+            && !self.safe_mode
+            && !self.startup_restore_pending
+            && !self.replacement_pending
+        {
             let panel_title = self
                 .secondary_panel
                 .as_ref()
@@ -1156,7 +1162,12 @@ impl DockApp {
             self.top_bar_desktop_visible = false;
         }
         let mut displays = Vec::new();
-        if !self.presentation && self.settings.top_bar_enabled && !self.safe_mode && !self.startup_restore_pending && !self.replacement_pending {
+        if !self.presentation
+            && self.settings.top_bar_enabled
+            && !self.safe_mode
+            && !self.startup_restore_pending
+            && !self.replacement_pending
+        {
             if let Some(mon) = self.monitors.get(self.settings.monitor).copied() {
                 displays.push(mon);
             }
@@ -1238,9 +1249,18 @@ impl DockApp {
             cd_bar_begin();
         }
         for mon in displays {
-            let primary = self.monitors.get(self.settings.monitor).is_some_and(|m| m.handle == mon.handle);
-            if !primary && self.settings.suspend_inactive_displays && self.activity.dormant(mon.handle.0 as isize)
-                && !self.secondary_panel.as_ref().is_some_and(|p| p.device == mon.identity()) {
+            let primary = self
+                .monitors
+                .get(self.settings.monitor)
+                .is_some_and(|m| m.handle == mon.handle);
+            if !primary
+                && self.settings.suspend_inactive_displays
+                && self.activity.dormant(mon.handle.0 as isize)
+                && !self
+                    .secondary_panel
+                    .as_ref()
+                    .is_some_and(|p| p.device == mon.identity())
+            {
                 continue;
             }
             let desired = self.top_bar_visible(mon);

@@ -62,7 +62,9 @@ pub(super) struct SecondaryPanel {
 }
 
 impl SecondaryPanel {
-    pub(super) fn is_launcher(&self) -> bool { self.page == Page::Launcher }
+    pub(super) fn is_launcher(&self) -> bool {
+        self.page == Page::Launcher
+    }
 }
 
 impl Drop for SecondaryPanel {
@@ -174,8 +176,13 @@ impl DockApp {
             let name = mon.identity();
             // Retire inactive secondary viewports and their preview/blur resources;
             // pointer/foreground activity re-creates them without extra input polls.
-            if self.settings.suspend_inactive_displays && self.activity.dormant(mon.handle.0 as isize)
-                && !self.secondary_panel.as_ref().is_some_and(|p| p.device == name) {
+            if self.settings.suspend_inactive_displays
+                && self.activity.dormant(mon.handle.0 as isize)
+                && !self
+                    .secondary_panel
+                    .as_ref()
+                    .is_some_and(|p| p.device == name)
+            {
                 continue;
             }
             let mut state = self.secondary_docks.remove(&name).unwrap_or_default();
@@ -195,7 +202,11 @@ impl DockApp {
         self.draw_secondary_panel(ctx);
         if !self.secondary_docks.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(
-                if self.gaming_active || self.settings.low_resource_mode || self.settings.performance_profile.constrained() || self.activity.user_idle {
+                if self.gaming_active
+                    || self.settings.low_resource_mode
+                    || self.settings.performance_profile.constrained()
+                    || self.activity.user_idle
+                {
                     350
                 } else {
                     120
@@ -306,7 +317,10 @@ impl DockApp {
         if state.generation != Some(self.dock_model_generation) || state.filter != filter {
             let desired = self.desired(&mut state.order, filter, false, Some(slot as u8 + 2));
             state.icon_check = None;
-            let mut old: std::collections::HashMap<_, _> = std::mem::take(&mut state.items).into_iter().map(|item| (item.key.clone(), item)).collect();
+            let mut old: std::collections::HashMap<_, _> = std::mem::take(&mut state.items)
+                .into_iter()
+                .map(|item| (item.key.clone(), item))
+                .collect();
             state.items = desired
                 .into_iter()
                 .map(|d| {
@@ -1093,7 +1107,10 @@ impl DockApp {
                         [window] => shell::activate_window(window),
                         windows if self.settings.application_overview => {
                             if self.settings.live_previews
-                                && !self.app_no_previews && !self.app_quiet && !self.activity.user_idle && !self.settings.performance_profile.constrained()
+                                && !self.app_no_previews
+                                && !self.app_quiet
+                                && !self.activity.user_idle
+                                && !self.settings.performance_profile.constrained()
                                 && !self.settings.low_resource_mode
                                 && !self.gaming_active
                             {
@@ -1239,7 +1256,10 @@ impl DockApp {
         }
         if !state.hwnd.0.is_null()
             && self.settings.live_previews
-            && !self.app_no_previews && !self.app_quiet && !self.activity.user_idle && !self.settings.performance_profile.constrained()
+            && !self.app_no_previews
+            && !self.app_quiet
+            && !self.activity.user_idle
+            && !self.settings.performance_profile.constrained()
             && !self.settings.low_resource_mode
             && !self.gaming_active
             && self.secondary_panel.is_none()

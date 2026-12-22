@@ -115,10 +115,15 @@ pub fn spawn(bus: Sender<Event>) {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
                 let reset = RESET_DESKTOPS.swap(false, std::sync::atomic::Ordering::AcqRel);
-                if com && (reset || desktops.is_none() || desktops_at.elapsed() >= Duration::from_secs(20)) {
+                if com
+                    && (reset
+                        || desktops.is_none()
+                        || desktops_at.elapsed() >= Duration::from_secs(20))
+                {
                     desktops = unsafe {
                         CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER)
-                    }.ok();
+                    }
+                    .ok();
                     desktops_at = Instant::now();
                 }
                 let snapshot = enumerate(own_pid, desktops.clone());

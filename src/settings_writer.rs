@@ -60,8 +60,14 @@ fn run(shared: &Shared) {
                 continue;
             }
             let now = Instant::now();
-            let spacing = if s.urgent { URGENT_INTERVAL } else { MIN_INTERVAL };
-            let interval = last_attempt.map_or(Duration::ZERO, |at| spacing.saturating_sub(now.saturating_duration_since(at)));
+            let spacing = if s.urgent {
+                URGENT_INTERVAL
+            } else {
+                MIN_INTERVAL
+            };
+            let interval = last_attempt.map_or(Duration::ZERO, |at| {
+                spacing.saturating_sub(now.saturating_duration_since(at))
+            });
             let delay = interval.max(minute.delay(now)).max(hour.delay(now));
             if delay.is_zero() {
                 let _ = minute.take(now);
@@ -73,19 +79,28 @@ fn run(shared: &Shared) {
                 break;
             }
             // A dropped writer never bypasses limits.
-            if s.closed { return; }
+            if s.closed {
+                return;
+            }
             // Newer edits replace the pending one while we wait.
-            s = wake.wait_timeout(s, delay).unwrap_or_else(|e| e.into_inner()).0;
+            s = wake
+                .wait_timeout(s, delay)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
-        let Some((id, settings, announce)) = s.pending.take() else { continue };
+        let Some((id, settings, announce)) = s.pending.take() else {
+            continue;
+        };
         s.urgent = false;
         s.final_flush = false;
         last_attempt = Some(Instant::now());
         drop(s);
 
         // A panic in `save` must not kill the writer and stall every later edit.
-        let result = catch_unwind(AssertUnwindSafe(|| settings.save().map_err(|e| e.to_string())))
-            .unwrap_or_else(|_| Err("Settings save panicked".into()));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            settings.save().map_err(|e| e.to_string())
+        }))
+        .unwrap_or_else(|_| Err("Settings save panicked".into()));
 
         let mut s = lock(mutex);
         let announce = announce || s.report.as_ref().is_some_and(|(a, _)| *a);
@@ -147,9 +162,13 @@ impl Writer {
         wake.notify_all();
         let s = wait_for(wake, s, id);
         if s.completed < id {
-            return Err("Settings save is deferred or still running; the latest edit remains queued".into());
+            return Err(
+                "Settings save is deferred or still running; the latest edit remains queued".into(),
+            );
         }
-        s.last.clone().unwrap_or_else(|| Err("Settings write result is missing".into()))
+        s.last
+            .clone()
+            .unwrap_or_else(|| Err("Settings write result is missing".into()))
     }
 }
 

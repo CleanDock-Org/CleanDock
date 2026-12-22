@@ -105,7 +105,11 @@ fn coalesce(mut cmd: AudioCmd, rx: &mpsc::Receiver<AudioCmd>) -> (AudioCmd, Opti
 static AUDIO_WAKE: std::sync::OnceLock<mpsc::SyncSender<AudioCmd>> = std::sync::OnceLock::new();
 extern "C" fn audio_changed(device: i32) {
     if let Some(tx) = AUDIO_WAKE.get() {
-        let _ = tx.try_send(if device == 0 { AudioCmd::Observed } else { AudioCmd::Refresh });
+        let _ = tx.try_send(if device == 0 {
+            AudioCmd::Observed
+        } else {
+            AudioCmd::Refresh
+        });
     }
 }
 extern "C" {
@@ -157,10 +161,16 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<AudioCmd> {
             if command.is_some() {
                 continue;
             }
-            let delay = if notifications { super::resource_poll(8, 15, 30) } else { super::resource_poll(1, 3, 6) };
+            let delay = if notifications {
+                super::resource_poll(8, 15, 30)
+            } else {
+                super::resource_poll(1, 3, 6)
+            };
             match rx.recv_timeout(delay) {
                 Ok(cmd) => command = Some(cmd),
-                Err(mpsc::RecvTimeoutError::Timeout) => { notifications = !watcher.is_null() && cd_audio_watch_refresh(watcher) != 0; }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    notifications = !watcher.is_null() && cd_audio_watch_refresh(watcher) != 0;
+                }
                 Err(_) => break,
             }
         }

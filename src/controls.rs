@@ -358,13 +358,29 @@ impl Palette {
     }
 
     fn high_contrast(mut self, light: bool) -> Self {
-        self.panel = if light { Color32::WHITE } else { Color32::BLACK };
+        self.panel = if light {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
         self.tile = self.panel;
-        self.text = if light { Color32::BLACK } else { Color32::WHITE };
+        self.text = if light {
+            Color32::BLACK
+        } else {
+            Color32::WHITE
+        };
         self.muted = self.text;
         self.border = self.text;
-        self.accent = if light { Color32::from_rgb(0, 55, 150) } else { Color32::from_rgb(255, 220, 0) };
-        self.on_accent = if light { Color32::WHITE } else { Color32::BLACK };
+        self.accent = if light {
+            Color32::from_rgb(0, 55, 150)
+        } else {
+            Color32::from_rgb(255, 220, 0)
+        };
+        self.on_accent = if light {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
         self
     }
 
@@ -902,11 +918,25 @@ fn glyph(p: &Painter, c: Pos2, icon: Icon, color: Color32) {
             p.add(Shape::line(outline, Stroke::new(0.65_f32, color)));
         }
         Icon::Shield => {
-            p.add(Shape::closed_line(vec![c + vec2(-8.0,-7.0), c + vec2(0.0,-10.0),
-                c + vec2(8.0,-7.0), c + vec2(7.0,2.0), c + vec2(0.0,9.0),
-                c + vec2(-7.0,2.0)], Stroke::new(1.8_f32, color)));
-            p.add(Shape::line(vec![c + vec2(-4.0,0.0), c + vec2(-1.0,3.0),
-                c + vec2(4.0,-3.0)], Stroke::new(1.8_f32, color)));
+            p.add(Shape::closed_line(
+                vec![
+                    c + vec2(-8.0, -7.0),
+                    c + vec2(0.0, -10.0),
+                    c + vec2(8.0, -7.0),
+                    c + vec2(7.0, 2.0),
+                    c + vec2(0.0, 9.0),
+                    c + vec2(-7.0, 2.0),
+                ],
+                Stroke::new(1.8_f32, color),
+            ));
+            p.add(Shape::line(
+                vec![
+                    c + vec2(-4.0, 0.0),
+                    c + vec2(-1.0, 3.0),
+                    c + vec2(4.0, -3.0),
+                ],
+                Stroke::new(1.8_f32, color),
+            ));
         }
         Icon::Gear => {
             p.circle_stroke(c, 6.3, s);
@@ -1167,9 +1197,8 @@ fn tile(ui: &mut Ui, rect: Rect, p: Palette, t: Tile<'_>, out: &mut Vec<Command>
         };
         let hit = Rect::from_min_max(pos2(rect.right() - TILE_DETAIL_W, rect.top()), rect.max);
         let response = ui.interact(hit, Id::new(("control-detail", id)), Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::Button, true, detail_label.clone())
-        });
+        response
+            .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, detail_label.clone()));
         let button = Rect::from_center_size(hit.center(), vec2(23., 27.));
         if response.hovered() {
             ui.painter().rect_filled(button, 7., quick_hover(p));
@@ -2219,12 +2248,11 @@ fn quick_tiles(
             out,
         );
         if ui.input(|i| {
-                i.pointer.secondary_clicked()
-                    && i.pointer
-                        .interact_pos()
-                        .is_some_and(|pos| rect.contains(pos))
-            })
-        {
+            i.pointer.secondary_clicked()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|pos| rect.contains(pos))
+        }) {
             out.push(Command::Uri(settings_uri));
         }
     }
@@ -2593,8 +2621,10 @@ fn tab_artwork(tab: SettingsTab, p: Palette) -> (&'static str, &'static [u8]) {
             }
         }
         SettingsTab::About => {
-            let light = include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Light.ico")).as_slice();
-            let dark = include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")).as_slice();
+            let light =
+                include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Light.ico")).as_slice();
+            let dark =
+                include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")).as_slice();
             if (quick_light(p) && !light.is_empty()) || dark.is_empty() {
                 ("about-artwork-light", light)
             } else {
@@ -2603,23 +2633,41 @@ fn tab_artwork(tab: SettingsTab, p: Palette) -> (&'static str, &'static [u8]) {
         }
         SettingsTab::ControlCenter => {
             if quick_light(p) {
-                ("controlcenter-artwork-light", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsControlCenter-Light.ico")))
+                (
+                    "controlcenter-artwork-light",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsControlCenter-Light.ico")),
+                )
             } else {
-                ("controlcenter-artwork-dark", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsControlCenter-Dark.ico")))
+                (
+                    "controlcenter-artwork-dark",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsControlCenter-Dark.ico")),
+                )
             }
-        },
+        }
         SettingsTab::Privacy => {
             if quick_light(p) {
-                ("privacysafety-artwork-light", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsPrivacySafety-Light.ico")))
+                (
+                    "privacysafety-artwork-light",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsPrivacySafety-Light.ico")),
+                )
             } else {
-                ("privacysafety-artwork-dark", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsPrivacySafety-Dark.ico")))
+                (
+                    "privacysafety-artwork-dark",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsPrivacySafety-Dark.ico")),
+                )
             }
-        },
+        }
         SettingsTab::Issues => {
             if quick_light(p) {
-                ("issues-artwork-light", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsIssues-Light.ico")))
+                (
+                    "issues-artwork-light",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsIssues-Light.ico")),
+                )
             } else {
-                ("issues-artwork-dark", include_bytes!(concat!(env!("OUT_DIR"), "/SettingsIssues-Dark.ico")))
+                (
+                    "issues-artwork-dark",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsIssues-Dark.ico")),
+                )
             }
         }
     }
@@ -2860,11 +2908,17 @@ pub(crate) fn set_release_safety_state(ctx: &Context, state: ReleaseSafetyState)
 }
 
 fn release_safety_state(ctx: &Context) -> ReleaseSafetyState {
-    ctx.data_mut(|d| d.get_temp::<ReleaseSafetyState>(Id::new("release-safety-state")).unwrap_or_default())
+    ctx.data_mut(|d| {
+        d.get_temp::<ReleaseSafetyState>(Id::new("release-safety-state"))
+            .unwrap_or_default()
+    })
 }
 
 pub(crate) fn clear_diagnostic_log() {
-    diagnostics_log().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    diagnostics_log()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 }
 
 pub(crate) fn set_compatibility(ctx: &Context, value: Compatibility) {
@@ -2929,11 +2983,14 @@ fn display_info(ctx: &Context) -> Vec<DisplayInfo> {
 static DIAGNOSTIC_LOGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static STARTED_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 static WORKERS_READY: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
-static STARTUP_STAGES: std::sync::Mutex<Vec<(&'static str, std::time::Duration)>> = std::sync::Mutex::new(Vec::new());
+static STARTUP_STAGES: std::sync::Mutex<Vec<(&'static str, std::time::Duration)>> =
+    std::sync::Mutex::new(Vec::new());
 pub(crate) fn record_startup_stage(name: &'static str) {
     if let Some(start) = STARTED_AT.get() {
         let mut stages = STARTUP_STAGES.lock().unwrap_or_else(|e| e.into_inner());
-        if stages.len() < 12 { stages.push((name, start.elapsed())); }
+        if stages.len() < 12 {
+            stages.push((name, start.elapsed()));
+        }
     }
 }
 static FIRST_FRAME: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
@@ -3085,7 +3142,11 @@ fn startup_summary() -> String {
     let stages = STARTUP_STAGES.lock().unwrap_or_else(|e| e.into_inner());
     let mut previous = std::time::Duration::ZERO;
     for (name, elapsed) in stages.iter() {
-        report.push_str(&format!("\n{name}: {:.0} ms (stage {:.0} ms)", elapsed.as_secs_f64()*1000.0, elapsed.saturating_sub(previous).as_secs_f64()*1000.0));
+        report.push_str(&format!(
+            "\n{name}: {:.0} ms (stage {:.0} ms)",
+            elapsed.as_secs_f64() * 1000.0,
+            elapsed.saturating_sub(previous).as_secs_f64() * 1000.0
+        ));
         previous = *elapsed;
     }
     report
@@ -3144,7 +3205,9 @@ pub(crate) fn record_diagnostic(message: &str) {
         return;
     };
     let mut log = diagnostics_log().lock().unwrap_or_else(|e| e.into_inner());
-    if log.back().is_some_and(|last| last == category) { return; }
+    if log.back().is_some_and(|last| last == category) {
+        return;
+    }
     if log.len() >= 20 {
         log.pop_front();
     }
@@ -3490,7 +3553,11 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
             if ui.button("Open Privacy & Safety").clicked() {
                 open_settings_link(ui.ctx(), SettingsTab::Privacy, ());
             }
-            msg(ui, p, "Legal information and data controls are available in Privacy & Safety.");
+            msg(
+                ui,
+                p,
+                "Legal information and data controls are available in Privacy & Safety.",
+            );
             ui.label("Independent project. Not affiliated with Apple or Microsoft.");
         }),
         _ => {}
@@ -3782,8 +3849,11 @@ fn settings_choice<T: Copy + PartialEq>(
 }
 
 fn settings_motion_enabled(settings: &Settings) -> bool {
-    settings.animations && !settings.reduced_motion && !settings.low_resource_mode
-        && !(settings.follow_windows_motion && crate::platform::process_metrics::system_reduced_motion())
+    settings.animations
+        && !settings.reduced_motion
+        && !settings.low_resource_mode
+        && !(settings.follow_windows_motion
+            && crate::platform::process_metrics::system_reduced_motion())
 }
 
 fn settings_activated(ui: &Ui, response: &Response) -> bool {
@@ -4064,7 +4134,9 @@ pub(crate) fn settings_window(
 ) {
     let modern = !settings.classic_settings_ui;
     let mut p = Palette::for_settings(light, modern);
-    if settings.high_contrast_settings { p = p.high_contrast(light); }
+    if settings.high_contrast_settings {
+        p = p.high_contrast(light);
+    }
     if let Some(destination) = take_settings_link(ctx) {
         *tab = destination;
     }
@@ -4077,7 +4149,9 @@ pub(crate) fn settings_window(
         )
     });
     let mut next = settings.clone();
-    let sidebar = if settings.high_contrast_settings { p.panel } else if modern {
+    let sidebar = if settings.high_contrast_settings {
+        p.panel
+    } else if modern {
         if light {
             Color32::from_rgb(237, 239, 242)
         } else {
@@ -4413,12 +4487,19 @@ pub(crate) fn settings_window(
                 settings_card(ui, p, "Keep this desktop layout?", |ui| {
                     ui.label(format!("Automatically reverts in {seconds} seconds."));
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("Keep changes").clicked() { out.push(Command::KeepDesktopPreview); }
-                        if ui.button("Revert now").clicked() { out.push(Command::RevertDesktopPreview); }
-                        if ui.button("Restore Windows desktop").clicked() { out.push(Command::Restore); }
+                        if ui.button("Keep changes").clicked() {
+                            out.push(Command::KeepDesktopPreview);
+                        }
+                        if ui.button("Revert now").clicked() {
+                            out.push(Command::RevertDesktopPreview);
+                        }
+                        if ui.button("Restore Windows desktop").clicked() {
+                            out.push(Command::Restore);
+                        }
                     });
                 });
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(250));
             }
             safety_settings::search(ui, p, tab);
             ScrollArea::vertical()
@@ -4426,7 +4507,9 @@ pub(crate) fn settings_window(
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
-                    if release_safety_state(ui.ctx()).preview_seconds.is_some() { ui.disable(); }
+                    if release_safety_state(ui.ctx()).preview_seconds.is_some() {
+                        ui.disable();
+                    }
                     if modern {
                         ui.set_opacity(0.65 + 0.35 * progress);
                     } else {
@@ -4461,7 +4544,9 @@ pub fn preferences(
     out: &mut Vec<Command>,
 ) {
     let mut p = Palette::for_settings(light, !settings.classic_settings_ui);
-    if settings.high_contrast_settings { p = p.high_contrast(light); }
+    if settings.high_contrast_settings {
+        p = p.high_contrast(light);
+    }
     p.paint_shell(ui.painter(), rect);
     let mut next = settings.clone();
     let mut child = ui.new_child(
@@ -4537,8 +4622,8 @@ pub fn preferences(
                 SettingsTab::Appearance => appearance_tab(ui, p, &mut next, monitors, out),
                 SettingsTab::Updates => updates_ui(ui, p, &mut next, update, out),
                 SettingsTab::ControlCenter => control_center_settings(ui, p, &mut next),
-                        SettingsTab::Privacy => safety_settings::show(ui, p, &mut next, out),
-                        SettingsTab::Issues => safety_settings::issues(ui, p),
+                SettingsTab::Privacy => safety_settings::show(ui, p, &mut next, out),
+                SettingsTab::Issues => safety_settings::issues(ui, p),
             }
         });
     child.ctx().data_mut(|d| d.insert_temp(tab_id, tab));
@@ -5355,12 +5440,12 @@ fn settings_app_artwork(light: bool) -> (&'static str, &'static [u8]) {
     if light {
         (
             "settings-artwork-light",
-           include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI-SettingsIcon-Dark.ico")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI-SettingsIcon-Dark.ico")),
         )
     } else {
         (
             "settings-artwork-dark",
-        include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI-White.ico")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI-White.ico")),
         )
     }
 }
@@ -5570,18 +5655,35 @@ pub(crate) struct LauncherRankCache {
     matches: Vec<LauncherEntry>,
 }
 impl LauncherRankCache {
-    fn valid(&self, apps: &[LauncherEntry], query: &str, settings: &Settings, input: &PanelInput) -> bool {
-        self.revision == input.catalogue_revision && self.source == apps.as_ptr() as usize
-            && self.len == apps.len() && self.query == query && self.kind == input.search_kind
-            && self.rules == settings.app_rules && self.recent == settings.recent_apps
-            && self.frequent == input.frequent && self.recent_first == settings.launcher_recent_first
-            && self.frequent_first == settings.show_frequent_apps && self.grouped == settings.launcher_group_sources
+    fn valid(
+        &self,
+        apps: &[LauncherEntry],
+        query: &str,
+        settings: &Settings,
+        input: &PanelInput,
+    ) -> bool {
+        self.revision == input.catalogue_revision
+            && self.source == apps.as_ptr() as usize
+            && self.len == apps.len()
+            && self.query == query
+            && self.kind == input.search_kind
+            && self.rules == settings.app_rules
+            && self.recent == settings.recent_apps
+            && self.frequent == input.frequent
+            && self.recent_first == settings.launcher_recent_first
+            && self.frequent_first == settings.show_frequent_apps
+            && self.grouped == settings.launcher_group_sources
     }
 }
 
 // A fixed-height virtual list inside the existing outer scroll area. Spacer
 // rows preserve scroll extent without constructing thousands of widgets.
-fn virtual_launcher_rows(ui: &mut Ui, count: usize, row_h: f32, mut render: impl FnMut(&mut Ui, usize)) {
+fn virtual_launcher_rows(
+    ui: &mut Ui,
+    count: usize,
+    row_h: f32,
+    mut render: impl FnMut(&mut Ui, usize),
+) {
     let spacing = ui.spacing().item_spacing.y;
     let step = (row_h + spacing).max(1.0);
     let top = ui.cursor().top();
@@ -5592,11 +5694,16 @@ fn virtual_launcher_rows(ui: &mut Ui, count: usize, row_h: f32, mut render: impl
     let end = end.max(first).min(count);
     let skip = |ui: &mut Ui, n: usize| {
         if n > 0 {
-            ui.allocate_space(vec2(ui.available_width().max(1.0), (n as f32 * step - spacing).max(0.0)));
+            ui.allocate_space(vec2(
+                ui.available_width().max(1.0),
+                (n as f32 * step - spacing).max(0.0),
+            ));
         }
     };
     skip(ui, first);
-    for index in first..end { render(ui, index); }
+    for index in first..end {
+        render(ui, index);
+    }
     skip(ui, count - end);
 }
 
@@ -5892,25 +5999,51 @@ fn launcher_apps_section(
         .iter()
         .map(|pin| key_of(&pin.path))
         .collect();
-    let eligible: Vec<_> = v.matching.iter().copied().filter(|e| {
-        !query_empty || !pinned_keys.contains(&key_of(&e.target))
-    }).collect();
+    let eligible: Vec<_> = v
+        .matching
+        .iter()
+        .copied()
+        .filter(|e| !query_empty || !pinned_keys.contains(&key_of(&e.target)))
+        .collect();
     let mut draw_group = |ui: &mut Ui, group: &[&LauncherEntry]| {
         virtual_launcher_rows(ui, group.len(), 42.0, |ui, index| {
             let e = group[index];
             let pinned = pinned_keys.contains(&key_of(&e.target));
-            launcher_row(ui, p, &Entry {
-                name: &e.name,
-                detail: if pinned { "Pinned" } else { "Application" },
-                target: &e.target, args: &e.args, kind: EntryKind::App { pinned },
-            }, icons, settings.icon_shape, out);
+            launcher_row(
+                ui,
+                p,
+                &Entry {
+                    name: &e.name,
+                    detail: if pinned { "Pinned" } else { "Application" },
+                    target: &e.target,
+                    args: &e.args,
+                    kind: EntryKind::App { pinned },
+                },
+                icons,
+                settings.icon_shape,
+                out,
+            );
         });
     };
     if query_empty && settings.launcher_group_sources {
         for class in 0..3 {
-            let group: Vec<_> = eligible.iter().copied().filter(|entry| app_source_class(&entry.target) == class).collect();
-            if group.is_empty() { continue; }
-            launcher_heading(ui, p, match class { 0 => "Desktop apps", 1 => "Packaged apps", _ => "Other shortcuts" });
+            let group: Vec<_> = eligible
+                .iter()
+                .copied()
+                .filter(|entry| app_source_class(&entry.target) == class)
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            launcher_heading(
+                ui,
+                p,
+                match class {
+                    0 => "Desktop apps",
+                    1 => "Packaged apps",
+                    _ => "Other shortcuts",
+                },
+            );
             draw_group(ui, &group);
         }
     } else {
@@ -5940,7 +6073,9 @@ fn launcher_files_section(
     } else if files.files.is_empty() {
         msg(ui, p, "No matching files in personal folders.");
     } else {
-        if files.busy { scan_status(ui, p, true, None, "More matches may appear…"); }
+        if files.busy {
+            scan_status(ui, p, true, None, "More matches may appear…");
+        }
         virtual_launcher_rows(ui, files.files.len(), 42.0, |ui, index| {
             let file = &files.files[index];
             let parent = file
@@ -6034,86 +6169,114 @@ fn legacy_launcher(
     launcher_filters(&mut content, p, &mut input.search_kind);
     if !settings.personal_file_search && input.search_kind == SearchKind::Files {
         input.search_kind = SearchKind::Apps;
-        msg(&mut content, p, "Personal file search is disabled in Privacy & Safety.");
+        msg(
+            &mut content,
+            p,
+            "Personal file search is disabled in Privacy & Safety.",
+        );
     }
     // Filename indexing is explicit: do not scan personal folders for app
     // lookups, single letters, or while typing into the ordinary launcher.
     if response.changed() || before != input.search_kind {
         if settings.personal_file_search && input.search_kind.indexes_files(&query) {
-            out.push(Command::SearchFiles { query: query.clone(), refresh: false });
+            out.push(Command::SearchFiles {
+                query: query.clone(),
+                refresh: false,
+            });
         } else if before == SearchKind::Files {
-            out.push(Command::SearchFiles { query: String::new(), refresh: false });
+            out.push(Command::SearchFiles {
+                query: String::new(),
+                refresh: false,
+            });
         }
     }
 
-    if !input.rank_cache.as_ref().is_some_and(|cache| cache.valid(apps, &query, settings, input)) {
-    let mut matching = if input.search_kind == SearchKind::Files { Vec::new() } else { rank_apps(apps, &query) };
-    if input.search_kind != SearchKind::Files && !query.is_empty() {
-        // Aliases are explicit user-provided labels, never commands or paths.
-        let aliases: HashMap<_, _> = settings
-            .app_rules
-            .iter()
-            .filter(|r| !r.launch_alias.is_empty())
-            .map(|r| (key_of(&r.app), r.launch_alias.as_str()))
-            .collect();
-        if !aliases.is_empty() {
-            for app in apps {
-                if aliases
-                    .get(&key_of(&app.target))
-                    .is_some_and(|alias| crate::search_ranking::app_rank(alias, &query).is_some())
-                    && !matching.contains(&app)
-                {
-                    matching.push(app);
+    if !input
+        .rank_cache
+        .as_ref()
+        .is_some_and(|cache| cache.valid(apps, &query, settings, input))
+    {
+        let mut matching = if input.search_kind == SearchKind::Files {
+            Vec::new()
+        } else {
+            rank_apps(apps, &query)
+        };
+        if input.search_kind != SearchKind::Files && !query.is_empty() {
+            // Aliases are explicit user-provided labels, never commands or paths.
+            let aliases: HashMap<_, _> = settings
+                .app_rules
+                .iter()
+                .filter(|r| !r.launch_alias.is_empty())
+                .map(|r| (key_of(&r.app), r.launch_alias.as_str()))
+                .collect();
+            if !aliases.is_empty() {
+                for app in apps {
+                    if aliases.get(&key_of(&app.target)).is_some_and(|alias| {
+                        crate::search_ranking::app_rank(alias, &query).is_some()
+                    }) && !matching.contains(&app)
+                    {
+                        matching.push(app);
+                    }
                 }
             }
         }
-    }
-    let excluded: std::collections::HashSet<_> = settings
-        .app_rules
-        .iter()
-        .filter(|r| r.hide_from_launcher)
-        .map(|r| key_of(&r.app))
-        .collect();
-    if !excluded.is_empty() {
-        matching.retain(|entry| !excluded.contains(&key_of(&entry.target)));
-    }
-    if settings.launcher_recent_first && query.is_empty() {
-        let recent: HashMap<_, _> = settings
-            .recent_apps
+        let excluded: std::collections::HashSet<_> = settings
+            .app_rules
             .iter()
-            .enumerate()
-            .map(|(i, p)| (key_of(&p.path), i))
+            .filter(|r| r.hide_from_launcher)
+            .map(|r| key_of(&r.app))
             .collect();
-        matching.sort_by_key(|app| {
-            recent
-                .get(&key_of(&app.target))
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
-    } else if settings.show_frequent_apps && query.is_empty() {
-        matching.sort_by_key(|app| {
-            std::cmp::Reverse(
-                input
-                    .frequent
+        if !excluded.is_empty() {
+            matching.retain(|entry| !excluded.contains(&key_of(&entry.target)));
+        }
+        if settings.launcher_recent_first && query.is_empty() {
+            let recent: HashMap<_, _> = settings
+                .recent_apps
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (key_of(&p.path), i))
+                .collect();
+            matching.sort_by_key(|app| {
+                recent
                     .get(&key_of(&app.target))
                     .copied()
-                    .unwrap_or(0),
-            )
+                    .unwrap_or(usize::MAX)
+            });
+        } else if settings.show_frequent_apps && query.is_empty() {
+            matching.sort_by_key(|app| {
+                std::cmp::Reverse(
+                    input
+                        .frequent
+                        .get(&key_of(&app.target))
+                        .copied()
+                        .unwrap_or(0),
+                )
+            });
+        }
+
+        if settings.launcher_group_sources && query.is_empty() {
+            matching.sort_by_cached_key(|app| app_source_class(&app.target));
+        }
+        input.rank_cache = Some(LauncherRankCache {
+            revision: input.catalogue_revision,
+            source: apps.as_ptr() as usize,
+            len: apps.len(),
+            query: query.clone(),
+            kind: input.search_kind,
+            rules: settings.app_rules.clone(),
+            recent: settings.recent_apps.clone(),
+            frequent: input.frequent.clone(),
+            recent_first: settings.launcher_recent_first,
+            frequent_first: settings.show_frequent_apps,
+            grouped: settings.launcher_group_sources,
+            matches: matching.into_iter().cloned().collect(),
         });
     }
-
-    if settings.launcher_group_sources && query.is_empty() {
-        matching.sort_by_cached_key(|app| app_source_class(&app.target));
-    }
-    input.rank_cache = Some(LauncherRankCache {
-        revision: input.catalogue_revision, source: apps.as_ptr() as usize, len: apps.len(),
-        query: query.clone(), kind: input.search_kind, rules: settings.app_rules.clone(),
-        recent: settings.recent_apps.clone(), frequent: input.frequent.clone(),
-        recent_first: settings.launcher_recent_first, frequent_first: settings.show_frequent_apps,
-        grouped: settings.launcher_group_sources, matches: matching.into_iter().cloned().collect(),
-    });
-    }
-    let matching: Vec<_> = input.rank_cache.as_ref().map(|cache| cache.matches.iter().collect()).unwrap_or_default();
+    let matching: Vec<_> = input
+        .rank_cache
+        .as_ref()
+        .map(|cache| cache.matches.iter().collect())
+        .unwrap_or_default();
     let view = LauncherView {
         query: &query,
         kind: input.search_kind,
@@ -7099,7 +7262,9 @@ mod tests {
         click(refresh, &mut frame);
         assert!(!input.power_menu_open);
         assert!(
-            commands.iter().all(|cmd| matches!(cmd, Command::RequestIcon(_))),
+            commands
+                .iter()
+                .all(|cmd| matches!(cmd, Command::RequestIcon(_))),
             "unexpected commands: {commands:?}"
         );
     }
@@ -7565,9 +7730,10 @@ mod tests {
         let ctx = Context::default();
         let mut commands = vec![];
         simulate_quick(&ctx, vec![], &mut commands, false);
-        click(lay.tile_rect(0, 1).right_center() - vec2(TILE_DETAIL_W / 2.0, 0.0), |events| {
-            simulate_quick(&ctx, events, &mut commands, false)
-        });
+        click(
+            lay.tile_rect(0, 1).right_center() - vec2(TILE_DETAIL_W / 2.0, 0.0),
+            |events| simulate_quick(&ctx, events, &mut commands, false),
+        );
         assert!(matches!(commands.as_slice(), [Command::Uri(value)] if *value == uri::AIRPLANE));
     }
 
@@ -9394,7 +9560,6 @@ fn diagnostic_categories_do_not_include_raw_paths_or_secrets() {
     assert!(!category.contains("Example"));
     assert_eq!(diagnostic_category("Successfully saved"), None);
 }
-
 
 #[cfg(test)]
 #[test]

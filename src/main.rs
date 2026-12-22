@@ -7,16 +7,15 @@ mod bus;
 mod controls;
 mod dock_features;
 mod geometry;
+mod performance;
 mod platform;
 #[path = "platform/system/protected_storage.rs"]
 mod protected_storage;
 mod search_ranking;
 mod settings;
-mod performance;
-mod settings_writer;
-mod write_budget;
 #[path = "ui/settings_catalog.rs"]
 mod settings_catalog;
+mod settings_writer;
 mod shortcuts;
 mod startup_health;
 mod taskbar_visibility_state;
@@ -26,6 +25,7 @@ mod update_state;
 #[path = "../Updates/updater.rs"]
 mod updater;
 mod win_key_state;
+mod write_budget;
 
 use bus::{Bus, Event};
 use eframe::egui;
@@ -68,12 +68,16 @@ fn validate_install_directory(path: &std::path::Path) -> anyhow::Result<()> {
         .join("Programs")
         .join("DesktopUI");
     let legacy_default = default.with_file_name("CleanDock");
-    let legacy_dir = path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("CleanDock"));
+    let legacy_dir = path
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("CleanDock"));
     let is_default = crate::types::key_of(path) == crate::types::key_of(&default)
         || crate::types::key_of(path) == crate::types::key_of(&legacy_default);
     anyhow::ensure!(
-        legacy_dir || path.file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("DesktopUI")),
+        legacy_dir
+            || path
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("DesktopUI")),
         "Install only into a dedicated folder named DesktopUI."
     );
     let relative = path.strip_prefix(&home).ok();
@@ -103,7 +107,10 @@ fn validate_install_directory(path: &std::path::Path) -> anyhow::Result<()> {
             }
         }
     }
-    anyhow::ensure!(!legacy_dir || existing_install, "Use the DesktopUI folder for new installations.");
+    anyhow::ensure!(
+        !legacy_dir || existing_install,
+        "Use the DesktopUI folder for new installations."
+    );
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
@@ -125,7 +132,10 @@ fn validate_install_directory(path: &std::path::Path) -> anyhow::Result<()> {
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--read-only-shell-worker") {
-        let pid = args.get(2).and_then(|value| value.parse::<u32>().ok()).ok_or_else(|| anyhow::anyhow!("Invalid worker parent"))?;
+        let pid = args
+            .get(2)
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or_else(|| anyhow::anyhow!("Invalid worker parent"))?;
         return platform::shell_worker::serve(pid);
     }
     controls::start_measurement();
@@ -203,13 +213,12 @@ fn main() -> anyhow::Result<()> {
     let logon_start = has_flag("--startup");
     // Explorer can publish its taskbar HWND before finishing initialization.
     // Attempt recovery once if possible; the dock retries after Explorer is ready.
-    let recovery = if platform::taskbar::recovery_pending()
-        && platform::taskbar::shell_handle().is_some()
-    {
-        platform::taskbar::recover()
-    } else {
-        Ok(())
-    };
+    let recovery =
+        if platform::taskbar::recovery_pending() && platform::taskbar::shell_handle().is_some() {
+            platform::taskbar::recover()
+        } else {
+            Ok(())
+        };
     if let Err(e) = &recovery {
         tracing::warn!("Taskbar recovery incomplete: {e}");
     }
@@ -300,7 +309,10 @@ fn main() -> anyhow::Result<()> {
         let _ = tx.send(Event::Notice(message));
     }
     if safe_mode {
-        let _ = tx.send(Event::Notice("Preferences protected for this session. See Privacy & Safety for recovery options.".into()));
+        let _ = tx.send(Event::Notice(
+            "Preferences protected for this session. See Privacy & Safety for recovery options."
+                .into(),
+        ));
     }
     // Validate embedded artwork off the rendering thread. Missing art uses the
     // existing local fallback rather than breaking the dock or downloading icons.

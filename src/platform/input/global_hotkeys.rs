@@ -66,7 +66,10 @@ impl Registration {
                 )
                 .as_bool()
             };
-            STATUS.fetch_or((if ok { 1 } else { 2 }) << (i * 2), std::sync::atomic::Ordering::Release);
+            STATUS.fetch_or(
+                (if ok { 1 } else { 2 }) << (i * 2),
+                std::sync::atomic::Ordering::Release,
+            );
             if ok {
                 self.active[i] = Some(binding);
             } else {

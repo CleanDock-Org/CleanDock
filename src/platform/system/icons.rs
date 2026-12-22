@@ -27,8 +27,12 @@ const CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const CACHE_LIMIT: usize = 240;
 static CLEAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static DISK_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(crate) fn request_clear() { CLEAR.store(true, std::sync::atomic::Ordering::Release); }
-pub(crate) fn disk_bytes() -> u64 { DISK_BYTES.load(std::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn request_clear() {
+    CLEAR.store(true, std::sync::atomic::Ordering::Release);
+}
+pub(crate) fn disk_bytes() -> u64 {
+    DISK_BYTES.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 fn fingerprint(path: &Path) -> Option<[u8; 32]> {
     use sha2::{Digest, Sha256};
@@ -36,7 +40,11 @@ fn fingerprint(path: &Path) -> Option<[u8; 32]> {
     use std::path::{Component, Prefix};
     if !path.is_absolute()
         || !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
-        || !path.extension().is_some_and(|e| ["exe", "ico", "png"].iter().any(|ext| e.eq_ignore_ascii_case(ext)))
+        || !path.extension().is_some_and(|e| {
+            ["exe", "ico", "png"]
+                .iter()
+                .any(|ext| e.eq_ignore_ascii_case(ext))
+        })
     {
         return None;
     }
@@ -81,8 +89,10 @@ fn decode_icon(stamp: &[u8; 32], data: &[u8]) -> Option<(usize, usize, Vec<u8>)>
     let w = u16::from_le_bytes(data[32..34].try_into().ok()?) as usize;
     let h = u16::from_le_bytes(data[34..36].try_into().ok()?) as usize;
     let rgba = &data[CACHE_HEADER..];
-    if !(1..=128).contains(&w) || !(1..=128).contains(&h)
-        || rgba.len() != w * h * 4 || Sha256::digest(rgba)[..] != data[36..68]
+    if !(1..=128).contains(&w)
+        || !(1..=128).contains(&h)
+        || rgba.len() != w * h * 4
+        || Sha256::digest(rgba)[..] != data[36..68]
     {
         return None;
     }
@@ -91,17 +101,23 @@ fn decode_icon(stamp: &[u8; 32], data: &[u8]) -> Option<(usize, usize, Vec<u8>)>
 
 /// Only remove files matching the cache's own naming convention; protected
 /// storage rejects reparse points and hard links. Never sweep user data.
-fn clean_cache(dir: &Path) -> std::io::Result<()> { maintain_cache(dir, false) }
+fn clean_cache(dir: &Path) -> std::io::Result<()> {
+    maintain_cache(dir, false)
+}
 fn maintain_cache(dir: &Path, clear: bool) -> std::io::Result<()> {
     let _guard = crate::protected_storage::directory(dir, true)?;
     let mut keep = Vec::new();
     for (index, entry) in std::fs::read_dir(dir)?.enumerate() {
         if index >= 4096 {
-            return Err(std::io::Error::other("Icon cache exceeds maintenance limit"));
+            return Err(std::io::Error::other(
+                "Icon cache exceeds maintenance limit",
+            ));
         }
         let entry = entry?;
         let name = entry.file_name();
-        let Some(name) = name.to_str().and_then(|n| n.strip_suffix(".cdicon")) else { continue };
+        let Some(name) = name.to_str().and_then(|n| n.strip_suffix(".cdicon")) else {
+            continue;
+        };
         if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
             continue;
         }
@@ -110,7 +126,8 @@ fn maintain_cache(dir: &Path, clear: bool) -> std::io::Result<()> {
             continue;
         }
         let modified = meta.modified()?;
-        if clear || meta.len() > (CACHE_HEADER + CACHE_BYTES) as u64
+        if clear
+            || meta.len() > (CACHE_HEADER + CACHE_BYTES) as u64
             || modified.elapsed().map_or(true, |age| age >= CACHE_TTL)
         {
             crate::protected_storage::remove_file(&entry.path())?;
@@ -130,7 +147,13 @@ fn maintain_cache(dir: &Path, clear: bool) -> std::io::Result<()> {
 
 fn load_cached(dir: &Path, key: &str, stamp: &[u8; 32]) -> Option<(usize, usize, Vec<u8>)> {
     let path = dir.join(cache_name(key));
-    let age = path.symlink_metadata().ok()?.modified().ok()?.elapsed().ok()?;
+    let age = path
+        .symlink_metadata()
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()?;
     if age >= CACHE_TTL {
         return None;
     }
@@ -150,12 +173,15 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<PathBuf> {
         let mut writes = 0usize;
         let mut disk_budget = crate::write_budget::Window::new(16, Duration::from_secs(300));
         let mut maintenance_at = Instant::now();
-        let mut cache: VecDeque<(String, Option<[u8; 32]>, Instant, [usize; 2], Arc<Vec<u8>>)> = VecDeque::new();
+        let mut cache: VecDeque<(String, Option<[u8; 32]>, Instant, [usize; 2], Arc<Vec<u8>>)> =
+            VecDeque::new();
         loop {
             let clear_cache = |cache: &mut VecDeque<_>| {
                 if CLEAR.swap(false, std::sync::atomic::Ordering::AcqRel) {
                     cache.clear();
-                    if let Some(dir) = dirs::cache_dir().map(|dir| dir.join("DesktopUI").join("icons-v1")) {
+                    if let Some(dir) =
+                        dirs::cache_dir().map(|dir| dir.join("DesktopUI").join("icons-v1"))
+                    {
                         if let Err(error) = maintain_cache(&dir, true) {
                             tracing::warn!("Icon cache cleanup incomplete: {:?}", error.kind());
                         }
@@ -181,32 +207,58 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<PathBuf> {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             };
             clear_cache(&mut cache);
-            let limit = if crate::platform::constrained_resources() { 24 } else { 64 };
-            while cache.len() > limit { cache.pop_front(); }
+            let limit = if crate::platform::constrained_resources() {
+                24
+            } else {
+                64
+            };
+            while cache.len() > limit {
+                cache.pop_front();
+            }
             let key = crate::types::key_of(&p);
             let stamp = fingerprint(&p);
-            cache.retain(|(k, st, at, _, _)| at.elapsed() < Duration::from_secs(300)
-                && (k != &key || st == &stamp));
+            cache.retain(|(k, st, at, _, _)| {
+                at.elapsed() < Duration::from_secs(300) && (k != &key || st == &stamp)
+            });
             if let Some(index) = cache.iter().position(|(k, _, _, _, _)| k == &key) {
                 if let Some(entry) = cache.remove(index) {
-                    let _ = bus.send(Event::Icon { key, size: entry.3, rgba: entry.4.clone() });
+                    let _ = bus.send(Event::Icon {
+                        key,
+                        size: entry.3,
+                        rgba: entry.4.clone(),
+                    });
                     cache.push_back(entry);
                     continue;
                 }
             }
-            let cached = disk.as_ref().zip(stamp.as_ref())
+            let cached = disk
+                .as_ref()
+                .zip(stamp.as_ref())
                 .and_then(|(dir, stamp)| load_cached(dir, &key, stamp));
             let hit = cached.is_some();
             if let Some((w, h, rgba)) = cached.or_else(|| {
-                match worker.request(super::shell_worker::Request::Icon(p.clone()), Duration::from_secs(4)) {
-                    Some(super::shell_worker::Reply::Icon(icon)) => icon.filter(|(w,h,rgba)| (1..=128).contains(w) && (1..=128).contains(h) && rgba.len() == (*w) * (*h) * 4),
+                match worker.request(
+                    super::shell_worker::Request::Icon(p.clone()),
+                    Duration::from_secs(4),
+                ) {
+                    Some(super::shell_worker::Reply::Icon(icon)) => icon.filter(|(w, h, rgba)| {
+                        (1..=128).contains(w)
+                            && (1..=128).contains(h)
+                            && rgba.len() == (*w) * (*h) * 4
+                    }),
                     _ => None,
                 }
             }) {
                 let rgba = Arc::new(rgba);
                 if rgba.len() <= CACHE_BYTES {
-                    let limit = if crate::platform::constrained_resources() { 24 } else { 64 };
-                    while cache.len() >= limit { cache.pop_front(); }
+                    let limit = if crate::platform::constrained_resources() {
+                        24
+                    } else {
+                        64
+                    };
+                    while cache.len() >= limit {
+                        cache.pop_front();
+                    }
                     cache.push_back((key.clone(), stamp, Instant::now(), [w, h], rgba.clone()));
                 }
                 // Deliver first; durable cache writes must not delay the
@@ -217,9 +269,16 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<PathBuf> {
                     rgba: rgba.clone(),
                 });
                 // Do not cache an extraction if the source changed during it.
-                if !hit && stamp.is_some() && disk.is_some() && disk_budget.delay(Instant::now()).is_zero() && fingerprint(&p) == stamp {
+                if !hit
+                    && stamp.is_some()
+                    && disk.is_some()
+                    && disk_budget.delay(Instant::now()).is_zero()
+                    && fingerprint(&p) == stamp
+                {
                     if let Some((dir, stamp)) = disk.as_ref().zip(stamp.as_ref()) {
-                        if let Some(data) = encode_icon(stamp, [w, h], &rgba).filter(|_| disk_budget.take(Instant::now())) {
+                        if let Some(data) = encode_icon(stamp, [w, h], &rgba)
+                            .filter(|_| disk_budget.take(Instant::now()))
+                        {
                             if let Err(e) = crate::protected_storage::write_atomic(
                                 &dir.join(cache_name(&key)),
                                 &data,
@@ -231,7 +290,11 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<PathBuf> {
                     }
                 }
             } else {
-                let _ = bus.send(Event::Icon { key, size: [0, 0], rgba: Arc::new(Vec::new()) });
+                let _ = bus.send(Event::Icon {
+                    key,
+                    size: [0, 0],
+                    rgba: Arc::new(Vec::new()),
+                });
             }
             if writes >= 16 || maintenance_at.elapsed() >= Duration::from_secs(600) {
                 if disk.as_ref().is_some_and(|dir| clean_cache(dir).is_err()) {
@@ -439,7 +502,11 @@ unsafe fn load_image(item: &IShellItemImageFactory, px: i32) -> Option<(usize, u
         let reduced = image::DynamicImage::ImageRgba8(image)
             .thumbnail(px as u32, px as u32)
             .into_rgba8();
-        return Some((reduced.width() as usize, reduced.height() as usize, reduced.into_raw()));
+        return Some((
+            reduced.width() as usize,
+            reduced.height() as usize,
+            reduced.into_raw(),
+        ));
     }
     Some((bw as usize, bh as usize, buf))
 }

@@ -121,7 +121,12 @@ const TABS: &[TabDefinition; 7] = &[
         description: "Learn more about DesktopUI.",
         id: "about-subpage",
     },
-    TabDefinition { tab: SettingsTab::Privacy, label: "Privacy & Safety", description: "Permissions, recovery, backups and diagnostics.", id: "privacy-safety" },
+    TabDefinition {
+        tab: SettingsTab::Privacy,
+        label: "Privacy & Safety",
+        description: "Permissions, recovery, backups and diagnostics.",
+        id: "privacy-safety",
+    },
     TabDefinition {
         tab: SettingsTab::Issues,
         label: "Issues",

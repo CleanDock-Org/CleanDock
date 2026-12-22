@@ -111,8 +111,15 @@ pub fn ensure_topmost(hwnd: HWND) {
 
 pub fn lower_launcher(hwnd: HWND) {
     unsafe {
-        let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -541,17 +548,26 @@ impl AcrylicBackdrop {
                     DWMWA_USE_IMMERSIVE_DARK_MODE,
                     (&dark as *const BOOL).cast(),
                     std::mem::size_of::<BOOL>() as u32,
-                ).is_ok()
+                )
+                .is_ok()
             };
-            if accepted { self.configured_light = Some(light); } else { self.configured_light = None; }
+            if accepted {
+                self.configured_light = Some(light);
+            } else {
+                self.configured_light = None;
+            }
         }
         let diameter = diameter.clamp(0, w.min(h));
         let region = (w, h, diameter);
         if self.configured_region != Some(region) {
-            let rounded = HitRegion { bounds: (0, 0, w, h), diameter };
+            let rounded = HitRegion {
+                bounds: (0, 0, w, h),
+                diameter,
+            };
             self.configured_region = set_hit_regions(backdrop, &[rounded]).then_some(region);
         }
-        if self.configured_light != Some(light) || self.configured_region != Some(region)
+        if self.configured_light != Some(light)
+            || self.configured_region != Some(region)
             || unsafe { SetWindowPos(backdrop, dock, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW) }
                 .is_err()
             || unsafe { GetWindow(dock, GW_HWNDNEXT) }.ok() != Some(backdrop)
@@ -616,13 +632,35 @@ pub fn place_if_changed(hwnd: HWND, desired: RECT) {
         static GEOMETRY: std::cell::RefCell<std::collections::HashMap<isize, (RECT, std::time::Instant)>> = Default::default();
     }
     let key = hwnd.0 as isize;
-    if GEOMETRY.with(|cache| cache.borrow().get(&key).is_some_and(|(rect, at)| *rect == desired && at.elapsed() < std::time::Duration::from_millis(250))) { return; }
+    if GEOMETRY.with(|cache| {
+        cache.borrow().get(&key).is_some_and(|(rect, at)| {
+            *rect == desired && at.elapsed() < std::time::Duration::from_millis(250)
+        })
+    }) {
+        return;
+    }
     let mut current = RECT::default();
     let same = unsafe { GetWindowRect(hwnd, &mut current) }.is_ok() && current == desired;
-    if same || place(hwnd, desired.left, desired.top, desired.right - desired.left, desired.bottom - desired.top) {
-        GEOMETRY.with(|cache| { let mut cache = cache.borrow_mut(); if cache.len() >= 64 { cache.clear(); } cache.insert(key, (desired, std::time::Instant::now())); });
+    if same
+        || place(
+            hwnd,
+            desired.left,
+            desired.top,
+            desired.right - desired.left,
+            desired.bottom - desired.top,
+        )
+    {
+        GEOMETRY.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 64 {
+                cache.clear();
+            }
+            cache.insert(key, (desired, std::time::Instant::now()));
+        });
     } else {
-        GEOMETRY.with(|cache| { cache.borrow_mut().remove(&key); });
+        GEOMETRY.with(|cache| {
+            cache.borrow_mut().remove(&key);
+        });
     }
 }
 /// A brief translucent window silhouette that travels from the window's
