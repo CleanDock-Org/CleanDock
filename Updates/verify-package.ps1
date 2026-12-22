@@ -14,7 +14,7 @@ $names = @(
     "DesktopUI-Setup-$Version.exe",
     "DesktopUI-Downloader.exe",
     "DesktopUI-Web-Installer.exe",
-    "desktopui-v$Version-x86_64-pc-windows-msvc.zip"
+    "DesktopUI-v$Version-x86_64-pc-windows-msvc.zip"
 )
 $Directory = (Resolve-Path -LiteralPath $Directory).Path
 $manifest = Join-Path $Directory "SHA256SUMS.txt"
@@ -66,8 +66,8 @@ $zipPath = Join-Path $Directory $names[3]
 $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
 $tmp = $null
 try {
-    if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne "desktopui.exe") {
-        throw "Portable ZIP must contain exactly desktopui.exe."
+    if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne "DesktopUI.exe") {
+        throw "Portable ZIP must contain exactly DesktopUI.exe."
     }
     $tmp = [System.IO.Path]::GetTempFileName()
     [System.IO.Compression.ZipFileExtensions]::ExtractToFile($archive.Entries[0], $tmp, $true)

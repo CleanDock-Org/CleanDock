@@ -44,7 +44,7 @@ function Get-GitOutput {
 
 # Default to the official release repository; explicit -Repo/environment overrides remain.
 if (-not $Repo) {
-    $Repo = "DesktopUI/DesktopUI"
+    $Repo = "DesktopUI-Team/DesktopUI"
 }
 
 if ($Repo -notmatch '^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$') {
