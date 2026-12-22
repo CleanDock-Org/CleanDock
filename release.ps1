@@ -1,9 +1,14 @@
 param(
     [Parameter(Position=0)][string]$Version = 'patch',
     [switch]$DryRun,
-    [switch]$RunTests
+    [switch]$RunTests,
+    [switch]$Fast,
+    [switch]$Local,
+    [switch]$Full
 )
 $ErrorActionPreference = 'Stop'
+$timer = [Diagnostics.Stopwatch]::StartNew()
+if (@($Fast, $Local, $Full).Where({ $_ }).Count -gt 1) { throw "Choose one release mode." }
 Set-Location $PSScriptRoot
 
 function Invoke-GitChecked {
@@ -21,6 +26,7 @@ foreach ($tool in 'git', 'cargo') {
 }
 $officialRepo = 'DesktopUI-Team/DesktopUI'
 $officialRemotePattern = '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)DesktopUI-Team/DesktopUI(?:\.git)?/?$'
+if (-not $Local) {
 $fetchUrls = @(Invoke-GitChecked remote get-url --all origin)
 $pushUrls = @(Invoke-GitChecked remote get-url --push --all origin)
 if ($fetchUrls.Count -ne 1 -or $pushUrls.Count -ne 1 -or
@@ -31,10 +37,11 @@ $branch = Invoke-GitChecked branch --show-current
 if ($branch -ne 'main') { throw 'Run releases from main.' }
 Invoke-GitChecked fetch origin main --tags
 Invoke-GitChecked merge-base --is-ancestor origin/main HEAD
+}
 
 # Fail early on stray files, before anything is modified. The release helper and
 # .gitignore are staged by this script, so they are allowed to be untracked.
-$helpers = @('release.ps1', '.gitignore')
+$helpers = @('release.ps1', 'update.ps1', '.gitignore')
 $stray = @(Invoke-GitChecked ls-files --others --exclude-standard | Where-Object { $helpers -notcontains $_ })
 if ($stray.Count -gt 0) {
     throw "Untracked files remain:`n  $($stray -join "`n  ")`nStage intended source files or ignore them, then retry."
@@ -86,11 +93,28 @@ try {
     $verify = [regex]::Match([IO.File]::ReadAllText($manifestPath), $pattern)
     if (-not $verify.Success -or $verify.Groups[1].Value -ne $next) { throw 'Cargo.toml version update did not apply.' }
 
-    # Refresh only the local package version in the lockfile using Cargo.
-    Invoke-CargoChecked metadata --format-version 1 --no-deps | Out-Null
-    Invoke-CargoChecked check --target x86_64-pc-windows-msvc
-    if ($RunTests) { Invoke-CargoChecked test }
-    Invoke-CargoChecked fmt --all
+    # Change only the root package lock entry; do not resolve dependencies again.
+    $lockText = [IO.File]::ReadAllText($lockPath)
+    $lockPattern = '(?m)(^name = "DesktopUI"\r?\nversion = ")' + [regex]::Escape($m.Groups[1].Value) + '(")'
+    $lockRegex = [regex]::new($lockPattern)
+    if ($lockRegex.Matches($lockText).Count -ne 1) { throw 'Expected exactly one DesktopUI lockfile entry.' }
+    $lockText = $lockRegex.Replace($lockText, ('${1}' + $next + '${2}'), 1)
+    [IO.File]::WriteAllText($lockPath, $lockText, [Text.UTF8Encoding]::new($false))
+    Invoke-CargoChecked fmt --all -- --check
+    if ($Full -or $Local) {
+        & (Join-Path $PSScriptRoot 'build.ps1') -Package
+        & (Join-Path $PSScriptRoot 'Updates/verify-package.ps1') -Directory dist -Version $next
+    } elseif (-not $Fast) {
+        Invoke-CargoChecked check --locked --target x86_64-pc-windows-msvc
+        if ($RunTests) { Invoke-CargoChecked test --locked --target x86_64-pc-windows-msvc }
+    }
+    if ($Local) {
+        [IO.File]::WriteAllBytes($manifestPath, $originalManifest)
+        [IO.File]::WriteAllBytes($lockPath, $originalLock)
+        Write-Host "Verified local packages for $tag in dist. Source version restored; nothing published." -ForegroundColor Green
+        Write-Host ("Elapsed: {0:mm\:ss}" -f $timer.Elapsed)
+        return
+    }
 
     # Stage tracked changes and the release helper; new source files must be staged by the developer.
     Invoke-GitChecked add -u
@@ -114,10 +138,11 @@ catch {
     if ($committed) { & git reset --soft 'HEAD~1' | Out-Null }
     [IO.File]::WriteAllBytes($manifestPath, $originalManifest)
     if ($null -ne $originalLock) { [IO.File]::WriteAllBytes($lockPath, $originalLock) }
-    & git reset -q HEAD -- Cargo.toml Cargo.lock 2>$null | Out-Null
+    if (-not $Local) { & git reset -q HEAD -- Cargo.toml Cargo.lock 2>$null | Out-Null }
     Write-Host "Rolled back the version bump. Nothing was pushed." -ForegroundColor Yellow
     exit 1
 }
 
 Write-Host "Pushed DesktopUI $tag. GitHub Actions will build and publish the release." -ForegroundColor Green
 Write-Host 'https://github.com/DesktopUI-Team/DesktopUI/actions'
+Write-Host ("Elapsed: {0:mm\:ss}" -f $timer.Elapsed)

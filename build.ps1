@@ -357,6 +357,7 @@ if ($Package) {
     Compress-Archive `
         -LiteralPath $exe `
         -DestinationPath $portable `
+        -CompressionLevel Fastest `
         -Force
 
     # Generate SHA256 checksums (LF line endings, so `sha256sum -c` works anywhere)

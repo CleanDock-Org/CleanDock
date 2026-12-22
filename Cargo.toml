@@ -85,8 +85,8 @@ features = [
 ]
 
 [profile.release]
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 8
 opt-level = 3
 strip = true
 
