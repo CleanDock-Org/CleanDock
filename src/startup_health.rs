@@ -95,15 +95,31 @@ impl State {
 /// desktop workers. If crash bookkeeping cannot be written, fail safe.
 pub(crate) fn begin(existing_profile: bool) -> bool {
     let mut session = session().lock().unwrap_or_else(|e| e.into_inner());
+    // `Err(true)`: the file's contents are corrupt, which is safe to replace.
+    // `Err(false)`: it was refused by protected storage (link, size, I/O); leave it alone.
     let read = match crate::protected_storage::read_text(&path(), 4096) {
-        Ok(text) if text.len() <= 4096 => toml::from_str::<State>(&text).ok(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(State::default()),
-        _ => None,
+        Ok(text) => toml::from_str::<State>(&text).map_err(|_| true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(true),
+        Err(_) => Err(false),
     };
-    let Some(state) = read else {
-        session.automatic_safe_mode = true;
-        tracing::warn!("Startup health state is unreadable; leaving it untouched in safe mode");
-        return true;
+    let state = match read {
+        Ok(state) => state,
+        Err(true) => {
+            // Keep a copy for diagnosis, then start from a clean counter so one bad
+            // write cannot trap the app in safe mode (which also disables updates).
+            let backup = path().with_extension("toml.corrupt");
+            if let Err(error) = crate::protected_storage::move_new(&path(), &backup) {
+                tracing::warn!(%error, "Could not back up the unreadable startup health state");
+            }
+            tracing::warn!("Startup health state was corrupt and has been reset");
+            State::default()
+        }
+        Err(false) => {
+            session.automatic_safe_mode = true;
+            tracing::warn!("Startup health state is unreadable; leaving it untouched in safe mode");
+            return true;
+        }
     };
     session.state = state;
     let safe = session.state.begin(VERSION, existing_profile);

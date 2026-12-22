@@ -15,6 +15,12 @@ use std::{
 
 static NONCE: AtomicU64 = AtomicU64::new(0);
 
+/// The user's own roaming profile folder is trusted even when an administrator
+/// redirects it to a network share. Any other UNC or network path is still refused.
+fn in_profile_data(path: &Path) -> bool {
+    dirs::config_dir().is_some_and(|root| path.starts_with(root))
+}
+
 fn denied(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, message)
 }
@@ -53,7 +59,8 @@ fn validate(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         use std::path::Prefix;
-        if !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        if !in_profile_data(path)
+            && !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
         {
             return Err(denied(
                 "Protected storage does not support device or network paths",
@@ -92,7 +99,7 @@ pub(crate) fn directory(path: &Path, create: bool) -> io::Result<DirectoryGuard>
             let root: Vec<u16> = current.as_os_str().encode_wide().chain(Some(0)).collect();
             // 2=removable, 3=fixed; never write to mapped network drives.
             let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
-            if !matches!(kind, 2 | 3) {
+            if !matches!(kind, 2 | 3) && !in_profile_data(path) {
                 return Err(denied("Protected storage requires a local disk"));
             }
         }
@@ -360,6 +367,9 @@ mod tests {
         ));
         fs::create_dir(&root).unwrap();
         let file = root.join("settings.toml");
+        assert!(!in_profile_data(Path::new(
+            r"\\server\share\CleanDock\x.txt"
+        )));
         write_new(&file, b"original").unwrap();
         assert!(write_new(&file, b"bad").is_err());
         let alias = root.join("alias.txt");

@@ -98,7 +98,9 @@ pub struct Shortcuts {
 impl Default for Shortcuts {
     fn default() -> Self {
         Self {
-            enabled: true,
+            // Opt-in: these are system-wide hotkeys, and the defaults (Ctrl + S, Ctrl + N, ...)
+            // would otherwise take Save/New away from every other app.
+            enabled: false,
             launcher: Shortcut::ctrl(b'K'),
             play_pause: Shortcut::ctrl(b' '),
             next: Shortcut::ctrl(b'N'),

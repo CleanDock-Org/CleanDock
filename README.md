@@ -52,7 +52,7 @@ Visit **[cleandock-web.web.app](https://cleandock-web.web.app)**, the official C
 - **Control center:** access Wi-Fi, Bluetooth, audio, brightness, battery information, clock and media playback controls. Open Windows notifications from the status area.
 - **Now playing:** see the current song or video's title, artist, playback artwork when provided by the player, and previous, play/pause and next controls.
 - **Integrated settings:** a separate settings window with General, Desktop & Dock, Software Updates and About in a sidebar, animated transitions and macOS-inspired window controls.
-- **Startup and replacement:** launch at user sign-in, restore the selected dock mode and use configurable Ctrl + K to toggle CleanDock's launcher.
+- **Startup and replacement:** launch at user sign-in, restore the selected dock mode and use the optional Ctrl + K shortcut (off by default; enable it under General → Keyboard Shortcuts) to toggle CleanDock's launcher.
 - **Automatic update checks:** check the public GitHub release feed at launch and every two minutes when enabled.
 - **Performance-conscious rendering:** compact native rendering surfaces, event-driven system updates, cached icons and artwork, and native DWM thumbnails rather than continuous screen capture.
 
@@ -121,10 +121,10 @@ To stop CleanDock from opening at sign-in, turn off **Launch when I sign in** in
 | Action | Result |
 | --- | --- |
 | Click the Windows logo | Open or close CleanDock's app and file launcher |
-| Ctrl + K | Open or close the launcher (Floating or Replacement) |
-| Ctrl + Space | Play or pause the current media session |
-| Ctrl + N | Next track |
-| Ctrl + S | Previous track |
+| Ctrl + K (after enabling Keyboard Shortcuts) | Open or close the launcher (Floating or Replacement) |
+| Ctrl + Space (after enabling Keyboard Shortcuts) | Play or pause the current media session |
+| Ctrl + N (after enabling Keyboard Shortcuts) | Next track |
+| Ctrl + S (after enabling Keyboard Shortcuts) | Previous track |
 | Click an app that is not running | Launch the app |
 | Click an app with one window | Activate it, or minimize it if it is already active |
 | Click an app with multiple windows | The blue number shows its window count. Open its window picker when Application overview is enabled |
@@ -239,7 +239,7 @@ If the native taskbar does not return, open **CleanDock Settings → System → 
 
 For a portable installation, run `cleandock.exe --restore-taskbar` using its actual path. If Explorer is unresponsive, restart Windows Explorer through Task Manager and retry.
 
-The Windows-key hook consumes standalone left/right Windows-key taps in the supported replacement configuration and replays key combinations on a best-effort basis. Protected/elevated foreground apps, secure desktops, remote sessions and third-party keyboard remappers can affect its behavior. Switch to Floating if you prefer the native Windows Start menu. Ctrl + K is registered independently of Windows-key suppression.
+The Windows-key hook consumes standalone left/right Windows-key taps in the supported replacement configuration and replays key combinations on a best-effort basis. Protected/elevated foreground apps, secure desktops, remote sessions and third-party keyboard remappers can affect its behavior. Switch to Floating if you prefer the native Windows Start menu. When enabled, Ctrl + K is registered independently of Windows-key suppression. The keyboard shortcuts are off by default because they are system-wide and can take keys such as Ctrl + S from other apps.
 
 ## Software updates
 
