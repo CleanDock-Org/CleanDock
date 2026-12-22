@@ -10,12 +10,42 @@ use windows::{
             OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
             PROCESS_QUERY_LIMITED_INFORMATION,
         },
-        UI::WindowsAndMessaging::*,
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::*,
+        },
     },
 };
 
+/// Stop Windows painting a classic title bar over the borderless root window
+/// when another surface (for example Win+Shift+S) takes focus. The window region
+/// turns off DWM frame rendering, so the default handler would draw it with GDI.
+unsafe extern "system" fn frame_guard(
+    h: HWND,
+    m: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    // Undocumented themed-caption paint messages (WM_NCUAHDRAW*).
+    const NCUAHDRAWCAPTION: u32 = 0x00AE;
+    const NCUAHDRAWFRAME: u32 = 0x00AF;
+    match m {
+        WM_NCPAINT | NCUAHDRAWCAPTION | NCUAHDRAWFRAME => LRESULT(0),
+        // Still forward, so winit tracks focus; -1 means "do not repaint".
+        WM_NCACTIVATE => DefSubclassProc(h, m, w, LPARAM(-1)),
+        WM_NCDESTROY => {
+            let _ = RemoveWindowSubclass(h, Some(frame_guard), id);
+            DefSubclassProc(h, m, w, l)
+        }
+        _ => DefSubclassProc(h, m, w, l),
+    }
+}
+
 pub fn style_window(hwnd: HWND) {
     unsafe {
+        let _ = SetWindowSubclass(hwnd, Some(frame_guard), 0x4446, 0);
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(
             hwnd,

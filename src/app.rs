@@ -4259,8 +4259,122 @@ impl DockApp {
         }
     }
 
+    /// Advance magnification and icon animations. Both the desktop dock and the
+    /// dock shown under the launcher call this, so neither one freezes.
+    fn animate_dock(
+        &mut self,
+        ctx: &Context,
+        screen: Rect,
+        ptr: Option<Pos2>,
+        in_zone: bool,
+        dt: f32,
+    ) -> bool {
+        let mut pointer_moving = false;
+        if let Some(p) = ptr {
+            if in_zone && self.dragging.is_none() && !self.previews.is_open() {
+                let target = if self.settings.dock_edge.vertical() {
+                    p.y - screen.top()
+                } else {
+                    p.x - screen.left()
+                };
+                self.mag_x = if !self.animation_enabled()
+                    || self.hover.v < 0.05
+                    || (target - self.mag_x).abs() < 0.25
+                {
+                    target
+                } else {
+                    self.mag_x
+                        + (target - self.mag_x)
+                            * (1.0
+                                - (-dt
+                                    * if self.settings.elastic_magnification {
+                                        32.0
+                                    } else {
+                                        70.0
+                                    })
+                                .exp())
+                };
+                pointer_moving = (target - self.mag_x).abs() >= 0.25
+                    && self.animation_enabled()
+                    && self.settings.magnification > 1.;
+            }
+        }
+
+        let mut moving = pointer_moving;
+        if self.animation_enabled() {
+            moving |= self
+                .hover
+                .step(if in_zone { 1.0 } else { 0.0 }, dt, 420.0, 1.0);
+            moving |= self
+                .quick
+                .step(if self.quick_open { 1.0 } else { 0.0 }, dt, 360.0, 0.9);
+            for it in &mut self.items {
+                if !self.settings.smooth_dock_resize {
+                    it.presence = Spring::at(if it.alive { 1.0 } else { 0.0 });
+                    continue;
+                }
+                moving |= it.presence.step(
+                    if it.alive { 1.0 } else { 0.0 },
+                    dt,
+                    230.0 * self.settings.animation_speed * self.settings.animation_profile.speed(),
+                    if self.settings.animation_profile == crate::settings::AnimationProfile::Playful
+                    {
+                        0.62
+                    } else {
+                        0.95
+                    },
+                );
+            }
+        } else {
+            self.hover = Spring::at(0.0);
+            self.quick = Spring::at(if self.quick_open { 1.0 } else { 0.0 });
+            for it in &mut self.items {
+                it.presence = Spring::at(if it.alive { 1.0 } else { 0.0 });
+            }
+            moving = false;
+        }
+        self.items.retain(|i| i.alive || i.presence.v > 0.01);
+        self.launching
+            .retain(|_, t| t.elapsed() < Duration::from_secs(8));
+        self.minimizing
+            .retain(|_, t| t.elapsed() < Duration::from_millis(350));
+        if self.animation_enabled() && self.settings.minimize_feedback {
+            if self.window_motion.tick() {
+                ctx.request_repaint_after(self.animation_interval());
+            }
+        } else {
+            self.window_motion.hide();
+        }
+        if self.animation_enabled()
+            && self.settings.minimize_feedback
+            && !self.minimizing.is_empty()
+        {
+            moving = true;
+        }
+        if self.animation_enabled()
+            && self
+                .launching
+                .values()
+                .any(|t| t.elapsed() < Duration::from_millis(1150))
+        {
+            moving = true;
+        }
+        moving
+    }
+
     // Use the existing, working root GL surface rather than a second GL viewport.
-    fn draw_launcher_window(&mut self, ctx: &Context) {
+    /// Delay the opening animation while the window is first being sized, but
+    /// never restart it for a launcher that has already been on screen.
+    fn hold_launcher_fade(&mut self) {
+        if self
+            .launcher_opened_at
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(400))
+        {
+            self.launcher_opened_at = Some(Instant::now());
+        }
+    }
+
+    fn draw_launcher_window(&mut self, ctx: &Context, dt: f32) {
         self.quick_acrylic.hide();
         self.dock_acrylic.hide();
         platform::clickaway::set_active(false);
@@ -4268,10 +4382,14 @@ impl DockApp {
         // Do not send winit resize commands: they can race Win32 placement.
         if let Some(mon) = self.monitors.get(self.settings.monitor) {
             let r = mon.full;
-            let next = (r.left, r.top, r.right - r.left, r.bottom - r.top);
+            // One pixel short of the monitor on purpose. An OpenGL window that covers
+            // the whole screen can be promoted to fullscreen presentation, and then
+            // Snipping Tool captures a stale frame instead of the launcher.
+            let next = (r.left, r.top, r.right - r.left, r.bottom - r.top - 1);
             if self.last_place != next {
                 if !appearance::set_hit_regions(self.hwnd, &[]) {
                     ctx.request_repaint_after(Duration::from_millis(16));
+                    self.hold_launcher_fade();
                     return;
                 }
                 self.last_hit.clear();
@@ -4279,12 +4397,14 @@ impl DockApp {
                     self.last_place = next;
                     self.last_hit.clear();
                 }
-                ctx.request_repaint_after(Duration::from_millis(16));
+                ctx.request_repaint();
+                self.hold_launcher_fade();
                 return;
             }
             let size = ctx.screen_rect().size() * ctx.pixels_per_point();
             if (size.x - next.2 as f32).abs() > 2.0 || (size.y - next.3 as f32).abs() > 2.0 {
-                ctx.request_repaint_after(Duration::from_millis(16));
+                ctx.request_repaint();
+                self.hold_launcher_fade();
                 return;
             }
             let hit = vec![crate::geometry::HitRegion::rect((0, 0, next.2, next.3))];
@@ -4296,9 +4416,22 @@ impl DockApp {
         let mut commands = Vec::new();
         let mut actions = Vec::new();
         let screen = ctx.screen_rect();
-        let lay = self.layout(screen, 0.0, self.mag_x);
+        // Reserve space using the resting dock so magnification never reflows the grid.
+        let resting = self.layout(screen, 0.0, self.mag_x);
+        let ptr = ctx.input(|i| i.pointer.hover_pos());
+        let in_zone = self.dock_drag.is_none()
+            && (self.dragging.is_some()
+                || ptr.is_some_and(|p| resting.panel.expand(self.head().max(30.0)).contains(p)));
+        let moving = self.animate_dock(ctx, screen, ptr, in_zone, dt);
+        let axis = if self.settings.dock_edge.vertical() {
+            screen.top()
+        } else {
+            screen.left()
+        };
+        let lay = self.layout(screen, self.hover.v, self.mag_x + axis);
+        self.last_panel = lay.panel;
         let mut bounds = screen;
-        let panel = lay.panel;
+        let panel = resting.panel;
         match self.settings.dock_edge {
             DockEdge::Bottom => bounds.max.y = panel.top() - 12.0,
             DockEdge::Top => bounds.min.y = panel.bottom() + 12.0,
@@ -4316,7 +4449,7 @@ impl DockApp {
             && !self.settings.low_resource_mode
         {
             self.launcher_opened_at.map_or(1.0_f32, |at| {
-                (at.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0)
+                (at.elapsed().as_secs_f32() / 0.16).clamp(0.0, 1.0)
             })
         } else {
             1.0
@@ -4350,7 +4483,7 @@ impl DockApp {
                         .max_rect(lay.panel)
                         .layout(Layout::top_down(Align::Min)),
                 );
-                dock_ui.set_clip_rect(ui.clip_rect().intersect(lay.panel.expand(8.0)));
+                dock_ui.set_clip_rect(ui.clip_rect());
                 self.draw(&mut dock_ui, &lay, &mut actions);
             });
         ctx.data_mut(|d| d.remove::<(Rect, f32)>(Id::new("primary-launcher-presentation")));
@@ -4361,7 +4494,12 @@ impl DockApp {
             self.handle(action, ctx, &lay);
         }
         self.draw_secondary_docks(ctx);
-        if progress < 1.0 {
+        // Separate windows stay alive only if they are drawn every frame.
+        self.draw_settings_window(ctx);
+        self.draw_display_identification(ctx);
+        self.draw_welcome(ctx);
+        self.draw_whats_new(ctx);
+        if progress < 1.0 || moving {
             ctx.request_repaint();
         }
         ctx.request_repaint_after(Duration::from_millis(16));
@@ -7878,7 +8016,7 @@ impl eframe::App for DockApp {
             viewport
         };
         if self.quick_open && self.page == Page::Launcher {
-            self.draw_launcher_window(ctx);
+            self.draw_launcher_window(ctx, dt);
             controls::record_first_frame();
             crate::startup_health::frame_completed();
             platform::health_monitor::completed();
@@ -8070,96 +8208,8 @@ impl eframe::App for DockApp {
                 self.item_offset = self.item_offset.saturating_sub(1);
             }
         }
-        let mut pointer_moving = false;
-        if let Some(p) = ptr {
-            if in_zone && self.dragging.is_none() && !self.previews.is_open() {
-                let target = if self.settings.dock_edge.vertical() {
-                    p.y - screen.top()
-                } else {
-                    p.x - screen.left()
-                };
-                self.mag_x = if !self.animation_enabled()
-                    || self.hover.v < 0.05
-                    || (target - self.mag_x).abs() < 0.25
-                {
-                    target
-                } else {
-                    self.mag_x
-                        + (target - self.mag_x)
-                            * (1.0
-                                - (-dt
-                                    * if self.settings.elastic_magnification {
-                                        32.0
-                                    } else {
-                                        70.0
-                                    })
-                                .exp())
-                };
-                pointer_moving = (target - self.mag_x).abs() >= 0.25
-                    && self.animation_enabled()
-                    && self.settings.magnification > 1.;
-            }
-        }
-
-        let mut moving = pointer_moving;
-        if self.animation_enabled() {
-            moving |= self
-                .hover
-                .step(if in_zone { 1.0 } else { 0.0 }, dt, 420.0, 1.0);
-            moving |= self
-                .quick
-                .step(if self.quick_open { 1.0 } else { 0.0 }, dt, 360.0, 0.9);
-            for it in &mut self.items {
-                if !self.settings.smooth_dock_resize {
-                    it.presence = Spring::at(if it.alive { 1.0 } else { 0.0 });
-                    continue;
-                }
-                moving |= it.presence.step(
-                    if it.alive { 1.0 } else { 0.0 },
-                    dt,
-                    230.0 * self.settings.animation_speed * self.settings.animation_profile.speed(),
-                    if self.settings.animation_profile == crate::settings::AnimationProfile::Playful
-                    {
-                        0.62
-                    } else {
-                        0.95
-                    },
-                );
-            }
-        } else {
-            self.hover = Spring::at(0.0);
-            self.quick = Spring::at(if self.quick_open { 1.0 } else { 0.0 });
-            for it in &mut self.items {
-                it.presence = Spring::at(if it.alive { 1.0 } else { 0.0 });
-            }
-            moving = false;
-        }
-        self.items.retain(|i| i.alive || i.presence.v > 0.01);
-        self.launching
-            .retain(|_, t| t.elapsed() < Duration::from_secs(8));
-        self.minimizing
-            .retain(|_, t| t.elapsed() < Duration::from_millis(350));
-        if self.animation_enabled() && self.settings.minimize_feedback {
-            if self.window_motion.tick() {
-                ctx.request_repaint_after(self.animation_interval());
-            }
-        } else {
-            self.window_motion.hide();
-        }
-        if self.animation_enabled()
-            && self.settings.minimize_feedback
-            && !self.minimizing.is_empty()
-        {
-            moving = true;
-        }
-        if self.animation_enabled()
-            && self
-                .launching
-                .values()
-                .any(|t| t.elapsed() < Duration::from_millis(1150))
-        {
-            moving = true;
-        }
+        let moving = self.animate_dock(ctx, screen, ptr, in_zone, dt);
+        let mut moving = moving;
 
         let axis = if self.settings.dock_edge.vertical() {
             screen.top()

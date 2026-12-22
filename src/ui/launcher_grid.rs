@@ -27,6 +27,7 @@ fn merge(saved: &[LauncherTile], apps: &HashMap<String, &LauncherEntry>) -> Vec<
                 seen.insert(id.clone());
             }
             LauncherTile::Folder { apps, .. } => seen.extend(apps.iter().cloned()),
+            LauncherTile::Empty => {}
         }
     }
     let mut new: Vec<_> = apps.iter().filter(|(id, _)| !seen.contains(*id)).collect();
@@ -101,11 +102,12 @@ pub fn launcher(
     let mut p = Palette::new(false);
     p.tile = Color32::from_rgba_unmultiplied(255, 255, 255, 35);
     p.border = Color32::from_white_alpha(42);
-    paint_wallpaper(ui, rect);
     let (available, progress) = ui
         .ctx()
         .data(|d| d.get_temp::<(Rect, f32)>(Id::new("primary-launcher-presentation")))
         .unwrap_or((rect, 1.0));
+    // The backdrop is always opaque: a see-through launcher looks like it vanished.
+    paint_wallpaper(ui, rect);
     // Keep launcher hit testing out of the dock's reserved strip. Wallpaper
     // is painted above on the root, but all launcher widgets use this child.
     let mut launcher_ui = sub_ui(ui, available);
@@ -115,7 +117,7 @@ pub fn launcher(
     let mut content = sub_ui(ui, bounds);
     p.apply_settings(&mut content, false);
     modern_style(&mut content);
-    content.set_opacity(progress);
+    content.set_opacity(0.6 + 0.4 * progress);
     let _ = light;
     input.search_kind = SearchKind::Apps;
     let excluded: HashSet<_> = settings
@@ -359,15 +361,17 @@ pub fn launcher(
             .map(|(i, t)| (i, t.clone()))
             .collect()
     };
-    let pages = visible.len().div_ceil(capacity).max(1);
+    // While dragging, offer one blank page after the last one.
+    let spare = usize::from(input.launcher_drag.is_some() && folder.is_none() && !searching);
+    let pages = visible.len().div_ceil(capacity).max(1) + spare;
     input.launcher_page = input.launcher_page.min(pages - 1);
     let delta = ui.input(|i| i.raw_scroll_delta);
     if !modal
         && grid.contains(ui.input(|i| i.pointer.hover_pos()).unwrap_or(Pos2::ZERO))
-        && delta.x.abs().max(delta.y.abs()) > 8.0
+        && delta.x.abs().max(delta.y.abs()) > 3.0
         && input
             .launcher_scroll_at
-            .is_none_or(|t| t.elapsed().as_millis() > 250)
+            .is_none_or(|t| t.elapsed().as_millis() > 180)
     {
         let d = if delta.x.abs() > delta.y.abs() {
             delta.x
@@ -390,6 +394,22 @@ pub fn launcher(
             frost(190),
         );
     }
+    // Load the neighbouring pages' icons early so turning a page shows no placeholders.
+    for page in [input.launcher_page + 1, input.launcher_page.wrapping_sub(1)] {
+        let neighbours = visible
+            .iter()
+            .skip(page.saturating_mul(capacity))
+            .take(capacity);
+        for (_, tile) in neighbours {
+            if let LauncherTile::App(id) = tile {
+                if let Some(app) = map.get(id) {
+                    if !icons.contains_key(&key_of(&app.target)) {
+                        out.push(Command::RequestIcon(app.target.clone()));
+                    }
+                }
+            }
+        }
+    }
     let mut target = None;
     let mut combine = false;
     let mut move_to_folder = None;
@@ -397,6 +417,16 @@ pub fn launcher(
     let mut dissolve = None;
     let width = grid.width() / columns as f32;
     let height = grid.height() / rows as f32;
+    let page = input.launcher_page as f32;
+    let shown = ui.ctx().animate_value_with_time(
+        Id::new("launcher-page-slide"),
+        page,
+        if settings.animations { 0.16 } else { 0.0 },
+    );
+    let slide = vec2(
+        (page - shown).clamp(-1.0, 1.0) * 90.0,
+        (1.0 - progress) * 16.0,
+    );
     let tiles = sub_ui(&mut content, grid);
     for (slot, (index, tile)) in visible
         .iter()
@@ -409,10 +439,14 @@ pub fn launcher(
                 + vec2(
                     (slot % columns) as f32 * width,
                     (slot / columns) as f32 * height,
-                ),
+                )
+                + slide,
             vec2(width, height),
         )
         .shrink(4.0);
+        if matches!(tile, LauncherTile::Empty) {
+            continue;
+        }
         let r = tiles.interact(
             cell,
             Id::new(("launcher-grid", folder, *index, searching)),
@@ -422,7 +456,7 @@ pub fn launcher(
         let lit = r.hovered() || r.dragged() || r.has_focus();
         let hover = tiles
             .ctx()
-            .animate_bool_with_time(r.id.with("hover"), lit, 0.14);
+            .animate_bool_with_time(r.id.with("hover"), lit, 0.08);
         if hover > 0.0 {
             tiles
                 .painter()
@@ -458,6 +492,7 @@ pub fn launcher(
             pos2(cell.right() - 6.0, resting.bottom() + 32.0),
         );
         match tile {
+            LauncherTile::Empty => {}
             LauncherTile::App(id) => {
                 if let Some(app) = map.get(id) {
                     app_icon(
@@ -561,7 +596,6 @@ pub fn launcher(
                 .input(|i| i.pointer.hover_pos())
                 .is_some_and(|pos| cell.contains(pos))
             {
-                target = Some(*index);
                 combine = image
                     .expand(5.0)
                     .contains(ui.input(|i| i.pointer.hover_pos()).unwrap_or(Pos2::ZERO));
@@ -573,6 +607,32 @@ pub fn launcher(
                         .painter()
                         .rect_stroke(cell, 20.0, Stroke::new(2.0_f32, ACCENT));
                 }
+            }
+        }
+    }
+    // The hovered grid position, occupied or not.
+    if input.launcher_drag.is_some() {
+        if let Some(pos) = ui
+            .input(|i| i.pointer.hover_pos())
+            .filter(|pos| grid.contains(*pos))
+        {
+            let column = (((pos.x - grid.left()) / width) as usize).min(columns - 1);
+            let row = (((pos.y - grid.top()) / height) as usize).min(rows - 1);
+            let slot = row * columns + column;
+            target = Some(input.launcher_page * capacity + slot);
+            if visible
+                .get(input.launcher_page * capacity + slot)
+                .is_none_or(|(_, t)| matches!(t, LauncherTile::Empty))
+            {
+                let cell = Rect::from_min_size(
+                    grid.min + vec2(column as f32 * width, row as f32 * height),
+                    vec2(width, height),
+                );
+                tiles.painter().rect_stroke(
+                    cell.shrink(4.0),
+                    20.0,
+                    Stroke::new(2.0_f32, ACCENT),
+                );
             }
         }
     }
@@ -600,8 +660,32 @@ pub fn launcher(
         }
     }
     if ui.input(|i| i.pointer.primary_released()) {
-        if let (Some(from), Some(to)) = (input.launcher_drag.take(), target) {
-            if from != to && editable && !searching {
+        if let (Some(from), Some(slot)) = (input.launcher_drag.take(), target) {
+            // Folder creation stays a same-page gesture; across pages icons trade places.
+            let same_page = visible
+                .iter()
+                .position(|(i, _)| *i == from)
+                .is_some_and(|p| p / capacity == slot / capacity);
+            let to = visible.get(slot).map(|(i, _)| *i);
+            if to.is_none() && editable && !searching {
+                if let Some(index) = folder {
+                    if let LauncherTile::Folder { apps, .. } = &mut layout[index] {
+                        if from < apps.len() {
+                            let id = apps.remove(from);
+                            apps.push(id);
+                            changed = true;
+                        }
+                    }
+                } else if from < layout.len() {
+                    let moved = std::mem::replace(&mut layout[from], LauncherTile::Empty);
+                    for _ in visible.len()..slot {
+                        layout.push(LauncherTile::Empty);
+                    }
+                    layout.push(moved);
+                    changed = true;
+                }
+            }
+            if let Some(to) = to.filter(|to| *to != from && editable && !searching) {
                 if let Some(index) = folder {
                     if let LauncherTile::Folder { apps, .. } = &mut layout[index] {
                         if from < apps.len() && to < apps.len() {
@@ -614,7 +698,7 @@ pub fn launcher(
                         && matches!(layout[to], LauncherTile::Folder { .. })
                     {
                         move_to_folder = Some((from, to));
-                    } else if combine {
+                    } else if combine && same_page {
                         if let (LauncherTile::App(a), LauncherTile::App(b)) =
                             (layout[from].clone(), layout[to].clone())
                         {
@@ -663,6 +747,9 @@ pub fn launcher(
         }
     }
     input.launcher_folder = folder;
+    while matches!(layout.last(), Some(LauncherTile::Empty)) {
+        layout.pop();
+    }
     if changed && editable {
         out.push(Command::LauncherLayout(layout));
     }
@@ -680,11 +767,30 @@ pub fn launcher(
     let total = (end - start) as f32 * 20.0 + 92.0;
     let x = dots.center().x - total / 2.0;
     let y = dots.center().y;
+    // Resting a dragged icon on an arrow turns the page.
+    if input.launcher_drag.is_some()
+        && input
+            .launcher_scroll_at
+            .is_none_or(|t| t.elapsed().as_millis() > 700)
+    {
+        if let Some(pos) = ui.input(|i| i.pointer.hover_pos()) {
+            let arrow = |cx: f32| Rect::from_center_size(pos2(cx, y), vec2(40.0, 40.0));
+            if arrow(x + 20.0).contains(pos) && input.launcher_page > 0 {
+                input.launcher_page -= 1;
+                input.launcher_scroll_at = Some(std::time::Instant::now());
+            } else if arrow(x + total - 20.0).contains(pos) && input.launcher_page + 1 < pages {
+                input.launcher_page += 1;
+                input.launcher_scroll_at = Some(std::time::Instant::now());
+            }
+        }
+    }
     if pages > 1 {
         if nav
             .put(
                 Rect::from_center_size(pos2(x + 20.0, y), vec2(40.0, 40.0)),
-                Button::new("‹").rounding(20.0),
+                Button::new(RichText::new("‹").size(24.0).color(Color32::WHITE))
+                    .fill(Color32::from_black_alpha(150))
+                    .rounding(20.0),
             )
             .clicked()
         {
@@ -717,7 +823,9 @@ pub fn launcher(
         if nav
             .put(
                 Rect::from_center_size(pos2(x + total - 20.0, y), vec2(40.0, 40.0)),
-                Button::new("›").rounding(20.0),
+                Button::new(RichText::new("›").size(24.0).color(Color32::WHITE))
+                    .fill(Color32::from_black_alpha(150))
+                    .rounding(20.0),
             )
             .clicked()
         {
@@ -788,7 +896,15 @@ pub fn launcher(
                 })
             {
                 input.power_menu_open = false;
-            } else if let Some(action) = launcher_power_popup(ui, p, menu, !modal) {
+            } else if let Some(action) = {
+                // Solid light menu with black text; the glass tile was unreadable.
+                let mut solid = p;
+                solid.tile = Color32::from_rgb(245, 246, 248);
+                solid.border = Color32::from_rgb(208, 214, 226);
+                solid.text = Color32::BLACK;
+                solid.muted = Color32::from_rgb(95, 98, 106);
+                launcher_power_popup(ui, solid, menu, !modal)
+            } {
                 input.power_menu_open = false;
                 out.push(Command::PowerAction(action));
             }
@@ -949,7 +1065,8 @@ fn paint_wallpaper(ui: &Ui, rect: Rect) {
                     pos2((1.0 + ratio) / 2.0, 1.0),
                 )
             };
-            ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+            ui.painter()
+                .image(texture.id(), rect, uv, Color32::WHITE);
             ui.painter()
                 .rect_filled(rect, 0.0, Color32::from_black_alpha(70));
         } else {

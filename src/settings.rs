@@ -681,6 +681,8 @@ fn default_pins() -> Vec<PinnedApp> {
 pub enum LauncherTile {
     App(String),
     Folder { name: String, apps: Vec<String> },
+    /// A deliberately blank grid slot, so icons can sit on any page.
+    Empty,
 }
 
 impl Default for Settings {

@@ -524,9 +524,9 @@ pub(super) fn show(ui: &mut Ui, p: Palette, next: &mut Settings, out: &mut Vec<C
     settings_card(ui, p, "Privacy policy", |ui| {
         ui.hyperlink_to(
             "Privacy Policy",
-            "https://cleandock-web.web.app/Privacy-Policy",
+            "https://desktopui.1chenyip.dev/privacy",
         );
-        ui.hyperlink_to("Terms of Service", "https://cleandock-web.web.app/Terms");
+        ui.hyperlink_to("Terms of Service", "https://desktopui.1chenyip.dev/terms");
         msg(ui, p, "Issue reporting opens GitHub in your browser. DesktopUI does not automatically upload reports or diagnostics.");
     });
 }
@@ -776,7 +776,7 @@ pub(super) fn issues(ui: &mut Ui, p: Palette) {
 
 pub(super) fn support(ui: &mut Ui, p: Palette) {
     settings_card(ui, p, "Help & Support", |ui| {
-        ui.hyperlink_to("DesktopUI website", "https://cleandock-web.web.app");
+        ui.hyperlink_to("DesktopUI website", "https://desktopui.1chenyip.dev/");
         if !REPO.is_empty() {
             ui.hyperlink_to("Documentation", format!("https://github.com/{REPO}#readme"));
             ui.hyperlink_to("Known issues", format!("https://github.com/{REPO}/issues"));
