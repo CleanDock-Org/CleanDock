@@ -54,4 +54,4 @@ Refer to the [CleanDock Privacy Policy](Privacy-Policy.md) for details on data p
 
 For any other support, contact us at [GitHub Issues](https://github.com/Aidenthebest6789/CleanDock/issues). In case of confidential or legal requests, use a direct message to the maintainer of CleanDock via the official CleanDock Discord channel. In case of inability to contact the maintainer there, request a private contact form via GitHub Issues.
 
-Our Terms of Service are available on our [official website](https://cleandock-web.web.app/Terms) and can also be accessed directly here.
+Our Terms of Service are available on our [official website](https://desktopui.1chenyip.dev/Terms) and can also be accessed directly here.

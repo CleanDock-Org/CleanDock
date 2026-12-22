@@ -6,14 +6,14 @@
 
 A customizable desktop dock, searchable application launcher, live window previews and integrated system controls — built with Rust and egui.
 
-[![Website](https://img.shields.io/badge/Website-CleanDock-2563eb?style=for-the-badge)](https://cleandock-web.web.app)
+[![Website](https://img.shields.io/badge/Website-CleanDock-2563eb?style=for-the-badge)](https://desktopui.1chenyip.dev)
 [![Download](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows)](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe)
 
 [![Latest release](https://img.shields.io/github/v/release/CleanDock-Org/CleanDock)](https://github.com/CleanDock-Org/CleanDock/releases/latest)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2011-blue)
 ![Built with Rust](https://img.shields.io/badge/Built%20with-Rust-orange?logo=rust)
 
-[Official website](https://cleandock-web.web.app) · [All releases](https://github.com/CleanDock-Org/CleanDock/releases) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/CleanDock-Org/CleanDock/issues)
+[Official website](https://desktopui.1chenyip.dev) · [All releases](https://github.com/CleanDock-Org/CleanDock/releases) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/CleanDock-Org/CleanDock/issues)
 
 </div>
 
@@ -25,7 +25,7 @@ CleanDock brings application launching, window management, media playback and ev
 
 ## Official website
 
-Visit **[cleandock-web.web.app](https://cleandock-web.web.app)**, the official CleanDock website. Windows downloads and release history are also available directly through GitHub.
+Visit **[desktopui.1chenyip.dev](https://desktopui.1chenyip.dev)**, the official CleanDock website. Windows downloads and release history are also available directly through GitHub.
 
 ## Contents
 
@@ -67,7 +67,7 @@ Visit **[cleandock-web.web.app](https://cleandock-web.web.app)**, the official C
 
 ### Recommended: web installer
 
-Visit the [official website](https://cleandock-web.web.app) or use the direct GitHub download below.
+Visit the [official website](https://desktopui.1chenyip.dev) or use the direct GitHub download below.
 
 1. [Download CleanDock-Web-Installer.exe](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe).
 2. Open the downloaded file. The online installer checks GitHub for the newest stable version.
@@ -530,7 +530,7 @@ Use Floating mode, disable the relevant replacement option or restore the origin
 
 ## Privacy and permissions
 
-For the project website, visit [cleandock-web.web.app](https://cleandock-web.web.app).
+For the project website, visit [desktopui.1chenyip.dev](https://desktopui.1chenyip.dev).
 
 CleanDock runs in user space with normal user privileges. It uses native Windows APIs for system integrations, including radio access requested from user actions and best-effort replacement of the visible taskbar. It does not record typed text, passwords or general keyboard input. Windows manages saved Wi-Fi credentials.
 
@@ -569,4 +569,4 @@ git commit -m "Improve CleanDock and update release notes"
 
 **CleanDock — a cleaner Windows desktop.**
 
-[Official website](https://cleandock-web.web.app) · [Download](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/CleanDock-Org/CleanDock)
+[Official website](https://desktopui.1chenyip.dev) · [Download](https://github.com/CleanDock-Org/CleanDock/releases/latest/download/CleanDock-Web-Installer.exe) · [GitHub](https://github.com/CleanDock-Org/CleanDock)
