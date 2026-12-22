@@ -1,4 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#[allow(dead_code)]
+#[path = "../platform/system/protected_storage.rs"]
+mod protected_storage;
 use eframe::egui::*;
 use std::{
     io::{Read, Seek, SeekFrom, Write},
@@ -10,6 +13,7 @@ use std::{
 const MARKER: &[u8; 8] = b"CDSETUP1";
 fn install() -> anyhow::Result<()> {
     use anyhow::Context as _;
+    use sha2::{Digest, Sha256};
     let mut source = std::fs::File::open(std::env::current_exe()?)?;
     let end = source.seek(SeekFrom::End(0))?;
     anyhow::ensure!(end > 16, "Missing installer payload");
@@ -20,7 +24,7 @@ fn install() -> anyhow::Result<()> {
     source.read_exact(&mut marker)?;
     let size = u64::from_le_bytes(size);
     anyhow::ensure!(
-        &marker == MARKER && size > 0 && size < end - 16,
+        &marker == MARKER && size > 0 && size <= 150 * 1024 * 1024 && size < end - 16,
         "Invalid installer payload"
     );
     source.seek(SeekFrom::Start(end - 16 - size))?;
@@ -31,32 +35,59 @@ fn install() -> anyhow::Result<()> {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos()
     ));
+    let _temp_guard = protected_storage::directory(&std::env::temp_dir(), false)?;
     std::fs::create_dir(&dir)?;
+    let dir_guard = protected_storage::directory(&dir, false)?;
     let mut safe_to_clean = true;
     let result = (|| -> anyhow::Result<()> {
         let path = dir.join("install-engine.exe");
-        let mut out = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        anyhow::ensure!(
-            std::io::copy(&mut source.take(size), &mut out)? == size,
-            "Incomplete payload"
-        );
-        out.flush()?;
+        let mut out = protected_storage::create_new(&path)?;
+        let mut hash = Sha256::new();
+        let mut remaining = size;
+        let mut buffer = [0u8; 64 * 1024];
+        while remaining > 0 {
+            let count = remaining.min(buffer.len() as u64) as usize;
+            source.read_exact(&mut buffer[..count])?;
+            hash.update(&buffer[..count]);
+            out.write_all(&buffer[..count])?;
+            remaining -= count as u64;
+        }
+        out.sync_all()?;
         drop(out);
+        let (_engine_guard, mut engine_file) = protected_storage::open_read(&path)?;
+        anyhow::ensure!(
+            engine_file.metadata()?.len() == size,
+            "Installer payload changed size"
+        );
+        let mut staged_hash = Sha256::new();
+        loop {
+            let n = engine_file.read(&mut buffer)?;
+            if n == 0 {
+                break;
+            }
+            staged_hash.update(&buffer[..n]);
+        }
+        anyhow::ensure!(
+            hash.finalize() == staged_hash.finalize(),
+            "Installer payload changed before launch"
+        );
         let mut engine = std::process::Command::new(&path)
             .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"])
             .spawn()
             .context("Start installation engine")?;
         safe_to_clean = false;
+        drop(engine_file);
         let status = engine.wait().context("Wait for installation engine")?;
         safe_to_clean = true;
         anyhow::ensure!(status.success(), "Installation failed: {status}");
         Ok(())
     })();
     if safe_to_clean {
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = protected_storage::remove_file(&dir.join("install-engine.exe"));
+    }
+    drop(dir_guard);
+    if safe_to_clean {
+        let _ = std::fs::remove_dir(&dir);
     }
     result
 }

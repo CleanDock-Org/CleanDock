@@ -1,3 +1,8 @@
+; The normal build passes AppIcon from config/artwork.ini.
+#ifndef AppIcon
+#error "Set AppIcon from config/artwork.ini by running build.ps1 -Package."
+#endif
+
 [Setup]
 AppId={{B6C2E0E2-6D3B-4F61-9C2A-0C1EA4D0C001}
 AppName=CleanDock
@@ -35,8 +40,8 @@ UninstallDisplayName=CleanDock
 UninstallDisplayIcon={app}\cleandock.exe
 
 ; Use custom icon only when available
-#if FileExists("cleandock.ico")
-SetupIconFile=cleandock.ico
+#if FileExists(AppIcon)
+SetupIconFile={#AppIcon}
 #endif
 
 ; Use built-in wizard graphics
@@ -60,12 +65,12 @@ Source: "{#SourceExe}"; DestName: "clean-maintenance.exe"; Flags: dontcopy noenc
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "cleandock.exe"; Flags: ignoreversion
 
 ; Install custom icon if available
-#if FileExists("cleandock.ico")
-Source: "cleandock.ico"; DestDir: "{app}"; Flags: ignoreversion
+#if FileExists(AppIcon)
+Source: "{#AppIcon}"; DestDir: "{app}"; DestName: "cleandock.ico"; Flags: ignoreversion
 #endif
 
 [Icons]
-#if FileExists("cleandock.ico")
+#if FileExists(AppIcon)
 Name: "{autoprograms}\CleanDock"; Filename: "{app}\cleandock.exe"; IconFilename: "{app}\cleandock.ico"
 Name: "{autodesktop}\CleanDock"; Filename: "{app}\cleandock.exe"; IconFilename: "{app}\cleandock.ico"; Tasks: desktopicon
 #else

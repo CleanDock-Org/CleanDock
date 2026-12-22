@@ -23,6 +23,38 @@ pub fn dock_rect(screen: Rect, size: Vec2, x: f32, y: f32) -> Rect {
         size,
     )
 }
+/// Preserve alignment along the edge, while allowing a separate edge gap.
+pub fn dock_rect_margin(
+    screen: Rect,
+    size: Vec2,
+    x: f32,
+    y: f32,
+    edge: crate::settings::DockEdge,
+    margin: f32,
+) -> Rect {
+    use crate::settings::DockEdge::*;
+    let rect = dock_rect(screen, size, x, y);
+    let gap = margin.clamp(0.0, 36.0);
+    let cross = if edge.vertical() {
+        screen.width() - rect.width()
+    } else {
+        screen.height() - rect.height()
+    };
+    let delta = gap.min(cross.max(0.0)) - 6.0;
+    let offset = match edge {
+        Top => vec2(0.0, delta),
+        Bottom => vec2(0.0, -delta),
+        Left => vec2(delta, 0.0),
+        Right => vec2(-delta, 0.0),
+    };
+    rect.translate(offset).translate(vec2(
+        (screen.left() - (rect.left() + offset.x)).max(0.0)
+            - ((rect.right() + offset.x) - screen.right()).max(0.0),
+        (screen.top() - (rect.top() + offset.y)).max(0.0)
+            - ((rect.bottom() + offset.y) - screen.bottom()).max(0.0),
+    ))
+}
+
 pub fn position_for_center(screen: Rect, size: Vec2, center: eframe::egui::Pos2) -> (f32, f32) {
     let margin = 6.;
     let origin = screen.min + vec2(margin, margin) + size / 2.;
@@ -329,6 +361,31 @@ mod position_tests {
             assert!(screen.contains_rect(p));
             assert!(!p.intersects(dock));
             assert!(p.height() > 0.);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn customizable_edge_gap_stays_inside_screen() {
+    use crate::settings::DockEdge;
+    let screen = Rect::from_min_size(pos2(-1920., 40.), vec2(1920., 1080.));
+    for gap in [0.0, 6.0, 36.0] {
+        for (edge, x, y) in [
+            (DockEdge::Top, 0.5, 0.0),
+            (DockEdge::Bottom, 0.5, 1.0),
+            (DockEdge::Left, 0.0, 0.5),
+            (DockEdge::Right, 1.0, 0.5),
+        ] {
+            let rect = dock_rect_margin(screen, vec2(200., 60.), x, y, edge, gap);
+            assert!(screen.contains(rect.min) && screen.contains(rect.max));
+            let actual = match edge {
+                DockEdge::Top => rect.top() - screen.top(),
+                DockEdge::Bottom => screen.bottom() - rect.bottom(),
+                DockEdge::Left => rect.left() - screen.left(),
+                DockEdge::Right => screen.right() - rect.right(),
+            };
+            assert!((actual - gap).abs() < 0.01);
         }
     }
 }

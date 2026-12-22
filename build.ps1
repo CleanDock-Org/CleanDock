@@ -74,16 +74,29 @@ $iscc = $null
 if ($Package) {
     # Release builds must embed the same supplied artwork as cargo run.
     $env:CLEANDOCK_REQUIRE_ICONS = '1'
-    $requiredIcons = @('CleanDock-MenuLogo.ico', 'CleanDockSettingsIcon-White.ico',
-        'CleanDockSettingsIcon-Dark.ico',
-        'SettingsGeneral-Icon.ico', 'SettingsSoftware-Icon.ico', 'SettingAbout-Icon.ico',
-        'CheckForUpdsIconWhite.ico', 'CheckForUpdsBlack.ico', 'DesktopDockWhite.ico', 'DesktopDockDark.ico')
-    foreach ($name in $requiredIcons) {
-        $path = Join-Path $PSScriptRoot "installer\$name"
+    # Read the same stable-name/source mapping as build.rs.
+    $artwork = ConvertFrom-StringData (Get-Content -LiteralPath 'config/artwork.ini' -Raw)
+    $missingArtwork = @()
+    foreach ($name in $artwork.Keys) {
+        $relative = [string]$artwork[$name]
+        $parts = $relative -split '/'
+        if ($relative -notmatch '^icons/(?:[A-Za-z0-9 _.-]+/)*[A-Za-z0-9 _.-]+\.ico$' -or
+            ($parts | Where-Object { $_ -eq '.' -or $_ -eq '..' -or $_.EndsWith(' ') -or $_.EndsWith('.') })) {
+            throw "Invalid artwork path in config/artwork.ini for ${name}: $relative"
+        }
+        $path = Join-Path $PSScriptRoot $relative
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-            throw "Missing release artwork: installer/$name. Add and commit the icon before releasing."
+            $missingArtwork += "${name}: $relative"
         }
     }
+    if ($missingArtwork.Count -gt 0) {
+        throw ("Missing required release artwork. Edit config/artwork.ini:" + [Environment]::NewLine +
+            ($missingArtwork -join [Environment]::NewLine))
+    }
+    if (-not $artwork.ContainsKey('cleandock.ico')) {
+        throw 'Missing application icon mapping in config/artwork.ini.'
+    }
+    $appIcon = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot ([string]$artwork['cleandock.ico']))).Path
     $version = [regex]::Match(
         (Get-Content Cargo.toml -Raw),
         '(?m)^version\s*=\s*"([^"]+)"'
@@ -264,6 +277,7 @@ if ($Package) {
     & $iscc `
         "/DAppVersion=$version" `
         "/DSourceExe=$exe" `
+        "/DAppIcon=$appIcon" `
         "/DSourceExeSHA256=$sourceExeSha256" `
         "/DRepo=$Repo" `
         "installer\cleandock.iss"
