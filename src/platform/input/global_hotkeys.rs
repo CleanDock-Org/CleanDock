@@ -25,15 +25,21 @@ const NO_REPEAT: u32 = 0x4000;
 pub(super) struct Registration {
     desired: Option<Shortcuts>,
     active: [Option<Shortcut>; 4],
+    /// A binding could not be registered (usually another app holds it); retry later.
+    failed: bool,
 }
 impl Registration {
     /// Only called on the thread that owns the registered IDs.
     pub(super) fn sync(&mut self, desired: Shortcuts, tx: &Sender<Event>) {
-        if self.desired == Some(desired) {
+        let changed = self.desired != Some(desired);
+        if !changed && !self.failed {
             return;
         }
-        self.clear();
-        self.desired = Some(desired);
+        if changed {
+            self.clear();
+            self.desired = Some(desired);
+        }
+        self.failed = false;
         if !desired.enabled {
             return;
         }
@@ -41,6 +47,9 @@ impl Registration {
             let Some(binding) = desired.get(action).filter(|b| b.valid()) else {
                 continue;
             };
+            if self.active[i] == Some(binding) {
+                continue;
+            }
             // SAFETY: documented thread-local registration, bounded IDs and
             // validated virtual-key/modifier values; clear unregisters each ID.
             let ok = unsafe {
@@ -55,13 +64,22 @@ impl Registration {
             if ok {
                 self.active[i] = Some(binding);
             } else {
-                let _ = tx.send(Event::Notice(format!(
-                    "{} shortcut ({}) unavailable. Choose another in General → Keyboard Shortcuts.",
-                    action.label(),
-                    binding.label()
-                )));
+                self.failed = true;
+                // Tell the user once per settings change, not on every retry.
+                if changed {
+                    let _ = tx.send(Event::Notice(format!(
+                        "{} shortcut ({}) unavailable. Choose another in General → Keyboard Shortcuts.",
+                        action.label(),
+                        binding.label()
+                    )));
+                }
             }
         }
+    }
+
+    /// True while some enabled binding is not registered and should be retried.
+    pub(super) fn needs_retry(&self) -> bool {
+        self.failed
     }
 
     pub(super) fn dispatch(&self, msg: &MSG, tx: &Sender<Event>) -> bool {

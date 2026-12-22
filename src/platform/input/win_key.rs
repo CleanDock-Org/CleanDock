@@ -195,9 +195,19 @@ pub fn spawn(tx: Sender<Event>) {
         THREAD.store(GetCurrentThreadId(), Ordering::Release);
         let mut hook: Option<HHOOK> = None;
         let mut shortcuts = super::global_hotkeys::Registration::default();
+        // Thread timer (no window) that re-tries bindings another app was holding.
+        let mut retry_timer = 0usize;
         loop {
             if let Some(desired) = *SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()) {
                 shortcuts.sync(desired, &tx);
+            }
+            if shortcuts.needs_retry() {
+                if retry_timer == 0 {
+                    retry_timer = SetTimer(None, 0, 30_000, None);
+                }
+            } else if retry_timer != 0 {
+                let _ = KillTimer(None, retry_timer);
+                retry_timer = 0;
             }
             if ACTIVE.load(Ordering::Acquire) && hook.is_none() {
                 reset();
@@ -238,7 +248,9 @@ pub fn spawn(tx: Sender<Event>) {
                     THREAD.store(0, Ordering::Release);
                     return;
                 }
-                if msg.message == SYNC_HOOK {
+                if msg.message == SYNC_HOOK
+                    || (msg.message == WM_TIMER && retry_timer != 0 && msg.wParam.0 == retry_timer)
+                {
                     break;
                 }
                 if !shortcuts.dispatch(&msg, &tx) { DispatchMessageW(&msg); }

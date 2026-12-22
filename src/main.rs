@@ -56,6 +56,24 @@ fn shutdown() -> anyhow::Result<()> {
     platform::taskbar::restore_with_retry(3)
 }
 
+/// `path` relative to `base`, comparing components case-insensitively like Windows does.
+fn relative_to_ignore_case(
+    path: &std::path::Path,
+    base: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let mut path = path.components();
+    for expected in base.components() {
+        let actual = path.next()?;
+        if !actual
+            .as_os_str()
+            .eq_ignore_ascii_case(expected.as_os_str())
+        {
+            return None;
+        }
+    }
+    Some(path.as_path().to_path_buf())
+}
+
 /// Validate a dedicated per-user setup destination before replacing files.
 fn validate_install_directory(path: &std::path::Path) -> anyhow::Result<()> {
     use anyhow::Context as _;
@@ -70,10 +88,10 @@ fn validate_install_directory(path: &std::path::Path) -> anyhow::Result<()> {
             .is_some_and(|n| n.eq_ignore_ascii_case("CleanDock")),
         "Install only into a dedicated folder named CleanDock."
     );
-    let relative = path.strip_prefix(&home).ok();
+    let relative = relative_to_ignore_case(path, &home);
     anyhow::ensure!(
         is_default
-            || relative.is_some_and(|r| {
+            || relative.as_ref().is_some_and(|r| {
                 !r.as_os_str().is_empty()
                     && !r
                         .components()
@@ -381,4 +399,22 @@ fn main() -> anyhow::Result<()> {
     }
     drop(rt);
     result.and(restored)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::relative_to_ignore_case;
+    use std::path::Path;
+
+    #[test]
+    fn profile_prefix_ignores_case() {
+        let rel = relative_to_ignore_case(
+            Path::new(r"c:\users\Name\Tools\CleanDock"),
+            Path::new(r"C:\Users\name"),
+        );
+        assert_eq!(rel.as_deref(), Some(Path::new(r"Tools\CleanDock")));
+        assert!(
+            relative_to_ignore_case(Path::new(r"D:\Tools"), Path::new(r"C:\Users\name")).is_none()
+        );
+    }
 }
