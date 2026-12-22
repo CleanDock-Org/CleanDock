@@ -12,7 +12,7 @@ pub(super) fn show(ui: &mut Ui, p: Palette, shortcuts: &mut Shortcuts) {
             &mut shortcuts.enabled,
             defaults.enabled,
             "Enable keyboard shortcuts",
-            "Use CleanDock shortcuts even while another app is focused.",
+            "Use DesktopUI shortcuts even while another app is focused.",
             Some(Icon::Sliders),
         );
         msg(ui, p, "These work even when another application is focused. Common combinations such as Ctrl + S may intercept that application's own shortcuts. Change or disable any binding below.");
@@ -70,6 +70,14 @@ pub(super) fn show(ui: &mut Ui, p: Palette, shortcuts: &mut Shortcuts) {
                         }
                     });
                     let error = Id::new(("shortcut-conflict", action.label()));
+                    if shortcuts.enabled && original.is_some() && candidate == original {
+                        let status = crate::platform::win_key::shortcut_status(action);
+                        ui.label(match status {
+                            1 => "Registered with Windows",
+                            2 => "Unavailable — Windows refused this shortcut",
+                            _ => "Awaiting registration",
+                        });
+                    }
                     if candidate != original {
                         if candidate.is_some_and(|b| shortcuts.conflicts(action, b)) {
                             ui.ctx().data_mut(|d| d.insert_temp(error, true));
@@ -94,13 +102,15 @@ pub(super) fn show(ui: &mut Ui, p: Palette, shortcuts: &mut Shortcuts) {
             }
         });
         if ui.button("Reset all shortcuts").clicked() {
+            let enabled = shortcuts.enabled;
             *shortcuts = defaults;
+            shortcuts.enabled = enabled;
             for action in ShortcutAction::ALL {
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(Id::new(("shortcut-conflict", action.label())), false)
                 });
             }
         }
-        msg(ui, p, "The emergency taskbar restore shortcut is unchanged. If Windows refuses a registration, CleanDock reports it instead of overriding another application's global shortcut.");
+        msg(ui, p, "The emergency taskbar restore shortcut is unchanged. If Windows refuses a registration, DesktopUI reports it instead of overriding another application's global shortcut.");
     });
 }

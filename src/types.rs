@@ -1,5 +1,5 @@
 // ============================================================
-// CleanDock - Shared Application Types
+// DesktopUI - Shared Application Types
 //
 // Plain data shared between:
 // - Windows platform monitoring
@@ -116,7 +116,7 @@ pub struct RadioSnapshot {
     pub connected: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LauncherEntry {
     pub name: String,
     pub target: PathBuf,

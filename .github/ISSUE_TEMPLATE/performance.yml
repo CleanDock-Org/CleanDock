@@ -1,59 +1,47 @@
-name: Performance problem
-description: High CPU, memory or GPU use, lag or slow animations
-title: "[Performance]: "
-labels: [performance]
+name: Installer or update problem
+description: Installing, updating, uninstalling or the update check fails
+title: "[Install]: "
+labels: [installer]
 body:
   - type: markdown
     attributes:
       value: |
-        Please search [existing issues](https://github.com/CleanDock-Team/CleanDock/issues) first.
+        Please search [existing issues](https://github.com/DesktopUI-Team/DesktopUI/issues) first.
         Do not paste passwords, Wi-Fi keys, tokens or personal files. Remove personal paths and
         network names from logs and screenshots. For security problems, do **not** open a public
         issue; use the security link on the issue chooser page.
   - type: input
     id: version
     attributes:
-      label: CleanDock version
-      description: Shown in CleanDock Settings, on the Updates and About pages.
-      placeholder: "e.g. 0.5.22"
+      label: DesktopUI version (if installed) and version you tried to install
     validations:
       required: true
   - type: input
     id: windows
     attributes:
       label: Windows version and build
-      description: "Press Win + R, type `winver` and copy the version and build."
-      placeholder: "e.g. Windows 11 24H2 (build 26100)"
     validations:
       required: true
   - type: dropdown
-    id: mode
-    attributes:
-      label: Taskbar mode
-      options:
-        - Floating (alongside the Windows taskbar)
-        - Replacement (Windows taskbar hidden)
-        - Not sure
-    validations:
-      required: true
-  - type: textarea
     id: what
     attributes:
-      label: What is slow or heavy?
-      description: Include numbers if you have them, such as CPU or memory shown in Task Manager.
+      label: Which installer or step?
+      options:
+        - Web installer
+        - Offline setup
+        - Portable ZIP
+        - In-app update
+        - Uninstall
+        - Update check
     validations:
       required: true
   - type: textarea
-    id: hardware
+    id: details
     attributes:
-      label: Hardware
-      description: CPU, GPU, RAM, number of monitors and their resolution and scaling.
+      label: What happened?
+      description: Include the exact message shown.
     validations:
       required: true
-  - type: textarea
-    id: steps
-    attributes:
-      label: How can we see it?
   - type: dropdown
     id: ai_used
     attributes:

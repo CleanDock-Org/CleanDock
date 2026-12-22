@@ -9,6 +9,7 @@ use windows::{
     core::w,
     Win32::{Foundation::*, System::Threading::*},
 };
+// Keep the pre-rebrand event identity so setup can safely stop older builds.
 static EVENT: AtomicIsize = AtomicIsize::new(0);
 
 pub fn register() -> Result<()> {
@@ -43,7 +44,7 @@ pub fn prepare() -> Result<()> {
                 return super::taskbar::restore_with_retry(3);
             }
         }
-        anyhow::bail!("CleanDock is still running. Quit it from the dock menu and try again.");
+        anyhow::bail!("DesktopUI is still running. Quit it from the dock menu and try again.");
     }
     super::taskbar::restore_with_retry(3)
 }

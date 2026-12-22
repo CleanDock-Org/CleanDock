@@ -4,15 +4,15 @@ param(
     [switch]$SkipTests,
     [switch]$Lint,
     [switch]$PreviewPackage,
-    [string]$SigningThumbprint = $env:CLEANDOCK_SIGNING_THUMBPRINT,
-    [string]$Repo = $env:CLEANDOCK_UPDATE_REPO
+    [string]$SigningThumbprint = $env:DESKTOPUI_SIGNING_THUMBPRINT,
+    [string]$Repo = $env:DESKTOPUI_UPDATE_REPO
 )
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $target = "x86_64-pc-windows-msvc"
-$exe = Join-Path $PSScriptRoot "target\$target\release\cleandock.exe"
+$exe = Join-Path $PSScriptRoot "target\$target\release\DesktopUI.exe"
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -42,26 +42,20 @@ function Get-GitOutput {
 
 # ── Detect GitHub repository ─────────────────────────────────────────────────
 
+# Default to the official release repository; explicit -Repo/environment overrides remain.
 if (-not $Repo) {
-    $origin = Get-GitOutput remote get-url origin
-    if ($origin -match '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$') {
-        $Repo = $Matches[1]
-    }
-}
-
-if (-not $Repo) {
-    $Repo = "CleanDock-Org/CleanDock"
+    $Repo = "DesktopUI-Team/DesktopUI"
 }
 
 if ($Repo -notmatch '^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$') {
     throw "Use -Repo owner/repository (without a URL)."
 }
 
-$env:CLEANDOCK_UPDATE_REPO = $Repo
+$env:DESKTOPUI_UPDATE_REPO = $Repo
 
 Write-Host ""
 Write-Host "========================================" -ForegroundColor Cyan
-Write-Host "       CleanDock Build System" -ForegroundColor Cyan
+Write-Host "       DesktopUI Build System" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host "GitHub releases: https://github.com/$Repo/releases"
 Write-Host "Build target: $target"
@@ -73,7 +67,7 @@ $iscc = $null
 
 if ($Package) {
     # Release builds must embed the same supplied artwork as cargo run.
-    $env:CLEANDOCK_REQUIRE_ICONS = '1'
+    $env:DESKTOPUI_REQUIRE_ICONS = '1'
     # Read the same stable-name/source mapping as build.rs.
     $artwork = ConvertFrom-StringData (Get-Content -LiteralPath 'config/artwork.ini' -Raw)
     $missingArtwork = @()
@@ -85,7 +79,11 @@ if ($Package) {
             throw "Invalid artwork path in config/artwork.ini for ${name}: $relative"
         }
         $path = Join-Path $PSScriptRoot $relative
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        $optionalPlaceholder = $name -cmatch '^Settings(ControlCenter|PrivacySafety|Issues)-(Light|Dark)\.ico$' -and
+            $relative -ceq "icons/PLACEHOLDER-$name"
+        $optionalIssueArtwork = ($name -ceq 'SettingsIssues-Light.ico' -and $relative -ceq 'icons/Settings-Issues-LightMode.ico') -or
+            ($name -ceq 'SettingsIssues-Dark.ico' -and $relative -ceq 'icons/Settings-Issues-DarkMode.ico')
+        if (-not ($optionalPlaceholder -or $optionalIssueArtwork) -and -not (Test-Path -LiteralPath $path -PathType Leaf)) {
             $missingArtwork += "${name}: $relative"
         }
     }
@@ -93,10 +91,10 @@ if ($Package) {
         throw ("Missing required release artwork. Edit config/artwork.ini:" + [Environment]::NewLine +
             ($missingArtwork -join [Environment]::NewLine))
     }
-    if (-not $artwork.ContainsKey('cleandock.ico')) {
+    if (-not $artwork.ContainsKey('DesktopUI.ico')) {
         throw 'Missing application icon mapping in config/artwork.ini.'
     }
-    $appIcon = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot ([string]$artwork['cleandock.ico']))).Path
+    $appIcon = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot ([string]$artwork['DesktopUI.ico']))).Path
     $version = [regex]::Match(
         (Get-Content Cargo.toml -Raw),
         '(?m)^version\s*=\s*"([^"]+)"'
@@ -109,8 +107,8 @@ if ($Package) {
         throw "Use a stable x.y.z version, or explicitly use -PreviewPackage with x.y.z-beta.N or x.y.z-rc.N."
     }
 
-    if (-not (Test-Path -LiteralPath "installer\cleandock.iss" -PathType Leaf)) {
-        throw "installer\cleandock.iss was not found."
+    if (-not (Test-Path -LiteralPath "installer\DesktopUI.iss" -PathType Leaf)) {
+        throw "installer\DesktopUI.iss was not found."
     }
 
     Write-Step "Locating Inno Setup..."
@@ -185,7 +183,7 @@ if ($SkipTests) {
     }
 }
 else {
-    Write-Step "Running CleanDock tests..."
+    Write-Step "Running DesktopUI tests..."
     Invoke-Native cargo test --locked --target $target
 }
 
@@ -193,17 +191,17 @@ else {
 
 if ($Run) {
     # A running copy locks the exe and makes the linker fail.
-    $running = @(Get-Process cleandock -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
+    $running = @(Get-Process DesktopUI -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
     if ($running.Count -gt 0) {
-        Write-Host "Requesting clean shutdown so CleanDock can be rebuilt..." -ForegroundColor Yellow
+        Write-Host "Requesting clean shutdown so DesktopUI can be rebuilt..." -ForegroundColor Yellow
         $maintenance = Start-Process -FilePath $exe -ArgumentList '--prepare-maintenance' -Wait -PassThru -WindowStyle Hidden
-        if ($maintenance.ExitCode -ne 0 -or @(Get-Process cleandock -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }).Count -gt 0) {
-            throw "CleanDock could not shut down safely. Quit it from the dock menu, ensure the Windows taskbar is restored, and retry."
+        if ($maintenance.ExitCode -ne 0 -or @(Get-Process DesktopUI -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }).Count -gt 0) {
+            throw "DesktopUI could not shut down safely. Quit it from the dock menu, ensure the Windows taskbar is restored, and retry."
         }
     }
 }
 
-$bins = @('cleandock')
+$bins = @('DesktopUI')
 if ($Package) {
     $bins += @('downloader', 'web_installer', 'setup')
 }
@@ -234,33 +232,33 @@ if ($SigningThumbprint) {
     $signingCertificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$thumb" -ErrorAction Stop
     if (-not $signingCertificate.HasPrivateKey) { throw "Signing certificate has no private key." }
 }
-function Set-CleanDockFileSignature([string]$Path) {
+function Set-DesktopUIFileSignature([string]$Path) {
     if ($null -eq $signingCertificate) { return }
     $signature = Set-AuthenticodeSignature -LiteralPath $Path -Certificate $signingCertificate -HashAlgorithm SHA256
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
         throw "Signing failed for $Path ($($signature.Status))."
     }
 }
-Set-CleanDockFileSignature $exe
+Set-DesktopUIFileSignature $exe
 if ($Package) {
-    Set-CleanDockFileSignature (Join-Path $PSScriptRoot "target\$target\release\downloader.exe")
-    Set-CleanDockFileSignature (Join-Path $PSScriptRoot "target\$target\release\web_installer.exe")
+    Set-DesktopUIFileSignature (Join-Path $PSScriptRoot "target\$target\release\downloader.exe")
+    Set-DesktopUIFileSignature (Join-Path $PSScriptRoot "target\$target\release\web_installer.exe")
 }
 
 # ── Package release files ────────────────────────────────────────────────────
 
 if ($Package) {
-    Write-Step "Packaging CleanDock v$version"
+    Write-Step "Packaging DesktopUI v$version"
 
     $dist = New-Item `
         -ItemType Directory `
         -Path (Join-Path $PSScriptRoot "dist") `
         -Force
 
-    $setup = Join-Path $dist.FullName "CleanDock-Setup-$version.exe"
-    $downloader = Join-Path $dist.FullName "CleanDock-Downloader.exe"
-    $web_installer = Join-Path $dist.FullName "CleanDock-Web-Installer.exe"
-    $portable = Join-Path $dist.FullName "cleandock-v$version-$target.zip"
+    $setup = Join-Path $dist.FullName "DesktopUI-Setup-$version.exe"
+    $downloader = Join-Path $dist.FullName "DesktopUI-Downloader.exe"
+    $web_installer = Join-Path $dist.FullName "DesktopUI-Web-Installer.exe"
+    $portable = Join-Path $dist.FullName "DesktopUI-v$version-$target.zip"
     $checksums = Join-Path $dist.FullName "SHA256SUMS.txt"
 
     # Remove stale output files
@@ -280,7 +278,7 @@ if ($Package) {
         "/DAppIcon=$appIcon" `
         "/DSourceExeSHA256=$sourceExeSha256" `
         "/DRepo=$Repo" `
-        "installer\cleandock.iss"
+        "installer\DesktopUI.iss"
 
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setup)) {
         throw "Installer compilation failed."
@@ -291,7 +289,7 @@ if ($Package) {
 
     # Sign the embedded Inno engine before wrapping it. Do not sign the
     # outer wrapper: Authenticode appends data after its final CDSETUP1 marker.
-    Set-CleanDockFileSignature $setup
+    Set-DesktopUIFileSignature $setup
     if ($null -ne $signingCertificate) {
         Write-Host "Outer graphical setup remains unsigned to preserve its payload marker." -ForegroundColor Yellow
     }
@@ -409,9 +407,9 @@ else {
     Write-Host ("Done in {0:mm\:ss}." -f $timer.Elapsed) -ForegroundColor Green
 }
 
-# ── Launch CleanDock if requested ────────────────────────────────────────────
+# ── Launch DesktopUI if requested ────────────────────────────────────────────
 
 if ($Run) {
-    Write-Host "Launching CleanDock..." -ForegroundColor Cyan
+    Write-Host "Launching DesktopUI..." -ForegroundColor Cyan
     Start-Process $exe
 }

@@ -103,6 +103,8 @@ pub(super) fn reset_appearance(next: &mut Settings) {
     next.live_previews = d.live_previews;
     next.animations = d.animations;
     next.low_resource_mode = d.low_resource_mode;
+    next.performance_profile = d.performance_profile;
+    next.suspend_inactive_displays = d.suspend_inactive_displays;
     next.compact_rendering = d.compact_rendering;
     next.show_running = d.show_running;
     next.show_tooltips = d.show_tooltips;
@@ -118,6 +120,7 @@ pub(super) fn reset_appearance(next: &mut Settings) {
     next.animation_profile = d.animation_profile;
     next.classic_settings_ui = d.classic_settings_ui;
     next.reduced_motion = d.reduced_motion;
+    next.follow_windows_motion = d.follow_windows_motion;
     next.battery_saver_mode = d.battery_saver_mode;
     next.show_recent_apps = d.show_recent_apps;
     next.folder_stacks = d.folder_stacks;
@@ -886,6 +889,21 @@ pub(super) fn appearance_tab(
             });
 
             settings_card(ui, p, "Performance and animation", |ui| {
+                ui.label("Performance profile");
+                ComboBox::from_id_salt("performance-profile")
+                    .selected_text(next.performance_profile.label())
+                    .show_ui(ui, |ui| {
+                        for profile in crate::performance::Profile::ALL {
+                            ui.selectable_value(
+                                &mut next.performance_profile,
+                                profile,
+                                profile.label(),
+                            );
+                        }
+                    });
+                resettable_detail_switch(ui, p, &mut next.suspend_inactive_displays, true,
+                    "Suspend inactive displays", "After five minutes, release secondary dock and TopBar rendering resources. Wake when activity is observed; primary navigation remains available.", Some(Icon::Power));
+
                 resettable_detail_switch(
                     ui, p, &mut next.low_resource_mode, factory_settings().low_resource_mode,
                     "Low-resource mode",
@@ -1071,7 +1089,7 @@ pub(super) fn appearance_tab(
                     "Previous and next virtual desktop in dock menus",
                 );
                 resettable_detail_switch(ui,p,&mut next.startup_app_actions,false,"Per-app sign-in shortcuts",
-                    "Add or remove a CleanDock-owned Startup shortcut from an app's right-click menu. Turning this menu off does not delete existing shortcuts; remove them first if desired.",None);
+                    "Add or remove a DesktopUI-owned Startup shortcut from an app's right-click menu. Turning this menu off does not delete existing shortcuts; remove them first if desired.",None);
                 resettable_detail_switch(ui,p,&mut next.remember_running_order,false,"Remember running application order",
                     "Stores app identities and their order locally so returning apps keep a stable position.",None);
                 if ui.button("Forget saved running order").clicked() {
@@ -1127,7 +1145,7 @@ pub(super) fn appearance_tab(
                     p,
                     &mut next.temporary_pins_enabled,
                     true,
-                    "Temporary pins (until CleanDock exits)",
+                    "Temporary pins (until DesktopUI exits)",
                 );
                 resettable_switch(
                     ui,
@@ -1322,7 +1340,7 @@ pub(super) fn appearance_tab(
                     p,
                     &mut next.launcher_settings_search,
                     true,
-                    "Search CleanDock settings",
+                    "Search DesktopUI settings",
                 );
                 resettable_switch(
                     ui,
@@ -1507,7 +1525,7 @@ pub(super) fn appearance_tab(
                     ui,
                     p,
                     &format!(
-                        "{} connected display(s). CleanDock supports up to three.",
+                        "{} connected display(s). DesktopUI supports up to three.",
                         monitors
                     ),
                 );
@@ -1859,6 +1877,20 @@ fn app_rules(ui: &mut Ui, p: Palette, next: &mut Settings, icons: bool) {
                         &mut rule.hide_from_launcher,
                         false,
                         "Exclude from launcher app results",
+                    );
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut rule.quiet_dock,
+                        false,
+                        "Reduce dock motion and alerts while this app is focused",
+                    );
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut rule.no_previews,
+                        false,
+                        "Disable live previews while this app is focused",
                     );
                     ui.add_enabled_ui(rule.saved_window.is_some(), |ui| {
                         resettable_switch(

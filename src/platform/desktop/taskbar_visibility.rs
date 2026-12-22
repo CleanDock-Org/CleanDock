@@ -14,7 +14,7 @@ use std::{
         mpsc::{self, SyncSender},
         Mutex, OnceLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::broadcast::Sender;
 use windows::{
@@ -32,6 +32,7 @@ static READY: AtomicBool = AtomicBool::new(false);
 static WAKE: OnceLock<SyncSender<()>> = OnceLock::new();
 // Serialize journaling/hide against restoration, even if exit happens during a scan.
 static SERIAL: Mutex<()> = Mutex::new(());
+static JOURNAL_BUDGET: OnceLock<Mutex<crate::write_budget::Window>> = OnceLock::new();
 const INTERVAL: Duration = Duration::from_millis(75);
 
 fn path() -> PathBuf {
@@ -51,6 +52,21 @@ fn write_journal(journal: &VisibilityJournal) -> Result<()> {
     ensure!(
         data.len() <= 256 * 1024,
         "Taskbar visibility recovery journal is too large"
+    );
+    // This path records NEW hides only. Restoration never consumes this
+    // budget, and no window is hidden when its required journal write fails.
+    let budget = JOURNAL_BUDGET.get_or_init(|| {
+        Mutex::new(crate::write_budget::Window::new(
+            24,
+            Duration::from_secs(60),
+        ))
+    });
+    ensure!(
+        budget
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(Instant::now()),
+        "New taskbar hides are paused by the write-rate limit"
     );
     crate::settings::write_atomic(&path(), &data)
 }
@@ -268,7 +284,7 @@ pub fn spawn(tx: Sender<Event>) {
         return;
     }
     match std::thread::Builder::new()
-        .name("cleandock-taskbar-visibility".into())
+        .name("desktopui-taskbar-visibility".into())
         .spawn(move || {
             let mut last_error = None;
             loop {
@@ -286,8 +302,12 @@ pub fn spawn(tx: Sender<Event>) {
                             }
                         }
                     }
-                    if let Err(mpsc::RecvTimeoutError::Disconnected) =
-                        receiver.recv_timeout(INTERVAL)
+                    let delay = if last_error.is_some() {
+                        Duration::from_secs(2)
+                    } else {
+                        INTERVAL
+                    };
+                    if let Err(mpsc::RecvTimeoutError::Disconnected) = receiver.recv_timeout(delay)
                     {
                         break;
                     }
