@@ -87,7 +87,7 @@ jobs:
             dist/DesktopUI-Setup-${{ steps.metadata.outputs.version }}.exe
             dist/DesktopUI-Downloader.exe
             dist/DesktopUI-Web-Installer.exe
-            dist/desktopui-v${{ steps.metadata.outputs.version }}-x86_64-pc-windows-msvc.zip
+            dist/DesktopUI-v${{ steps.metadata.outputs.version }}-x86_64-pc-windows-msvc.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
@@ -105,7 +105,7 @@ jobs:
           - DesktopUI-Setup-$env:PACKAGE_VERSION.exe (offline installer)
           - DesktopUI-Downloader.exe (online installer)
           - DesktopUI-Web-Installer.exe (custom Rust-based web installer)
-          - desktopui-v$env:PACKAGE_VERSION-x86_64-pc-windows-msvc.zip (portable app)
+          - DesktopUI-v$env:PACKAGE_VERSION-x86_64-pc-windows-msvc.zip (portable app)
           - SHA256SUMS.txt
 
           The app and downloader were built for Windows x64. Setup is unsigned unless a signing workflow is configured. Build-only runs do not publish a release or create a tag.
@@ -179,6 +179,21 @@ jobs:
           }
           # gh creates a draft, uploads all assets, then publishes; clients do
           # not discover an incomplete release. A failed upload may leave a draft.
-          gh release create $tag "dist/DesktopUI-Setup-$v.exe" "dist/DesktopUI-Downloader.exe" "dist/DesktopUI-Web-Installer.exe" "dist/desktopui-v$v-x86_64-pc-windows-msvc.zip" "dist/SHA256SUMS.txt" --repo $repo --verify-tag --title "DesktopUI $v" --notes-file CHANGELOG.md
+          # Generate public metadata only after package verification. The installer
+          # still requires the original SHA256SUMS.txt during installation.
+          $setup = Get-Item -LiteralPath "dist/DesktopUI-Setup-$v.exe"
+          $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = @{
+            tag_name = $tag
+            draft = $false
+            prerelease = $false
+            body = (Get-Content -LiteralPath CHANGELOG.md -Raw)
+            assets = @(
+              @{ name = $setup.Name; size = $setup.Length; digest = "sha256:$hash" }
+              @{ name = 'SHA256SUMS.txt' }
+            )
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath dist/updates.json -Encoding utf8NoBOM
+          gh release create $tag "dist/DesktopUI-Setup-$v.exe" "dist/DesktopUI-Downloader.exe" "dist/DesktopUI-Web-Installer.exe" "dist/DesktopUI-v$v-x86_64-pc-windows-msvc.zip" "dist/SHA256SUMS.txt" "dist/updates.json" --repo $repo --verify-tag --title "DesktopUI $v" --notes-file CHANGELOG.md
           if ($LASTEXITCODE -ne 0) { throw "Publishing failed. Check Releases for a draft; build artifacts remain downloadable." }
           "Published [DesktopUI $v](https://github.com/$repo/releases/tag/$tag)." >> $env:GITHUB_STEP_SUMMARY

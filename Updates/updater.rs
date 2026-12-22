@@ -137,38 +137,90 @@ fn parse_release_for_channel(rel: &serde_json::Value, beta: bool) -> Result<Rele
     })
 }
 
-/// Last `releases/latest` response and its ETag. A `304 Not Modified` reply to
-/// a conditional request does not count against GitHub's unauthenticated rate
-/// limit, which the two-minute update timer would otherwise exhaust.
-static LATEST_CACHE: Mutex<Option<(String, serde_json::Value)>> = Mutex::new(None);
-
-fn latest_metadata() -> Result<serde_json::Value> {
-    ensure!(valid_repo(REPO), "GitHub repository not configured");
-    let cached = LATEST_CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let mut request = client()?.get(format!(
-        "https://api.github.com/repos/{REPO}/releases/latest"
-    ));
-    if let Some((etag, _)) = &cached {
-        request = request.header(reqwest::header::IF_NONE_MATCH, etag);
-    }
-    let response = request.send()?;
-    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
-        if let Some((_, value)) = cached {
-            return Ok(value);
+// Serialize metadata requests across UI entry points. Public release assets
+// do not consume the REST API quota. Older releases retain an API fallback.
+#[derive(Default)]
+struct MetadataCache {
+    value: Option<serde_json::Value>,
+    etag: Option<String>,
+    checked: Option<Instant>,
+}
+static LATEST_CACHE: Mutex<MetadataCache> = Mutex::new(MetadataCache { value: None, etag: None, checked: None });
+static LIST_CACHE: Mutex<MetadataCache> = Mutex::new(MetadataCache { value: None, etag: None, checked: None });
+static API_GATE: Mutex<u64> = Mutex::new(0);
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+fn cooldown_path() -> Option<PathBuf> {
+    Some(dirs::config_dir()?.join("CleanDock").join("github-update-cooldown.json"))
+}
+fn api_metadata(cache: &mut MetadataCache, endpoint: &str) -> Result<serde_json::Value> {
+    let mut gate = API_GATE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = unix_now();
+    if let Some(path) = cooldown_path() {
+        if let Ok(bytes) = storage::read(&path, 4096) {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                if value["repo"].as_str() == Some(REPO) {
+                    *gate = (*gate).max(value["until"].as_u64().unwrap_or(0).min(now.saturating_add(86400)));
+                }
+            }
         }
     }
+    ensure!(now >= *gate, "GitHub update checks temporarily limited; retry in {} minutes", gate.saturating_sub(now).div_ceil(60));
+    let mut request = client()?.get(format!("https://api.github.com/repos/{REPO}/{endpoint}"));
+    if let Some(etag) = &cache.etag { request = request.header(reqwest::header::IF_NONE_MATCH, etag); }
+    let response = request.send()?;
+    if matches!(response.status().as_u16(), 403 | 429) {
+        let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+        let reset = header("x-ratelimit-reset").unwrap_or(now + 3600);
+        let retry = header("retry-after").unwrap_or(60);
+        *gate = reset.max(now.saturating_add(retry)).min(now.saturating_add(86400));
+        if let Some(path) = cooldown_path() {
+            if let Ok(bytes) = serde_json::to_vec(&serde_json::json!({"repo": REPO, "until": *gate})) {
+                let _ = storage::write_atomic(&path, &bytes);
+            }
+        }
+        bail!("GitHub update checks temporarily limited; retry in {} minutes", gate.saturating_sub(now).div_ceil(60));
+    }
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+        return cache.value.clone().context("Missing cached release metadata");
+    }
     let response = response.error_for_status()?;
-    let etag = response
-        .headers()
-        .get(reqwest::header::ETAG)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let value: serde_json::Value = serde_json::from_slice(&read_limited(response)?)?;
-    *LATEST_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = etag.map(|e| (e, value.clone()));
-    Ok(value)
+    cache.etag = response.headers().get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    Ok(serde_json::from_slice(&read_limited(response)?)?)
+}
+fn latest_metadata() -> Result<serde_json::Value> {
+    ensure!(valid_repo(REPO), "GitHub repository not configured");
+    let mut cache = LATEST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.checked.is_some_and(|t| t.elapsed() < Duration::from_secs(180)) {
+        return cache.value.clone().context("Update check cooling down; retry shortly");
+    }
+    cache.checked = Some(Instant::now());
+    let manifest = (|| -> Result<serde_json::Value> {
+        let url = format!("https://github.com/{REPO}/releases/latest/download/updates.json");
+        let value = serde_json::from_slice(&get_small(&client()?, &url)?)?;
+        parse_release(&value)?;
+        Ok(value)
+    })();
+    let result = match manifest {
+        Ok(value) => { cache.etag = None; Ok(value) },
+        Err(_) => api_metadata(&mut cache, "releases/latest"),
+    };
+    cache.value = result.as_ref().ok().cloned();
+    if result.is_err() { cache.etag = None; }
+    result
+}
+fn release_list() -> Result<serde_json::Value> {
+    ensure!(valid_repo(REPO), "GitHub repository not configured");
+    let mut cache = LIST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.checked.is_some_and(|t| t.elapsed() < Duration::from_secs(180)) {
+        return cache.value.clone().context("Update check cooling down; retry shortly");
+    }
+    cache.checked = Some(Instant::now());
+    let result = api_metadata(&mut cache, "releases?per_page=20");
+    cache.value = result.as_ref().ok().cloned();
+    if result.is_err() { cache.etag = None; }
+    result
 }
 
 /// The compiled repository is supplied by release CI or the local build script.
@@ -214,10 +266,7 @@ pub fn previous_stable() -> Status {
     let result = (|| -> Result<Release> {
         ensure!(valid_repo(REPO), "GitHub repository not configured");
         let installed = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
-        let json: serde_json::Value = serde_json::from_slice(&get_small(
-            &client()?,
-            &format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
-        )?)?;
+        let json = release_list()?;
         let rows = json.as_array().context("Invalid release list")?;
         let mut previous = Vec::new();
         for row in rows.iter().take(20) {
@@ -252,10 +301,7 @@ pub fn check_beta() -> Status {
     let result = (|| -> Result<Status> {
         ensure!(valid_repo(REPO), "GitHub repository not configured");
         let installed = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
-        let json: serde_json::Value = serde_json::from_slice(&get_small(
-            &client()?,
-            &format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
-        )?)?;
+        let json = release_list()?;
         let rows = json.as_array().context("Invalid release list")?;
         let mut candidates = Vec::new();
         for row in rows.iter().take(20) {

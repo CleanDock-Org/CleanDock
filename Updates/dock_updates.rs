@@ -142,7 +142,7 @@ impl DockApp {
         {
             return;
         }
-        if self.update_at.elapsed() >= Duration::from_secs(2 * 60) {
+        if self.update_at.elapsed() >= Duration::from_secs(3 * 60) {
             if !self.update.busy()
                 && !matches!(self.update, UpdateStatus::Available(_))
                 && self.retry_release.is_none()
