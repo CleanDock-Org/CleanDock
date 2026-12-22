@@ -78,7 +78,7 @@ pub fn prepare_topbar_popup(hwnd: HWND, desired: RECT, ready: bool) -> bool {
     }
 }
 
-/// Hide a known CleanDock popup immediately while eframe retires its viewport.
+/// Hide a known DesktopUI popup immediately while eframe retires its viewport.
 pub fn hide_topbar_popup(hwnd: HWND) {
     // The caller resolved the current-process HWND by its exact popup title.
     unsafe {
@@ -106,6 +106,20 @@ pub fn cursor_position() -> Option<(i32, i32)> {
 pub fn ensure_topmost(hwnd: HWND) {
     if unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize == 0 {
         keep_topmost(hwnd);
+    }
+}
+
+pub fn lower_launcher(hwnd: HWND) {
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -256,8 +270,8 @@ pub fn restore_foreground(dock: HWND, previous: isize) {
 }
 
 /// True only for the Explorer desktop itself or the explicitly authorized
-/// CleanDock TopBar flyout. Do not treat arbitrary Explorer windows (including
-/// File Explorer) or other CleanDock windows as the desktop.
+/// DesktopUI TopBar flyout. Do not treat arbitrary Explorer windows (including
+/// File Explorer) or other DesktopUI windows as the desktop.
 pub fn desktop_or_topbar_panel_foreground(panel_title: Option<&str>) -> bool {
     // All HWNDs are borrowed from the OS, never dereferenced or retained here.
     // No focus, shell, or taskbar state is changed by this read-only check.
@@ -278,7 +292,7 @@ pub fn desktop_or_topbar_panel_foreground(panel_title: Option<&str>) -> bool {
         if pid == std::process::id() {
             let mut title = [0u16; 256];
             let len = GetWindowTextW(foreground, &mut title).max(0) as usize;
-            if String::from_utf16_lossy(&title[..len]).starts_with("CleanDock TopBar ") {
+            if String::from_utf16_lossy(&title[..len]).starts_with("DesktopUI TopBar ") {
                 return true;
             }
         }
@@ -384,6 +398,8 @@ pub struct AcrylicBackdrop {
     active: bool,
     unsupported: bool,
     last: Option<(i32, i32, i32, i32, i32, bool)>,
+    configured_light: Option<bool>,
+    configured_region: Option<(i32, i32, i32)>,
     retry_after: Option<std::time::Instant>,
 }
 
@@ -423,7 +439,7 @@ impl AcrylicBackdrop {
             }
             let module = GetModuleHandleW(None).ok()?;
             let instance = HINSTANCE(module.0);
-            let class = w!("CleanDock.ControlCenterAcrylic");
+            let class = w!("DesktopUI.ControlCenterAcrylic");
             if !*CLASS.get_or_init(|| {
                 let wc = WNDCLASSW {
                     hInstance: instance,
@@ -442,7 +458,7 @@ impl AcrylicBackdrop {
             let h = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST,
                 class,
-                w!("CleanDock Control Center backdrop"),
+                w!("DesktopUI Control Center backdrop"),
                 WS_POPUP | WS_DISABLED,
                 0,
                 0,
@@ -524,22 +540,34 @@ impl AcrylicBackdrop {
         }
         // Hide before changing region/position so no old strip remains.
         self.hide();
-        let dark = BOOL::from(!light);
-        let accepted = unsafe {
-            DwmSetWindowAttribute(
-                backdrop,
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
-                (&dark as *const BOOL).cast(),
-                std::mem::size_of::<BOOL>() as u32,
-            )
-            .is_ok()
-        };
-        let rounded = HitRegion {
-            bounds: (0, 0, w, h),
-            diameter: diameter.clamp(0, w.min(h)),
-        };
-        if !accepted
-            || !set_hit_regions(backdrop, &[rounded])
+        if self.configured_light != Some(light) {
+            let dark = BOOL::from(!light);
+            let accepted = unsafe {
+                DwmSetWindowAttribute(
+                    backdrop,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    (&dark as *const BOOL).cast(),
+                    std::mem::size_of::<BOOL>() as u32,
+                )
+                .is_ok()
+            };
+            if accepted {
+                self.configured_light = Some(light);
+            } else {
+                self.configured_light = None;
+            }
+        }
+        let diameter = diameter.clamp(0, w.min(h));
+        let region = (w, h, diameter);
+        if self.configured_region != Some(region) {
+            let rounded = HitRegion {
+                bounds: (0, 0, w, h),
+                diameter,
+            };
+            self.configured_region = set_hit_regions(backdrop, &[rounded]).then_some(region);
+        }
+        if self.configured_light != Some(light)
+            || self.configured_region != Some(region)
             || unsafe { SetWindowPos(backdrop, dock, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW) }
                 .is_err()
             || unsafe { GetWindow(dock, GW_HWNDNEXT) }.ok() != Some(backdrop)
@@ -580,7 +608,7 @@ impl Drop for AcrylicBackdrop {
 }
 
 /// Locate only a viewport belonging to this process. Titles are private to
-/// CleanDock; never move a similarly titled window belonging to another app.
+/// DesktopUI; never move a similarly titled window belonging to another app.
 pub fn owned_viewport(title: &str) -> Option<HWND> {
     use windows::core::PCWSTR;
     let title = crate::platform::wide(title);
@@ -598,18 +626,42 @@ pub fn owned_viewport(title: &str) -> Option<HWND> {
 }
 
 pub fn place_if_changed(hwnd: HWND, desired: RECT) {
-    let mut current = RECT::default();
-    // The caller has checked the current-process identity.
-    if unsafe { GetWindowRect(hwnd, &mut current) }.is_ok() && current == desired {
+    // Cache successful geometry for a short interval, then verify against
+    // Windows again to recover from external movement or an HWND reuse.
+    thread_local! {
+        static GEOMETRY: std::cell::RefCell<std::collections::HashMap<isize, (RECT, std::time::Instant)>> = Default::default();
+    }
+    let key = hwnd.0 as isize;
+    if GEOMETRY.with(|cache| {
+        cache.borrow().get(&key).is_some_and(|(rect, at)| {
+            *rect == desired && at.elapsed() < std::time::Duration::from_millis(250)
+        })
+    }) {
         return;
     }
-    let _ = place(
-        hwnd,
-        desired.left,
-        desired.top,
-        desired.right - desired.left,
-        desired.bottom - desired.top,
-    );
+    let mut current = RECT::default();
+    let same = unsafe { GetWindowRect(hwnd, &mut current) }.is_ok() && current == desired;
+    if same
+        || place(
+            hwnd,
+            desired.left,
+            desired.top,
+            desired.right - desired.left,
+            desired.bottom - desired.top,
+        )
+    {
+        GEOMETRY.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 64 {
+                cache.clear();
+            }
+            cache.insert(key, (desired, std::time::Instant::now()));
+        });
+    } else {
+        GEOMETRY.with(|cache| {
+            cache.borrow_mut().remove(&key);
+        });
+    }
 }
 /// A brief translucent window silhouette that travels from the window's
 /// physical bounds to its dock icon. No capture, hooks, or desktop-wide
@@ -624,12 +676,12 @@ impl WindowMotion {
     fn create() -> Option<HWND> {
         use windows::{core::w, Win32::System::LibraryLoader::GetModuleHandleW};
         static CLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        // The class belongs to CleanDock; the disabled layered popup neither
+        // The class belongs to DesktopUI; the disabled layered popup neither
         // accepts input nor takes focus. Windows owns the stock brush.
         unsafe {
             let module = GetModuleHandleW(None).ok()?;
             let instance = HINSTANCE(module.0);
-            let class = w!("CleanDock.WindowMotion");
+            let class = w!("DesktopUI.WindowMotion");
             if !*CLASS.get_or_init(|| {
                 RegisterClassW(&WNDCLASSW {
                     hInstance: instance,
@@ -648,7 +700,7 @@ impl WindowMotion {
                     | WS_EX_TOOLWINDOW
                     | WS_EX_TOPMOST,
                 class,
-                w!("CleanDock Window Motion"),
+                w!("DesktopUI Window Motion"),
                 WS_POPUP | WS_DISABLED | WS_BORDER,
                 0,
                 0,
@@ -757,7 +809,7 @@ impl Drop for WindowMotion {
 }
 
 /// Read the system-managed glass color. Windows may derive it from wallpaper;
-/// no wallpaper file or display pixels are accessed by CleanDock.
+/// no wallpaper file or display pixels are accessed by DesktopUI.
 pub fn system_glass_color() -> Option<[u8; 3]> {
     use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
     let mut color = 0u32;

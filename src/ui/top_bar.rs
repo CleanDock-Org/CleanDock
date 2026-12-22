@@ -1,4 +1,4 @@
-//! Compact CleanDock status surface. All coordinates come from the selected
+//! Compact DesktopUI status surface. All coordinates come from the selected
 //! monitor's physical bounds; a separate AppBar reserves shortcut space.
 use super::*;
 
@@ -833,6 +833,7 @@ impl DockApp {
     // retains it rather than leaving playback controls inaccessible.
     pub(in crate::app) fn media_on_topbar_active(&self) -> bool {
         if self.safe_mode
+            || self.presentation
             || !self.settings.show_media
             || !self.settings.media_on_topbar
             || !self.settings.top_bar_enabled
@@ -1096,11 +1097,15 @@ impl DockApp {
 
     pub(super) fn top_bar_visible(&self, mon: Mon) -> bool {
         if self.safe_mode
+            || self.presentation
             || !self.settings.top_bar_enabled
             || mon.full.right <= mon.full.left
             || mon.full.bottom <= mon.full.top
         {
             return false;
+        }
+        if self.quick_open && self.page == Page::Launcher {
+            return true;
         }
         if self
             .secondary_panel
@@ -1132,13 +1137,19 @@ impl DockApp {
     pub(super) fn draw_top_bars(&mut self, ctx: &Context) {
         // Check once for all displays. A focused TopBar-owned search/control
         // flyout is part of the desktop experience, so opening it must not
-        // immediately dismiss itself. Other CleanDock windows are not exempt.
-        if self.settings.top_bar_enabled && self.settings.top_bar_desktop_only && !self.safe_mode {
+        // immediately dismiss itself. Other DesktopUI windows are not exempt.
+        if !self.presentation
+            && self.settings.top_bar_enabled
+            && self.settings.top_bar_desktop_only
+            && !self.safe_mode
+            && !self.startup_restore_pending
+            && !self.replacement_pending
+        {
             let panel_title = self
                 .secondary_panel
                 .as_ref()
                 .filter(|panel| panel.topbar)
-                .map(|panel| format!("CleanDock TopBar panel {}", panel.device));
+                .map(|panel| format!("DesktopUI TopBar panel {}", panel.device));
             self.top_bar_desktop_visible =
                 appearance::desktop_or_topbar_panel_foreground(panel_title.as_deref());
             // Recheck on returning to the desktop even when the dock is idle.
@@ -1151,7 +1162,12 @@ impl DockApp {
             self.top_bar_desktop_visible = false;
         }
         let mut displays = Vec::new();
-        if self.settings.top_bar_enabled && !self.safe_mode {
+        if !self.presentation
+            && self.settings.top_bar_enabled
+            && !self.safe_mode
+            && !self.startup_restore_pending
+            && !self.replacement_pending
+        {
             if let Some(mon) = self.monitors.get(self.settings.monitor).copied() {
                 displays.push(mon);
             }
@@ -1170,7 +1186,9 @@ impl DockApp {
             .map(|mon| (mon.full, (HEIGHT * mon.scale()).round().max(1.0) as i32))
             .collect();
         platform::topbar_appbar::sync(&reservations);
-        ctx.request_repaint_after(Duration::from_millis(200));
+        if !displays.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
         // Windows usually honors the work area on maximize and Snap. A
         // restored normal window may keep older bounds, so check the active
         // application at a bounded interval and correct real overlap.
@@ -1231,6 +1249,20 @@ impl DockApp {
             cd_bar_begin();
         }
         for mon in displays {
+            let primary = self
+                .monitors
+                .get(self.settings.monitor)
+                .is_some_and(|m| m.handle == mon.handle);
+            if !primary
+                && self.settings.suspend_inactive_displays
+                && self.activity.dormant(mon.handle.0 as isize)
+                && !self
+                    .secondary_panel
+                    .as_ref()
+                    .is_some_and(|p| p.device == mon.identity())
+            {
+                continue;
+            }
             let desired = self.top_bar_visible(mon);
             let id = Id::new(("topbar-visibility", mon.identity()));
             let now = std::time::Instant::now();
@@ -1425,7 +1457,7 @@ impl DockApp {
 
     fn draw_top_bar(&mut self, ctx: &Context, mon: Mon, visible: bool) {
         let name = mon.identity();
-        let title = format!("CleanDock TopBar {name}");
+        let title = format!("DesktopUI TopBar {name}");
         let place = bar_bounds(mon);
         let scale = mon.scale();
         let mut clicked = 0;
@@ -1433,7 +1465,7 @@ impl DockApp {
         let mut hit_regions = Vec::new();
         let mut rendered = false;
         let mut pointer_down = false;
-        let viewport_id = ViewportId::from_hash_of(("cleandock-topbar", &name));
+        let viewport_id = ViewportId::from_hash_of(("desktopui-topbar", &name));
         let previous = appearance::foreground_window();
         let mut repaint_child = false;
         ctx.show_viewport_immediate(

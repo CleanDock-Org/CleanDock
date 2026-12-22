@@ -1,0 +1,1 @@
+//! Retired. Issue reporting now opens the public GitHub issue tracker.

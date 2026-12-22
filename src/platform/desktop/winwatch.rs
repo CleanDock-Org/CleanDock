@@ -1,5 +1,5 @@
 // ============================================================
-// CleanDock - Advanced Windows Window Watcher
+// DesktopUI - Advanced Windows Window Watcher
 //
 // Responsibilities:
 // - Monitor Windows application-window events.
@@ -49,6 +49,7 @@ use windows::{
 // ============================================================
 
 static WAKE: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
+static RESET_DESKTOPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const DEBOUNCE_MS: u64 = 45;
 const PROCESS_PATH_BUFFER: usize = 32_768;
@@ -65,6 +66,7 @@ const PROCESS_PATH_BUFFER: usize = 32_768;
 ///
 /// Window events are debounced before snapshots are published.
 pub fn refresh() {
+    RESET_DESKTOPS.store(true, std::sync::atomic::Ordering::Release);
     super::compatibility::refresh();
     if let Some(sender) = WAKE.get() {
         let _ = sender.try_send(());
@@ -85,13 +87,15 @@ pub fn spawn(bus: Sender<Event>) {
     // --------------------------------------------------------
 
     std::thread::Builder::new()
-        .name("cleandock-window-worker".into())
+        .name("desktopui-window-worker".into())
         .spawn(move || {
             let own_pid = std::process::id();
             // COM stays on the read-only enumeration worker, never the UI thread.
             let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
 
             let mut previous: Option<Snapshot> = None;
+            let mut desktops: Option<IVirtualDesktopManager> = None;
+            let mut desktops_at = Instant::now();
             loop {
                 match rx.recv_timeout(super::resource_poll(5, 8, 15)) {
                     Ok(()) => {
@@ -110,23 +114,30 @@ pub fn spawn(bus: Sender<Event>) {
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
-                let desktops: Option<IVirtualDesktopManager> = if com {
-                    unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER) }
-                        .ok()
-                } else {
-                    None
-                };
-                let snapshot = enumerate(own_pid, desktops);
+                let reset = RESET_DESKTOPS.swap(false, std::sync::atomic::Ordering::AcqRel);
+                if com
+                    && (reset
+                        || desktops.is_none()
+                        || desktops_at.elapsed() >= Duration::from_secs(20))
+                {
+                    desktops = unsafe {
+                        CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER)
+                    }
+                    .ok();
+                    desktops_at = Instant::now();
+                }
+                let snapshot = enumerate(own_pid, desktops.clone());
                 if previous.as_ref() != Some(&snapshot) {
                     previous = Some(snapshot.clone());
                     let _ = bus.send(Event::Windows(Arc::new(snapshot)));
                 }
             }
+            drop(desktops);
             if com {
                 unsafe { CoUninitialize() };
             }
         })
-        .expect("Failed to start CleanDock window worker");
+        .expect("Failed to start DesktopUI window worker");
 
     // Initial snapshot.
     let _ = tx.try_send(());
@@ -136,11 +147,11 @@ pub fn spawn(bus: Sender<Event>) {
     // --------------------------------------------------------
 
     std::thread::Builder::new()
-        .name("cleandock-winevent-monitor".into())
+        .name("desktopui-winevent-monitor".into())
         .spawn(|| unsafe {
             run_event_monitor();
         })
-        .expect("Failed to start CleanDock WinEvent monitor");
+        .expect("Failed to start DesktopUI WinEvent monitor");
 }
 
 // ============================================================
@@ -183,7 +194,7 @@ unsafe fn run_event_monitor() {
     // Continue even if some hooks fail.
     // The message loop keeps the successfully installed hooks alive.
     if hooks.is_empty() {
-        eprintln!("CleanDock: Unable to install Windows event hooks.");
+        eprintln!("DesktopUI: Unable to install Windows event hooks.");
         return;
     }
 

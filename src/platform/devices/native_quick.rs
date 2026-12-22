@@ -1,5 +1,5 @@
 //! Out-of-process UI Automation bridge to the two actual Windows Quick Settings
-//! switches. Open the native flyout only on a user's explicit click. Strict
+//! switches. Never open the flyout automatically for Airplane mode. Strict
 //! shell identity + exact automation ID + TogglePattern are required. Never
 //! inject into Explorer, click coordinates, edit CloudStore or change policies.
 use anyhow::{ensure, Context as _, Result};
@@ -373,6 +373,12 @@ fn toggle(automation: &IUIAutomation, which: Switch) -> (Result<bool>, Option<(S
         let (h, pid, root, target) = if let Some(existing) = already {
             existing
         } else {
+            // There is no supported public system-wide Airplane mode setter
+            // for this desktop app. Never synthesize Win+A for this action.
+            ensure!(
+                which != Switch::Airplane,
+                "Airplane mode is unavailable without Windows Quick Settings. Use the settings arrow to change it manually."
+            );
             ensure!(
                 shell_pid(prior).is_none(),
                 "Close the other Windows shell flyout first"
@@ -518,28 +524,29 @@ fn toggle(automation: &IUIAutomation, which: Switch) -> (Result<bool>, Option<(S
     (result, other)
 }
 
-pub fn spawn(ctx: Context) -> (mpsc::Sender<Switch>, mpsc::Receiver<Reply>) {
-    let (tx, rx) = mpsc::channel();
+pub fn spawn(ctx: Context) -> (mpsc::SyncSender<Switch>, mpsc::Receiver<Reply>) {
+    let (tx, rx) = mpsc::sync_channel(2);
     let (reply, result) = mpsc::channel();
     thread::spawn(move || {
         let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-        let automation = if initialized {
-            unsafe {
-                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
-                    .and_then(|a| {
-                        // Bounded cross-process RPC. If unavailable, fail closed.
-                        let a2: IUIAutomation2 = a.cast()?;
-                        a2.SetConnectionTimeout(500)?;
-                        a2.SetTransactionTimeout(700)?;
-                        a2.SetAutoSetFocus(false)?;
-                        Ok(a)
-                    })
-                    .ok()
-            }
-        } else {
-            None
-        };
+        let mut automation: Option<IUIAutomation> = None;
         while let Ok(which) = rx.recv() {
+            if automation.is_none() && initialized {
+                let create = |class| unsafe {
+                    CoCreateInstance::<_, IUIAutomation>(class, None, CLSCTX_INPROC_SERVER)
+                        .and_then(|a| {
+                            let a2: IUIAutomation2 = a.cast()?;
+                            a2.SetConnectionTimeout(1000)?;
+                            a2.SetTransactionTimeout(1500)?;
+                            a2.SetAutoSetFocus(false)?;
+                            Ok(a)
+                        })
+                };
+                automation = create(&CUIAutomation8)
+                    .or_else(|_| create(&CUIAutomation))
+                    .map_err(|error| tracing::warn!(%error, "Windows UI Automation initialization failed"))
+                    .ok();
+            }
             let (outcome, other) = automation.as_ref().map_or_else(
                 || {
                     (
@@ -549,6 +556,9 @@ pub fn spawn(ctx: Context) -> (mpsc::Sender<Switch>, mpsc::Receiver<Reply>) {
                 },
                 |a| toggle(a, which),
             );
+            if outcome.is_err() {
+                automation = None;
+            }
             let state = outcome.map_err(|e| format!("Failed · {}: {e}", which.label()));
             if reply
                 .send(Reply {
