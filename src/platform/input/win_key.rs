@@ -3,6 +3,7 @@
 //! observes only the two Windows keys and whether another key was involved.
 //! Standalone taps are consumed from key-down through release. Ordinary chords
 //! replay their initial Windows-down and chord event through SendInput.
+pub(crate) use super::global_hotkeys::status as shortcut_status;
 use crate::{
     bus::Event,
     shortcuts::Shortcuts,
@@ -188,16 +189,26 @@ unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 pub fn spawn(tx: Sender<Event>) {
     let error_tx = tx.clone();
-    if let Err(e) = std::thread::Builder::new().name("cleandock-win-key".into()).spawn(move || unsafe {
+    if let Err(e) = std::thread::Builder::new().name("desktopui-win-key".into()).spawn(move || unsafe {
         let mut msg = MSG::default();
         // Create the queue before publishing the thread ID.
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Ordering::Release);
         let mut hook: Option<HHOOK> = None;
         let mut shortcuts = super::global_hotkeys::Registration::default();
+        // Thread timer (no window) that re-tries bindings another app was holding.
+        let mut retry_timer = 0usize;
         loop {
             if let Some(desired) = *SHORTCUTS.lock().unwrap_or_else(|e| e.into_inner()) {
                 shortcuts.sync(desired, &tx);
+            }
+            if shortcuts.needs_retry() {
+                if retry_timer == 0 {
+                    retry_timer = SetTimer(None, 0, 30_000, None);
+                }
+            } else if retry_timer != 0 {
+                let _ = KillTimer(None, retry_timer);
+                retry_timer = 0;
             }
             if ACTIVE.load(Ordering::Acquire) && hook.is_none() {
                 reset();
@@ -238,7 +249,9 @@ pub fn spawn(tx: Sender<Event>) {
                     THREAD.store(0, Ordering::Release);
                     return;
                 }
-                if msg.message == SYNC_HOOK {
+                if msg.message == SYNC_HOOK
+                    || (msg.message == WM_TIMER && retry_timer != 0 && msg.wParam.0 == retry_timer)
+                {
                     break;
                 }
                 if !shortcuts.dispatch(&msg, &tx) { DispatchMessageW(&msg); }

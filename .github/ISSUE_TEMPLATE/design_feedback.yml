@@ -1,40 +1,79 @@
-name: Design or UI feedback
-description: Suggest changes to the look, layout, wording or accessibility
-title: "[Design]: "
-labels: [design]
+name: Crash or freeze
+description: DesktopUI closes, hangs or stops responding
+title: "[Crash]: "
+labels: [bug, crash]
 body:
   - type: markdown
     attributes:
       value: |
-        Please search [existing issues](https://github.com/CleanDock-Team/CleanDock/issues) first.
+        Please search [existing issues](https://github.com/DesktopUI-Team/DesktopUI/issues) first.
         Do not paste passwords, Wi-Fi keys, tokens or personal files. Remove personal paths and
         network names from logs and screenshots. For security problems, do **not** open a public
         issue; use the security link on the issue chooser page.
-  - type: textarea
-    id: where
+  - type: input
+    id: version
     attributes:
-      label: Which screen or part of the dock?
+      label: DesktopUI version
+      description: Shown in DesktopUI Settings, on the Updates and About pages.
+      placeholder: "e.g. 0.5.22"
     validations:
       required: true
-  - type: textarea
-    id: feedback
+  - type: input
+    id: windows
     attributes:
-      label: What should change and why?
-      description: Mention theme (light or dark), display scaling and accessibility needs if relevant.
+      label: Windows version and build
+      description: "Press Win + R, type `winver` and copy the version and build."
+      placeholder: "e.g. Windows 11 24H2 (build 26100)"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Taskbar mode
+      options:
+        - Floating (alongside the Windows taskbar)
+        - Replacement (Windows taskbar hidden)
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - DesktopUI closes by itself
+        - DesktopUI freezes or stops responding
+        - Windows or Explorer becomes unstable
+        - Windows taskbar did not come back after DesktopUI closed
     validations:
       required: true
   - type: markdown
     attributes:
       value: |
-        Please do not attach images, icons or mockups copied from other products or apps.
-        Only share your own work, or work you have the right to share, and say where it comes from.
+        If the Windows taskbar is still hidden, quit DesktopUI and run
+        `desktopui.exe --restore-taskbar` (see the README, "Replacement mode and recovery").
   - type: textarea
-    id: assets
+    id: when
     attributes:
-      label: Source of any images or mockups you attach
-      description: Written by you, or from another source and its license. Write "none" if you attach nothing.
+      label: What were you doing when it happened?
     validations:
       required: true
+  - type: dropdown
+    id: freq
+    attributes:
+      label: How often does it happen?
+      options:
+        - Once
+        - Sometimes
+        - Every time
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error messages
+      description: Windows Event Viewer entries, error dialogs or the diagnostic report from Settings, About.
+      render: text
   - type: dropdown
     id: ai_used
     attributes:

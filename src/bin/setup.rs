@@ -29,7 +29,7 @@ fn install() -> anyhow::Result<()> {
     );
     source.seek(SeekFrom::Start(end - 16 - size))?;
     let dir = std::env::temp_dir().join(format!(
-        "CleanDock-setup-{}-{}",
+        "DesktopUI-setup-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
@@ -91,7 +91,11 @@ fn install() -> anyhow::Result<()> {
     }
     result
 }
+#[path = "../../Updates/installer_ui.rs"]
+mod installer_ui;
 struct Setup {
+    logo: TextureHandle,
+    updating: bool,
     succeeded: Arc<AtomicBool>,
     pending: Option<mpsc::Receiver<Result<(), String>>>,
     result: Option<Result<(), String>>,
@@ -115,70 +119,120 @@ impl eframe::App for Setup {
         if self.pending.is_some() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
+        let dark = ctx.style().visuals.dark_mode;
+        let (background, surface, muted, accent) = installer_ui::palette(dark);
         CentralPanel::default()
-            .frame(
-                Frame::none()
-                    .fill(Color32::from_rgb(20, 24, 35))
-                    .inner_margin(30.),
-            )
+            .frame(Frame::none().fill(background).inner_margin(28.))
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(20.);
-                    let (r, _) = ui.allocate_exact_size(vec2(96., 64.), Sense::hover());
-                    ui.painter()
-                        .rect_filled(r, 18., Color32::from_rgb(58, 80, 155));
-                    for x in [-26., 0., 26.] {
-                        ui.painter().rect_filled(
-                            Rect::from_center_size(r.center() + vec2(x, 0.), vec2(20., 26.)),
-                            6.,
-                            Color32::from_rgb(198, 216, 255),
-                        );
-                    }
-                    ui.add_space(12.);
-                    ui.label(RichText::new("CleanDock").size(34.).strong());
-                    ui.label(format!(
-                        "Windows 11  /  Version {}",
-                        env!("CARGO_PKG_VERSION")
-                    ));
-                    ui.add_space(24.);
-                    if self.pending.is_some() {
-                        ui.spinner();
-                        ui.label("Installing CleanDock. Please keep this window open.");
-                        ctx.request_repaint_after(std::time::Duration::from_millis(100));
-                    } else if matches!(self.result, Some(Ok(()))) {
-                        ui.heading("You're ready to go");
-                        ui.label("CleanDock has been installed. Your preferences are preserved.");
-                        if ui.button("Done").clicked() {
-                            ctx.send_viewport_cmd(ViewportCommand::Close);
-                        }
-                    } else {
-                        if let Some(Err(error)) = &self.result {
-                            ui.colored_label(Color32::LIGHT_RED, error);
-                            ui.label("Setup did not complete. Your preferences were preserved. Retry this verified installer or use a previous official release.");
+                    ui.add_space(8.);
+                    ui.image((self.logo.id(), vec2(76., 76.)));
+                    ui.add_space(10.);
+                    ui.label(
+                        RichText::new(if self.updating {
+                            "Update DesktopUI"
                         } else {
-                            ui.label(
-                                "Install or update your dock. No administrator access required.",
-                            );
-                            ui.label("Your settings and pinned apps stay intact.");
-                        }
-                        ui.add_space(18.);
-                        if ui
-                            .add_sized(
-                                [250., 44.],
-                                Button::new("Install CleanDock")
-                                    .fill(Color32::from_rgb(68, 102, 205)),
-                            )
-                            .clicked()
-                        {
-                            let (tx, rx) = mpsc::channel();
-                            self.pending = Some(rx);
-                            self.succeeded.store(false, Ordering::Release);
-                            self.result = None;
-                            std::thread::spawn(move || {
-                                let _ = tx.send(install().map_err(|e| format!("{e:#}")));
+                            "Welcome to DesktopUI"
+                        })
+                        .size(29.)
+                        .strong(),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "Windows 11  /  Version {}",
+                            env!("CARGO_PKG_VERSION")
+                        ))
+                        .color(muted),
+                    );
+                    ui.add_space(22.);
+                    Frame::none()
+                        .fill(surface)
+                        .rounding(14.)
+                        .inner_margin(18.)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.vertical_centered(|ui| {
+                                if self.pending.is_some() {
+                                    ui.spinner();
+                                    ui.label(if self.updating {
+                                        "Applying your update…"
+                                    } else {
+                                        "Installing DesktopUI…"
+                                    });
+                                    ui.label(
+                                        RichText::new(
+                                            "Keep this window open until setup finishes.",
+                                        )
+                                        .color(muted),
+                                    );
+                                    ctx.request_repaint_after(std::time::Duration::from_millis(
+                                        100,
+                                    ));
+                                } else if matches!(self.result, Some(Ok(()))) {
+                                    ui.heading("You're ready to go");
+                                    ui.label("DesktopUI is ready. Your preferences are preserved.");
+                                    ui.add_space(12.);
+                                    if ui.add_sized([260., 42.], Button::new("Done")).clicked() {
+                                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                                    }
+                                } else {
+                                    if let Some(Err(error)) = &self.result {
+                                        ui.colored_label(ui.visuals().error_fg_color, error);
+                                        ui.label(
+                                            "Setup did not complete. Retry the verified installer.",
+                                        );
+                                    } else {
+                                        ui.label(if self.updating {
+                                            "Install the selected version of DesktopUI."
+                                        } else {
+                                            "Make your Windows desktop your own."
+                                        });
+                                        ui.label(
+                                            RichText::new(
+                                                "Your settings and pinned apps stay intact.",
+                                            )
+                                            .color(muted),
+                                        );
+                                    }
+                                    ui.add_space(16.);
+                                    let action = if self.result.is_some() {
+                                        "Try again"
+                                    } else if self.updating {
+                                        "Update DesktopUI"
+                                    } else {
+                                        "Install DesktopUI"
+                                    };
+                                    if ui
+                                        .add_sized(
+                                            [280., 46.],
+                                            Button::new(
+                                                RichText::new(action)
+                                                    .color(Color32::WHITE)
+                                                    .strong(),
+                                            )
+                                            .fill(accent)
+                                            .rounding(10.),
+                                        )
+                                        .clicked()
+                                    {
+                                        let (tx, rx) = mpsc::channel();
+                                        self.pending = Some(rx);
+                                        self.succeeded.store(false, Ordering::Release);
+                                        self.result = None;
+                                        std::thread::spawn(move || {
+                                            let _ =
+                                                tx.send(install().map_err(|e| format!("{e:#}")));
+                                        });
+                                    }
+                                }
                             });
-                        }
-                    }
+                        });
+                    ui.add_space(16.);
+                    ui.label(
+                        RichText::new("Per-user setup · No administrator access required")
+                            .small()
+                            .color(muted),
+                    );
                 });
             });
     }
@@ -190,16 +244,19 @@ fn main() -> eframe::Result<()> {
     let succeeded = Arc::new(AtomicBool::new(false));
     let app_succeeded = succeeded.clone();
     let result = eframe::run_native(
-        "CleanDock Setup",
+        "DesktopUI Setup",
         eframe::NativeOptions {
             viewport: ViewportBuilder::default()
-                .with_inner_size([500., 420.])
+                .with_inner_size([520., 460.])
+                .with_icon(installer_ui::window_icon())
                 .with_resizable(false),
             ..Default::default()
         },
         Box::new(move |cc| {
-            cc.egui_ctx.set_visuals(Visuals::dark());
+            installer_ui::configure(&cc.egui_ctx);
             Ok(Box::new(Setup {
+                logo: installer_ui::logo(&cc.egui_ctx),
+                updating: installer_ui::installed(),
                 succeeded: app_succeeded,
                 pending: None,
                 result: None,
