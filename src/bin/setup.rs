@@ -121,51 +121,120 @@ impl eframe::App for Setup {
         }
         let dark = ctx.style().visuals.dark_mode;
         let (background, surface, muted, accent) = installer_ui::palette(dark);
-        CentralPanel::default().frame(Frame::none().fill(background).inner_margin(28.)).show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(8.);
-                ui.image((self.logo.id(), vec2(76., 76.)));
-                ui.add_space(10.);
-                ui.label(RichText::new(if self.updating { "Update DesktopUI" } else { "Welcome to DesktopUI" }).size(29.).strong());
-                ui.label(RichText::new(format!("Windows 11  /  Version {}", env!("CARGO_PKG_VERSION"))).color(muted));
-                ui.add_space(22.);
-                Frame::none().fill(surface).rounding(14.).inner_margin(18.).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.vertical_centered(|ui| {
-                        if self.pending.is_some() {
-                            ui.spinner();
-                            ui.label(if self.updating { "Applying your update…" } else { "Installing DesktopUI…" });
-                            ui.label(RichText::new("Keep this window open until setup finishes.").color(muted));
-                            ctx.request_repaint_after(std::time::Duration::from_millis(100));
-                        } else if matches!(self.result, Some(Ok(()))) {
-                            ui.heading("You're ready to go");
-                            ui.label("DesktopUI is ready. Your preferences are preserved.");
-                            ui.add_space(12.);
-                            if ui.add_sized([260., 42.], Button::new("Done")).clicked() { ctx.send_viewport_cmd(ViewportCommand::Close); }
+        CentralPanel::default()
+            .frame(Frame::none().fill(background).inner_margin(28.))
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(8.);
+                    ui.image((self.logo.id(), vec2(76., 76.)));
+                    ui.add_space(10.);
+                    ui.label(
+                        RichText::new(if self.updating {
+                            "Update DesktopUI"
                         } else {
-                            if let Some(Err(error)) = &self.result {
-                                ui.colored_label(ui.visuals().error_fg_color, error);
-                                ui.label("Setup did not complete. Retry the verified installer.");
-                            } else {
-                                ui.label(if self.updating { "Install the selected version of DesktopUI." } else { "Make your Windows desktop your own." });
-                                ui.label(RichText::new("Your settings and pinned apps stay intact.").color(muted));
-                            }
-                            ui.add_space(16.);
-                            let action = if self.result.is_some() { "Try again" } else if self.updating { "Update DesktopUI" } else { "Install DesktopUI" };
-                            if ui.add_sized([280., 46.], Button::new(RichText::new(action).color(Color32::WHITE).strong()).fill(accent).rounding(10.)).clicked() {
-                                let (tx, rx) = mpsc::channel();
-                                self.pending = Some(rx);
-                                self.succeeded.store(false, Ordering::Release);
-                                self.result = None;
-                                std::thread::spawn(move || { let _ = tx.send(install().map_err(|e| format!("{e:#}"))); });
-                            }
-                        }
-                    });
+                            "Welcome to DesktopUI"
+                        })
+                        .size(29.)
+                        .strong(),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "Windows 11  /  Version {}",
+                            env!("CARGO_PKG_VERSION")
+                        ))
+                        .color(muted),
+                    );
+                    ui.add_space(22.);
+                    Frame::none()
+                        .fill(surface)
+                        .rounding(14.)
+                        .inner_margin(18.)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.vertical_centered(|ui| {
+                                if self.pending.is_some() {
+                                    ui.spinner();
+                                    ui.label(if self.updating {
+                                        "Applying your update…"
+                                    } else {
+                                        "Installing DesktopUI…"
+                                    });
+                                    ui.label(
+                                        RichText::new(
+                                            "Keep this window open until setup finishes.",
+                                        )
+                                        .color(muted),
+                                    );
+                                    ctx.request_repaint_after(std::time::Duration::from_millis(
+                                        100,
+                                    ));
+                                } else if matches!(self.result, Some(Ok(()))) {
+                                    ui.heading("You're ready to go");
+                                    ui.label("DesktopUI is ready. Your preferences are preserved.");
+                                    ui.add_space(12.);
+                                    if ui.add_sized([260., 42.], Button::new("Done")).clicked() {
+                                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                                    }
+                                } else {
+                                    if let Some(Err(error)) = &self.result {
+                                        ui.colored_label(ui.visuals().error_fg_color, error);
+                                        ui.label(
+                                            "Setup did not complete. Retry the verified installer.",
+                                        );
+                                    } else {
+                                        ui.label(if self.updating {
+                                            "Install the selected version of DesktopUI."
+                                        } else {
+                                            "Make your Windows desktop your own."
+                                        });
+                                        ui.label(
+                                            RichText::new(
+                                                "Your settings and pinned apps stay intact.",
+                                            )
+                                            .color(muted),
+                                        );
+                                    }
+                                    ui.add_space(16.);
+                                    let action = if self.result.is_some() {
+                                        "Try again"
+                                    } else if self.updating {
+                                        "Update DesktopUI"
+                                    } else {
+                                        "Install DesktopUI"
+                                    };
+                                    if ui
+                                        .add_sized(
+                                            [280., 46.],
+                                            Button::new(
+                                                RichText::new(action)
+                                                    .color(Color32::WHITE)
+                                                    .strong(),
+                                            )
+                                            .fill(accent)
+                                            .rounding(10.),
+                                        )
+                                        .clicked()
+                                    {
+                                        let (tx, rx) = mpsc::channel();
+                                        self.pending = Some(rx);
+                                        self.succeeded.store(false, Ordering::Release);
+                                        self.result = None;
+                                        std::thread::spawn(move || {
+                                            let _ =
+                                                tx.send(install().map_err(|e| format!("{e:#}")));
+                                        });
+                                    }
+                                }
+                            });
+                        });
+                    ui.add_space(16.);
+                    ui.label(
+                        RichText::new("Per-user setup · No administrator access required")
+                            .small()
+                            .color(muted),
+                    );
                 });
-                ui.add_space(16.);
-                ui.label(RichText::new("Per-user setup · No administrator access required").small().color(muted));
             });
-        });
     }
 }
 fn main() -> eframe::Result<()> {

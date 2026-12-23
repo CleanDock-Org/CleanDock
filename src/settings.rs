@@ -680,7 +680,10 @@ fn default_pins() -> Vec<PinnedApp> {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum LauncherTile {
     App(String),
-    Folder { name: String, apps: Vec<String> },
+    Folder {
+        name: String,
+        apps: Vec<String>,
+    },
     /// A deliberately blank grid slot, so icons can sit on any page.
     Empty,
 }

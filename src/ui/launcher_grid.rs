@@ -628,11 +628,9 @@ pub fn launcher(
                     grid.min + vec2(column as f32 * width, row as f32 * height),
                     vec2(width, height),
                 );
-                tiles.painter().rect_stroke(
-                    cell.shrink(4.0),
-                    20.0,
-                    Stroke::new(2.0_f32, ACCENT),
-                );
+                tiles
+                    .painter()
+                    .rect_stroke(cell.shrink(4.0), 20.0, Stroke::new(2.0_f32, ACCENT));
             }
         }
     }
@@ -1065,8 +1063,7 @@ fn paint_wallpaper(ui: &Ui, rect: Rect) {
                     pos2((1.0 + ratio) / 2.0, 1.0),
                 )
             };
-            ui.painter()
-                .image(texture.id(), rect, uv, Color32::WHITE);
+            ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
             ui.painter()
                 .rect_filled(rect, 0.0, Color32::from_black_alpha(70));
         } else {

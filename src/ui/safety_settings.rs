@@ -522,10 +522,7 @@ pub(super) fn show(ui: &mut Ui, p: Palette, next: &mut Settings, out: &mut Vec<C
         }
     });
     settings_card(ui, p, "Privacy policy", |ui| {
-        ui.hyperlink_to(
-            "Privacy Policy",
-            "https://desktopui.1chenyip.dev/privacy",
-        );
+        ui.hyperlink_to("Privacy Policy", "https://desktopui.1chenyip.dev/privacy");
         ui.hyperlink_to("Terms of Service", "https://desktopui.1chenyip.dev/terms");
         msg(ui, p, "Issue reporting opens GitHub in your browser. DesktopUI does not automatically upload reports or diagnostics.");
     });
