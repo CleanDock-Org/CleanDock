@@ -1,56 +1,37 @@
-# CleanDock source reorganization
+# DesktopUI rebrand: applying the combined update
 
-This is a complete source snapshot based on the supplied version, not a prebuilt Windows executable. Your existing Git repository and settings are not included in this ZIP.
+This archive contains **only changed or renamed source files**, compared with the supplied project snapshot. It includes the Issues/repository/control-center update as well as the DesktopUI rebrand. It is not a full repository or a built Windows installer.
 
-## Apply it to your existing repository
-
-1. Close CleanDock, and make a backup or commit the current source. Ensure any other local changes are preserved.
-2. Extract the ZIP to a temporary directory. Copy the contents of its CleanDock folder (including .github) into the root of your existing CleanDock repository and accept file replacement. **Keep your existing .git directory.**
-3. In PowerShell in that repository, preview the old moved files:
+1. Quit the dock, restore the Windows taskbar and commit or back up your current source.
+2. Extract this ZIP directly into the existing repository root (the directory containing `Cargo.toml`), accept replacements, and preserve the existing `.git` directory. You do not need to extract the previous update separately.
+3. ZIP extraction cannot remove obsolete filenames. Preview and then run the included source cleanup script:
 
    ```powershell
    .\scripts\Remove-LegacyPaths.ps1 -WhatIf
+   .\scripts\Remove-LegacyPaths.ps1
    ```
 
-   If those are exactly the old copies you expect, run it again without -WhatIf. The script removes only explicitly listed obsolete paths after checking that every replacement exists; it does not touch .git, user settings, or custom assets outside that list.
-4. Format and test before committing or publishing:
+   This removes only the old installer script and two previously branded icon filenames after checking that their replacements exist. It does not remove installed software, settings, Git history or other artwork.
+4. Replace the supplied placeholder artwork in `icons/DesktopUI.ico` and `icons/DesktopUI-Startmenu.ico` when the new image is ready. Use `config/artwork.ini` for additional theme artwork.
+5. Point the checkout at the new repository and verify both URLs:
 
    ```powershell
+   git remote set-url origin https://github.com/DesktopUI-Team/DesktopUI.git
+   git remote set-url --push origin https://github.com/DesktopUI-Team/DesktopUI.git
+   git remote -v
    cargo fmt --all
    cargo check --locked --all-targets --target x86_64-pc-windows-msvc
    cargo test --locked --target x86_64-pc-windows-msvc
-   cargo run
    .\build.ps1 -Package
    ```
 
-5. Run the manual Windows checklist. Only after verifying the build and behavior, use the normal release workflow. The archive does not bump the Cargo version.
+6. Complete the Windows checklist, including upgrade from the old app and uninstall, before committing and running `.\release.ps1 patch`. The ZIP leaves the Cargo version unchanged. The release command increments it.
 
-## New source layout
+## Existing installations
 
-| Folder | Purpose |
-|---|---|
-| Icons/ | All original .ico files; Installer/ subfolder holds original installer bitmap artwork |
-| Updates/ | Updater, state, release notes and update Settings UI, downloaders, PowerShell web bootstrap and package verification |
-| src/ui/ | General, Desktop & Dock, shortcut preferences |
-| src/platform/desktop/ | Taskbar, window tracking, launcher, previews, appearance and monitor integration |
-| src/platform/devices/ | Audio, media, connectivity, power and quick settings |
-| src/platform/input/ | Windows-key suppression and global hotkey registration |
-| src/platform/system/ | Startup, maintenance, icons, file search, notifications |
-| installer/ | Inno Setup installer script |
-| scripts/ | Explicit source migration helper |
-
-## Distinct module names
-
-The platform-independent search ranking helper is now `src/search_ranking.rs`; the Windows indexer remains at `src/platform/system/file_search.rs`. The Windows global hotkey registration module is now `src/platform/input/global_hotkeys.rs`; shortcut preferences remain at `src/shortcuts.rs`. The migration helper removes both obsolete names after their replacements are present.
-
-## Shortcut behavior
-
-General → Keyboard Shortcuts supports global Ctrl + K (launcher), Ctrl + Space (play/pause), Ctrl + N (next), and Ctrl + S (previous). Each can be changed or disabled, or disable all global shortcuts. Windows reserves some hotkeys and common combinations can override app commands; choose different modifiers if needed. Emergency restore is unchanged. Safe mode disables global hotkeys.
-
-## Startup and groups
-
-The per-user task launches at interactive sign-in and can relaunch on session unlock if startup is enabled. It ignores duplicate tasks and CleanDock retains single-instance protection. Disable startup to prevent automatic relaunch after intentionally quitting. No process is installed on the protected Windows login desktop. Group counts apply to multiple visible or minimized windows tracked under the same executable. Native cross-app Snap Groups are not claimed.
-
-## Validation
-
-The source archive was checked for moved path consistency, asset preservation and package integrity. Rust/PowerShell and live Windows behavior were not executed in the editing environment; the checklist above is required before release. No dependencies or Cargo.lock changes were made.
+- Fresh installs and settings use DesktopUI paths. Upgrades keep the same Inno Setup application ID and the existing installation directory. An existing `%APPDATA%\CleanDock` profile is reused deliberately to preserve settings, backups and taskbar recovery records. Do not delete or rename this folder while the app is running.
+- The former app's mutex and maintenance-event identities remain stable for safe shutdown and taskbar recovery during the first upgrade.
+- Enabled old scheduled startup tasks are migrated to DesktopUI. Disabled tasks are not re-enabled. Registry-only startup entries without a verified enabled task are retired; users can turn on DesktopUI's startup preference explicitly.
+- Earlier installations may not recognize the renamed installer filename. Download and run the DesktopUI setup manually for the first upgrade; subsequent DesktopUI releases use the new asset names.
+- The old website address is intentionally retained until the maintainer supplies a new URL. The website itself is not contained in this source archive.
+- Signing and Store certification remain separate steps. If you have a signing certificate configured, the renamed environment variable is `DESKTOPUI_SIGNING_THUMBPRINT`. The update repository override is `DESKTOPUI_UPDATE_REPO`.

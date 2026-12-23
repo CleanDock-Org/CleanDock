@@ -1,20 +1,20 @@
-name: Replacement mode, taskbar, startup or Windows key
-description: Problems with the Windows taskbar, launch at sign-in, or the Ctrl + Windows launcher
-title: "[Taskbar]: "
-labels: [bug, taskbar]
+name: Performance problem
+description: High CPU, memory or GPU use, lag or slow animations
+title: "[Performance]: "
+labels: [performance]
 body:
   - type: markdown
     attributes:
       value: |
-        Please search [existing issues](https://github.com/CleanDock-Team/CleanDock/issues) first.
+        Please search [existing issues](https://github.com/DesktopUI-Team/DesktopUI/issues) first.
         Do not paste passwords, Wi-Fi keys, tokens or personal files. Remove personal paths and
         network names from logs and screenshots. For security problems, do **not** open a public
         issue; use the security link on the issue chooser page.
   - type: input
     id: version
     attributes:
-      label: CleanDock version
-      description: Shown in CleanDock Settings, on the Updates and About pages.
+      label: DesktopUI version
+      description: Shown in DesktopUI Settings, on the Updates and About pages.
       placeholder: "e.g. 0.5.22"
     validations:
       required: true
@@ -36,31 +36,24 @@ body:
         - Not sure
     validations:
       required: true
-  - type: dropdown
-    id: area
+  - type: textarea
+    id: what
     attributes:
-      label: Which area?
-      options:
-        - Native taskbar appears or flickers in Replacement mode
-        - Native taskbar did not return after switching to Floating mode or quitting
-        - Launch when I sign in does not work
-        - Ctrl + Windows launcher
-        - Work area or maximized windows
-        - Other
+      label: What is slow or heavy?
+      description: Include numbers if you have them, such as CPU or memory shown in Task Manager.
     validations:
       required: true
   - type: textarea
-    id: details
+    id: hardware
     attributes:
-      label: Details and steps to reproduce
-      description: Mention multiple monitors, display scaling, third-party keyboard remappers or shell tools if you use them.
+      label: Hardware
+      description: CPU, GPU, RAM, number of monitors and their resolution and scaling.
     validations:
       required: true
   - type: textarea
-    id: settings
+    id: steps
     attributes:
-      label: Relevant settings
-      description: For example "Prevent native taskbar edge reveal" and "Reserve a bottom work-area strip".
+      label: How can we see it?
   - type: dropdown
     id: ai_used
     attributes:

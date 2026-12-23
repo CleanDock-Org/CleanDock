@@ -1,5 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-//! Custom Rust-based web installer for CleanDock.
+//! Custom Rust-based web installer for DesktopUI.
 //! Downloads and verifies the latest stable release from GitHub, then launches the Inno Setup installer.
 
 use eframe::egui::*;
@@ -18,7 +18,9 @@ mod protected_storage;
 #[path = "updater.rs"]
 mod updater;
 
+mod installer_ui;
 struct WebInstaller {
+    logo: TextureHandle,
     status: Status,
     tx: mpsc::Sender<Status>,
     rx: mpsc::Receiver<Status>,
@@ -28,12 +30,9 @@ struct WebInstaller {
 impl WebInstaller {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let (tx, rx) = mpsc::channel();
-        let mut visuals = Visuals::dark();
-        visuals.panel_fill = Color32::from_rgb(23, 25, 29);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(44, 48, 55);
-        visuals.selection.bg_fill = Color32::from_rgb(86, 143, 221);
-        cc.egui_ctx.set_visuals(visuals);
+        installer_ui::configure(&cc.egui_ctx);
         let mut app = Self {
+            logo: installer_ui::logo(&cc.egui_ctx),
             status: Status::Idle,
             tx,
             rx,
@@ -95,21 +94,15 @@ impl eframe::App for WebInstaller {
             self.status = Status::Cancelling;
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
-        CentralPanel::default().frame(Frame::none().fill(Color32::from_rgb(23,25,29)).inner_margin(24.)).show(ctx, |ui| {
+        let (background, _, muted, accent) = installer_ui::palette(ctx.style().visuals.dark_mode);
+        CentralPanel::default().frame(Frame::none().fill(background).inner_margin(28.)).show(ctx, |ui| {
             ui.spacing_mut().item_spacing = vec2(8., 12.);
             ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(56.,56.), Sense::hover());
-                let p = ui.painter();
-                p.rect_filled(r, 13., Color32::from_rgb(48, 83, 124));
-                let shelf = Rect::from_center_size(r.center() + vec2(0.,5.),vec2(40.,21.));
-                p.rect_filled(shelf,6.,Color32::from_rgb(25,37,54));
-                for x in [-11.,0.,11.] {
-                    p.rect_filled(Rect::from_center_size(shelf.center()+vec2(x,-2.),vec2(8.,10.)),2.,Color32::from_rgb(171,208,255));
-                }
+                ui.image((self.logo.id(), vec2(60., 60.)));
                 ui.add_space(4.);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("CleanDock").size(29.).strong());
-                    ui.label(RichText::new("Online installer · Windows 11").color(Color32::from_gray(175)));
+                    ui.label(RichText::new("DesktopUI").size(29.).strong());
+                    ui.label(RichText::new("Online installer · Windows 11").color(muted));
                 });
             });
             ui.separator();
@@ -121,7 +114,7 @@ impl eframe::App for WebInstaller {
                     Status::Available(r) => {
                         ui.heading(format!("Version {}", r.version));
                         ui.label(format!("{:.1} MB · 64-bit Windows", r.setup_size as f64 / 1_048_576.));
-                        ui.label("Install CleanDock for your user account. No administrator access required.");
+                        ui.label("Install DesktopUI for your user account. No administrator access required.");
                     }
                     Status::Downloading { release, received, total } => {
                         ui.heading(format!("Downloading {}", release.version));
@@ -133,7 +126,7 @@ impl eframe::App for WebInstaller {
                     Status::InstallerOpen => { ui.heading("Setup is open"); ui.label("Follow the installer instructions. You can close this downloader."); }
                     Status::Finished(s) => { ui.heading("Installation finished"); ui.label(s); }
                     Status::Failed(s) => { ui.heading("Unable to continue"); ui.label(s); }
-                    Status::Unconfigured => { ui.heading("Repository not configured"); ui.label("Build this installer with a CleanDock GitHub repository, or use the offline installer."); }
+                    Status::Unconfigured => { ui.heading("Repository not configured"); ui.label("Build this installer with a DesktopUI GitHub repository, or use the offline installer."); }
                     _ => { ui.label("Ready to check GitHub."); }
                 }
             });
@@ -145,13 +138,13 @@ impl eframe::App for WebInstaller {
                         ctx.send_viewport_cmd(ViewportCommand::Close);
                     }
                     if matches!(self.status, Status::Available(_)) {
-                        if ui.add_sized([175., 36.], Button::new("Download & install").fill(Color32::from_rgb(47,102,174))).clicked() { self.download(ctx.clone()); }
+                        if ui.add_sized([175., 36.], Button::new(RichText::new(if installer_ui::installed() { "Download & update" } else { "Download & install" }).color(Color32::WHITE)).fill(accent).rounding(8.)).clicked() { self.download(ctx.clone()); }
                     } else if !matches!(self.status, Status::Checking | Status::Downloading { .. } | Status::Cancelling | Status::InstallerOpen) && !REPO.is_empty() && ui.button("Try again").clicked() {
                         self.check(ctx.clone());
                     }
                 });
                 if !REPO.is_empty() { ui.hyperlink_to("GitHub releases", format!("https://github.com/{REPO}/releases")); }
-                ui.label(RichText::new("Downloaded files are SHA-256 verified.").small().color(Color32::from_gray(165)));
+                ui.label(RichText::new("Downloaded files are SHA-256 verified.").small().color(muted));
             });
         });
     }
@@ -159,10 +152,11 @@ impl eframe::App for WebInstaller {
 
 fn main() -> eframe::Result<()> {
     eframe::run_native(
-        "CleanDock Web Installer",
+        "DesktopUI Web Installer",
         eframe::NativeOptions {
             viewport: ViewportBuilder::default()
-                .with_inner_size([480., 365.])
+                .with_inner_size([520., 400.])
+                .with_icon(installer_ui::window_icon())
                 .with_min_inner_size([480., 365.]),
             ..Default::default()
         },
