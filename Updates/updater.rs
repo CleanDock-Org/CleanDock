@@ -240,7 +240,7 @@ fn latest_metadata() -> Result<serde_json::Value> {
     let mut cache = LATEST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache
         .checked
-        .is_some_and(|t| t.elapsed() < Duration::from_secs(180))
+        .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
     {
         return cache
             .value
@@ -249,8 +249,18 @@ fn latest_metadata() -> Result<serde_json::Value> {
     }
     cache.checked = Some(Instant::now());
     let manifest = (|| -> Result<serde_json::Value> {
-        let url = format!("https://github.com/{REPO}/releases/latest/download/updates.json");
-        let value = serde_json::from_slice(&get_small(&client()?, &url)?)?;
+        // Revalidate the moving latest-release URL instead of reusing a
+        // cached redirect to a previous release's immutable asset.
+        let url = format!(
+            "https://github.com/{REPO}/releases/latest/download/updates.json?check={}",
+            unix_now()
+        );
+        let response = client()?
+            .get(url)
+            .header(reqwest::header::CACHE_CONTROL, "no-cache")
+            .send()?
+            .error_for_status()?;
+        let value = serde_json::from_slice(&read_limited(response)?)?;
         parse_release(&value)?;
         Ok(value)
     })();
@@ -272,7 +282,7 @@ fn release_list() -> Result<serde_json::Value> {
     let mut cache = LIST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache
         .checked
-        .is_some_and(|t| t.elapsed() < Duration::from_secs(180))
+        .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
     {
         return cache
             .value

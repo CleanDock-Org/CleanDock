@@ -379,6 +379,7 @@ pub struct DockApp {
     system_light: bool,
     update: UpdateStatus,
     update_at: Instant,
+    last_update_request: Option<Instant>,
     cancel_update: Arc<AtomicBool>,
     bus_tx: broadcast::Sender<Event>,
     hover: Spring,
@@ -671,6 +672,7 @@ impl DockApp {
                 UpdateStatus::Idle
             },
             update_at: Instant::now(),
+            last_update_request: None,
             cancel_update: Arc::new(AtomicBool::new(false)),
             bus_tx: bus.sender(),
             hover: Spring::at(0.0),

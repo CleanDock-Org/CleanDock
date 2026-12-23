@@ -42,9 +42,27 @@ impl DockApp {
         if self.update.busy() || self.safe_mode || REPO.is_empty() {
             return;
         }
+        if let Some(last) = self.last_update_request {
+            let remaining = Duration::from_secs(30).saturating_sub(last.elapsed());
+            if !remaining.is_zero() {
+                let seconds = remaining.as_millis().div_ceil(1000);
+                let message = format!(
+                    "Update check cooldown: wait {seconds} seconds before checking again. This protects against excessive requests."
+                );
+                self.notify(format!("Failed · {message}"));
+                // Keep a previously verified available release actionable.
+                if !matches!(self.update, UpdateStatus::Available(_))
+                    && self.retry_release.is_none()
+                {
+                    self.update = UpdateStatus::Failed(message);
+                }
+                return;
+            }
+        }
         self.retry_release = None;
         self.update = UpdateStatus::Checking;
         self.update_at = Instant::now();
+        self.last_update_request = Some(self.update_at);
         let tx = self.bus_tx.clone();
         let beta = self.settings.beta_updates;
         std::thread::spawn(move || {
@@ -143,10 +161,7 @@ impl DockApp {
             return;
         }
         if self.update_at.elapsed() >= Duration::from_secs(3 * 60) {
-            if !self.update.busy()
-                && !matches!(self.update, UpdateStatus::Available(_))
-                && self.retry_release.is_none()
-            {
+            if !self.update.busy() && self.retry_release.is_none() {
                 self.check_updates();
             }
             self.update_at = Instant::now();

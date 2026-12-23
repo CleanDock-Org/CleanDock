@@ -21,9 +21,19 @@
 - Faster hover response and easier scrolling between pages.
 - The dock keeps magnifying and animating while the launcher is open.
 
+## Redesigned installer
+- Modernized the offline and online installer interfaces.
+- Replaced the generic installer logo with the official DesktopUI icon.
+- Added consistent DesktopUI branding throughout the installer.
+- Improved typography, spacing, buttons and content panels.
+- Added light and dark theme styling.
+- Improved installation progress, completion and error screens.
+- Automatically detects existing installations and displays an Update DesktopUI button when appropriate.
+- Preserved existing installation security and verification checks.
+
 ## Fixes
 - Fixed a Windows title bar appearing over DesktopUI when another window took focus.
-- Fixed Settings, welcome and "What's new" windows not staying open alongside the launcher.
+- Fixed Settings, welcome and "What's New" windows not staying open alongside the launcher.
 - Made the power menu readable with a solid background and black text.
 - Made the page arrows easier to see.
 - Adjusted the launcher window size to address it disappearing while Snipping Tool is open (not yet confirmed).
@@ -32,14 +42,31 @@
 - Automatic update checks every three minutes.
 - A lightweight update manifest (`updates.json`) reduces reliance on the GitHub API, with the API as a fallback.
 - Better rate-limit handling, including retry scheduling and cooldowns that survive restarts.
-- Limits on excessive manual update requests.
+- Added a 30-second cooldown between manual update checks.
+- Attempting to check again during the cooldown displays an error explaining why and how long to wait.
+- Improved release metadata refreshes to prevent outdated update information.
+- Addressed an issue where the latest update would not be detected until rolling back to an older version.
+- Automatic checks continue even when an earlier update is already available.
+- Improved detection of newly published releases.
+- Reduced unnecessary GitHub API requests without increasing the automatic update interval.
 - Stable and preview channels, automatic downloads and verified installation are unchanged.
 
 ## Release process
+- Introduced a new, faster release system.
+- Improved Rust compilation through Thin LTO and parallel code generation.
+- Improved build caching and portable ZIP compression.
+- Reduced redundant compilation and dependency resolution.
+- Added release execution timing.
 - GitHub Actions now generates and publishes update metadata with each release.
 - Corrected repository references to `DesktopUI-Team/DesktopUI`.
 - Fixed portable ZIP and executable filename checks.
 - More consistent asset names, so permanent download links are more reliable.
+- Preserved regression testing, checksum verification and package security checks.
+
+### New release commands
+- `.\update.ps1 full release` — Complete local testing, packaging, verification and publication.
+- `.\update.ps1 patch -Fast release` — Faster publishing for everyday updates, with GitHub Actions handling compilation and verification.
+- `.\update.ps1 patch -Local release` — Builds and verifies release packages locally without publishing.
 
 ---
 
@@ -49,4 +76,7 @@
 - After saving a layout with empty spots, older versions may not be able to read your settings. Back them up before downgrading.
 - Older CleanDock and OneUI installations may need a manual upgrade.
 - Preview update checks and rollback lookups still use the GitHub API and its rate limits.
+- GitHub-imposed rate limits may require waiting longer than the standard 30-second manual update cooldown.
 - Manifest-based update checks need a published release that includes `updates.json`.
+- The latest installer and update detection improvements require further Windows runtime validation.
+- Actual release build-time improvements have not yet been benchmarked.
