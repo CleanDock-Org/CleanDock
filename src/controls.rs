@@ -478,7 +478,11 @@ impl Palette {
                 PANEL_RADIUS - 1.0,
                 Stroke::new(
                     0.6_f32,
-                    Color32::from_white_alpha(if quick_light(self) { 130 } else { 15 }),
+                    if quick_light(self) {
+                        Color32::from_white_alpha(130)
+                    } else {
+                        veil(18.0)
+                    },
                 ),
             );
         }
@@ -570,6 +574,91 @@ fn focus_ring(painter: &Painter, rect: Rect, rounding: f32, p: Palette) {
 /// A compact, GPU-painted glass material. No wallpaper capture, screen-sized
 /// texture, or software blur. The existing native acrylic surface supplies
 /// true background blur when supported; these layers also work without it.
+/// Trilinear filtering: icons are minified, and plain bilinear sampling skips
+/// source pixels, which showed up as jagged, shimmering edges.
+pub(crate) const ICON_TEXTURE: TextureOptions = TextureOptions {
+    magnification: eframe::egui::TextureFilter::Linear,
+    minification: eframe::egui::TextureFilter::Linear,
+    wrap_mode: eframe::egui::TextureWrapMode::ClampToEdge,
+    mipmap_mode: Some(eframe::egui::TextureFilter::Linear),
+};
+
+/// Size trimmed, premultiplied artwork like every application icon.
+pub(crate) fn fitted_icon(art: &::image::RgbaImage) -> ColorImage {
+    let edge = crate::platform::icons::texture_edge();
+    let image = crate::icon_art::fit(art, edge);
+    ColorImage::from_rgba_premultiplied([edge as usize; 2], image.as_raw())
+}
+
+/// Align a resting icon with whole physical pixels.
+pub(crate) fn snap_icon(p: &Painter, rect: Rect) -> Rect {
+    let ppp = p.ctx().pixels_per_point();
+    let round = |v: f32| (v * ppp).round() / ppp;
+    Rect::from_min_size(
+        pos2(round(rect.left()), round(rect.top())),
+        vec2(round(rect.width()), round(rect.height())),
+    )
+}
+
+/// The rounded tile behind glyph-only controls. It covers the same area as a
+/// filled application icon.
+fn glyph_tile(p: &Painter, rect: Rect, fg: Color32, alpha: f32) -> Rect {
+    let tile = Rect::from_center_size(rect.center(), rect.size() * 0.90);
+    let radius = tile.width() * 0.23;
+    p.rect_filled(tile, radius, fg.gamma_multiply(0.13 * alpha));
+    p.rect_stroke(
+        tile.shrink(0.5),
+        radius,
+        Stroke::new(1.0_f32, fg.gamma_multiply(0.16 * alpha)),
+    );
+    tile
+}
+
+/// Two overlapping windows: Task View.
+pub(crate) fn task_view_icon(p: &Painter, rect: Rect, fg: Color32, alpha: f32) {
+    let tile = glyph_tile(p, rect, fg, alpha);
+    let k = tile.width();
+    let window = vec2(k * 0.40, k * 0.32);
+    let back = Rect::from_center_size(tile.center() + vec2(k * 0.09, -k * 0.09), window);
+    let front = Rect::from_center_size(tile.center() + vec2(-k * 0.09, k * 0.09), window);
+    p.rect_filled(back, k * 0.06, fg.gamma_multiply(0.42 * alpha));
+    p.rect_filled(front, k * 0.06, fg.gamma_multiply(0.95 * alpha));
+}
+
+/// A small board of tiles: Windows Widgets.
+pub(crate) fn widgets_icon(p: &Painter, rect: Rect, fg: Color32, alpha: f32) {
+    let tile = glyph_tile(p, rect, fg, alpha);
+    let k = tile.width();
+    let c = tile.center();
+    for (x, y, w, h, strength) in [
+        (-0.24, -0.24, 0.22, 0.48, 0.95),
+        (0.02, -0.24, 0.22, 0.22, 0.60),
+        (0.02, 0.02, 0.22, 0.22, 0.95),
+    ] {
+        p.rect_filled(
+            Rect::from_min_size(c + vec2(x, y) * k, vec2(w, h) * k),
+            k * 0.05,
+            fg.gamma_multiply(strength * alpha),
+        );
+    }
+}
+
+/// Plain four-pane fallback when no logo artwork can be loaded.
+pub(crate) fn windows_panes(p: &Painter, rect: Rect, color: Color32) {
+    let k = rect.width() * 0.90;
+    let pane = k * 0.475;
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        p.rect_filled(
+            Rect::from_center_size(
+                rect.center() + vec2(x, y) * (k - pane) * 0.5,
+                Vec2::splat(pane),
+            ),
+            k * 0.02,
+            color,
+        );
+    }
+}
+
 pub(crate) fn paced_fraction(
     ctx: &Context,
     id: Id,
@@ -581,7 +670,7 @@ pub(crate) fn paced_fraction(
     let dt = ctx.input(|input| input.stable_dt).clamp(0.001, 0.1);
     let prior = ctx.data_mut(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
     let mut next = if enabled {
-        prior + (target - prior) * (1.0 - (-dt * 24.0).exp())
+        prior + (target - prior) * (1.0 - (-dt * 18.0).exp())
     } else {
         target
     };
@@ -632,6 +721,51 @@ pub(crate) fn glass_pointer_light(
         );
     }
 }
+/// A white film of the given 8-bit strength. `Color32::from_white_alpha` works
+/// in linear light, where small alphas come out several times brighter.
+fn veil(alpha: f32) -> Color32 {
+    Color32::WHITE.gamma_multiply((alpha / 255.0).clamp(0.0, 1.0))
+}
+
+/// Soft slanted bands of light across the glass, as (start, width, strength)
+/// with start and width as shares of its length.
+const LIGHT_BANDS: [(f32, f32, f32); 3] =
+    [(0.04, 0.20, 34.0), (0.42, 0.12, 22.0), (0.70, 0.22, 30.0)];
+
+fn glass_light(p: &Painter, r: Rect, round: f32, vertical: bool, strength: f32) {
+    let (length, depth) = if vertical {
+        (r.height(), r.width())
+    } else {
+        (r.width(), r.height())
+    };
+    // Keep the bands off the rounded ends, so nothing pokes out of the corners.
+    let room = length - 2.0 * round - depth;
+    if room <= depth {
+        return;
+    }
+    let at = |along: f32, across: f32| {
+        if vertical {
+            pos2(r.left() + across, r.top() + along)
+        } else {
+            pos2(r.left() + along, r.top() + across)
+        }
+    };
+    let mut mesh = eframe::egui::epaint::Mesh::default();
+    for (start, width, alpha) in LIGHT_BANDS {
+        let first = mesh.vertices.len() as u32;
+        for (share, shine) in [(0.0, 0.0), (0.5, alpha * strength), (1.0, 0.0)] {
+            let along = round + (start + width * share) * room;
+            mesh.colored_vertex(at(along + depth, 0.0), veil(shine));
+            mesh.colored_vertex(at(along, depth), veil(shine * 0.35));
+        }
+        for i in [first, first + 2] {
+            mesh.add_triangle(i, i + 1, i + 2);
+            mesh.add_triangle(i + 1, i + 3, i + 2);
+        }
+    }
+    p.add(Shape::mesh(mesh));
+}
+
 pub(crate) fn glass_surface(
     p: &Painter,
     rect: Rect,
@@ -659,12 +793,11 @@ pub(crate) fn glass_surface(
         } else {
             (pt.y - r.top()) / r.height()
         };
-        let a =
-            ((1.0 - t.clamp(0.0, 1.0)).powi(2) * (if light { 80.0 } else { 78.0 }) * volume) as u8;
+        let a = (1.0 - t.clamp(0.0, 1.0)).powi(2) * (if light { 60.0 } else { 48.0 }) * volume;
         if t < 0.62 {
-            Color32::from_white_alpha(a)
+            veil(a)
         } else {
-            Color32::from_black_alpha(((t - 0.62) * 90.0 * volume) as u8)
+            Color32::from_black_alpha(((t - 0.62) * 60.0 * volume) as u8)
         }
     };
     let mut mesh = eframe::egui::epaint::Mesh::default();
@@ -696,36 +829,21 @@ pub(crate) fn glass_surface(
         mesh.add_triangle(0, i, if i + 1 == count { 1 } else { i + 1 });
     }
     p.add(Shape::mesh(mesh));
-    // Separate fine rim and internal reflection. Avoid thick opaque borders.
-    for (inset, alpha, width) in [
-        (0.7_f32, 195.0_f32, 0.9_f32),
-        (2.2, 95.0, 1.1),
-        (3.8, 32.0, 1.4),
+    glass_light(p, r, round, vertical, strength);
+    // A hairline of light inside a soft dark edge. Several bright outlines made
+    // the glass look like plastic and exposed the native window's corner pixels.
+    for (inset, color) in [
+        (0.5_f32, Color32::from_black_alpha((96.0 * strength) as u8)),
+        (1.5, veil(105.0 * strength)),
     ] {
         let inner = rect.shrink(inset);
         if inner.is_positive() {
             p.rect_stroke(
                 inner,
                 (radius - inset).max(0.0),
-                Stroke::new(width, Color32::from_white_alpha((alpha * strength) as u8)),
+                Stroke::new(1.0_f32, color),
             );
         }
-    }
-    let start = if vertical {
-        pos2(r.left() + 2.5, r.top() + round * 0.75)
-    } else {
-        pos2(r.left() + round * 0.75, r.top() + 2.5)
-    };
-    let end = if vertical {
-        pos2(start.x, r.bottom() - round * 0.75)
-    } else {
-        pos2(r.right() - round * 0.75, start.y)
-    };
-    if (end - start).length() > 1.0 {
-        p.line_segment(
-            [start, end],
-            Stroke::new(1.4_f32, Color32::from_white_alpha((215.0 * strength) as u8)),
-        );
     }
 }
 
@@ -1103,7 +1221,7 @@ fn quick_hover(p: Palette) -> Color32 {
     if quick_light(p) {
         Color32::from_black_alpha(11)
     } else {
-        Color32::from_white_alpha(12)
+        veil(16.0)
     }
 }
 
@@ -1111,7 +1229,7 @@ fn quick_icon_background(p: Palette) -> Color32 {
     if quick_light(p) {
         Color32::from_black_alpha(17)
     } else {
-        Color32::from_white_alpha(25)
+        veil(34.0)
     }
 }
 
@@ -1390,11 +1508,14 @@ impl MediaLayout {
         Self::with_artwork(rect, 36.)
     }
     fn open_area(&self) -> Option<Rect> {
-        let mut area = self.artwork?;
-        for details in [self.title, self.artist].into_iter().flatten() {
-            area = area.union(details);
-        }
-        Some(area)
+        let artwork = self.artwork?;
+        Some(self.details_area().map_or(artwork, |d| artwork.union(d)))
+    }
+    fn details_area(&self) -> Option<Rect> {
+        [self.title, self.artist]
+            .into_iter()
+            .flatten()
+            .reduce(|a, b| a.union(b))
     }
     fn with_artwork(rect: Rect, artwork_limit: f32) -> Option<Self> {
         if rect.width() < 42.0 || rect.height() < 26.0 {
@@ -1568,6 +1689,7 @@ pub(crate) fn media_strip_has_cover(rect: Rect) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaStripAction {
     OpenSource,
+    PictureInPicture,
     Transport(crate::platform::media::Action),
 }
 
@@ -1612,15 +1734,10 @@ fn paint_media_strip(
             rect,
             radius,
             if light {
-                Color32::from_rgb(242, 242, 247)
+                Color32::from_black_alpha(12)
             } else {
-                Color32::from_rgb(44, 44, 48)
+                veil(18.0)
             },
-        );
-        painter.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(0.7_f32, palette.border.gamma_multiply(0.65)),
         );
     }
 
@@ -1637,7 +1754,10 @@ fn paint_media_strip(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(media.source_name.as_str());
     if let Some(area) = layout.artwork {
-        painter.rect_filled(area, 7.0, palette.tile);
+        // In the dock the cover or logo stands alone, without a tile behind it.
+        if popup {
+            painter.rect_filled(area, 7.0, palette.tile);
+        }
         if let Some(texture) = artwork {
             let [w, h] = texture.size();
             let scale = (area.width() / w.max(1) as f32).min(area.height() / h.max(1) as f32);
@@ -1691,8 +1811,32 @@ fn paint_media_strip(
     // area inside the player's child UI, excluding all playback controls.
     // The popup keeps its previous behavior; the dock's right-click is
     // handled by DockApp and must never activate the media application.
+    // For a video the picture has its own action, so only the text opens the app.
+    let pip_area = layout
+        .artwork
+        .filter(|_| !popup && media.pip_browser().is_some());
+    let picture_in_picture = pip_area.is_some_and(|area| {
+        let response = child.interact(area, Id::new("dock-media-pip"), Sense::click());
+        response
+            .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Picture-in-picture"));
+        if response.hovered() {
+            child.painter().rect_stroke(
+                area.expand(1.0),
+                7.0,
+                Stroke::new(1.5, palette.text.gamma_multiply(0.55)),
+            );
+        }
+        let clicked = response.clicked();
+        response.on_hover_cursor(CursorIcon::PointingHand);
+        clicked
+    });
+    let open_area = if pip_area.is_some() {
+        layout.details_area()
+    } else {
+        layout.open_area()
+    };
     let open_source = !popup
-        && layout.open_area().is_some_and(|area| {
+        && open_area.is_some_and(|area| {
             let enabled = !media.source_id.is_empty();
             let response = child.interact(
                 area,
@@ -1754,7 +1898,9 @@ fn paint_media_strip(
             "Next track",
         )
     });
-    if open_source {
+    if picture_in_picture {
+        Some(MediaStripAction::PictureInPicture)
+    } else if open_source {
         Some(MediaStripAction::OpenSource)
     } else if previous {
         Some(MediaStripAction::Transport(Action::Previous))
@@ -1881,10 +2027,10 @@ fn quick_palette(light: bool) -> Palette {
         p.accent = Color32::from_rgb(22, 111, 219);
     } else {
         p.panel = Color32::from_rgba_unmultiplied(26, 32, 42, 250);
-        p.tile = Color32::from_white_alpha(23);
-        p.border = Color32::from_white_alpha(53);
+        p.tile = veil(22.0);
+        p.border = veil(38.0);
         p.text = Color32::from_rgb(246, 246, 248);
-        p.muted = Color32::from_rgb(181, 182, 188);
+        p.muted = Color32::from_rgb(190, 193, 201);
         p.accent = Color32::from_rgb(35, 124, 237);
     }
     p.on_accent = Color32::WHITE;
@@ -1902,7 +2048,11 @@ fn paint_quick_shell(painter: &Painter, rect: Rect, p: Palette) {
             QUICK_RADIUS - 1.,
             Stroke::new(
                 0.6_f32,
-                Color32::from_white_alpha(if quick_light(p) { 120 } else { 14 }),
+                if quick_light(p) {
+                    Color32::from_white_alpha(120)
+                } else {
+                    veil(20.0)
+                },
             ),
         );
     }
@@ -1966,7 +2116,7 @@ pub(crate) fn quick_with_preferences(
         p.panel = if light {
             Color32::from_rgba_unmultiplied(240, 246, 255, 155)
         } else {
-            Color32::from_rgba_unmultiplied(24, 32, 45, 185)
+            Color32::from_rgba_unmultiplied(16, 19, 26, 150)
         };
     }
     paint_quick_shell(ui.painter(), rect, p);
@@ -2148,7 +2298,7 @@ fn quick_tiles(
     let separator = if quick_light(p) {
         Color32::from_black_alpha(15)
     } else {
-        Color32::from_white_alpha(19)
+        veil(26.0)
     };
     ui.painter().line_segment(
         [
@@ -2474,7 +2624,7 @@ fn quick_sliders(
 // DesktopUI settings
 // ---------------------------------------------------------------------------
 
-fn required_artwork() -> [(&'static str, &'static [u8]); 14] {
+fn required_artwork() -> [(&'static str, &'static [u8]); 16] {
     [
         (
             "Application",
@@ -2486,6 +2636,8 @@ fn required_artwork() -> [(&'static str, &'static [u8]); 14] {
         ),
         ("Settings light", settings_app_artwork(true).1),
         ("Settings dark", settings_app_artwork(false).1),
+        ("Recycle Bin empty", recycle_bin_artwork(false).1),
+        ("Recycle Bin full", recycle_bin_artwork(true).1),
         (
             "General light",
             tab_artwork(SettingsTab::System, Palette::new(true)).1,
@@ -4653,7 +4805,7 @@ fn panel_with_glass(ui: &mut Ui, rect: Rect, light: bool, native_glass: bool) ->
         p.panel = if light {
             Color32::from_rgba_unmultiplied(240, 246, 255, 180)
         } else {
-            Color32::from_rgba_unmultiplied(24, 32, 45, 205)
+            Color32::from_rgba_unmultiplied(16, 19, 26, 165)
         };
     }
     p.paint_shell(ui.painter(), rect);
@@ -5403,23 +5555,42 @@ pub(crate) fn icon_tile(
 }
 
 fn paint_embedded_icon(p: &Painter, rect: Rect, key: &str, bytes: &[u8]) -> bool {
+    paint_embedded(p, rect, key, bytes, false, 1.0)
+}
+
+/// `fitted` artwork fills its slot exactly like an application icon.
+fn paint_embedded(
+    p: &Painter,
+    rect: Rect,
+    key: &str,
+    bytes: &[u8],
+    fitted: bool,
+    alpha: f32,
+) -> bool {
     // Cache the supplied artwork in egui, including for launcher and update pages.
-    let id = Id::new(("embedded-icon", key));
+    let edge = if fitted {
+        crate::platform::icons::texture_edge()
+    } else {
+        0
+    };
+    let id = Id::new(("embedded-icon", key, edge));
     let ctx = p.ctx();
     let cached = ctx.data_mut(|d| d.get_temp::<Option<TextureHandle>>(id));
     let texture = cached.unwrap_or_else(|| {
         let loaded = ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico)
             .ok()
             .map(|image| {
-                let rgba = image.into_rgba8();
-                ctx.load_texture(
-                    key,
+                let mut rgba = image.into_rgba8();
+                let pixels = if fitted {
+                    crate::icon_art::premultiply(&mut rgba);
+                    fitted_icon(&crate::icon_art::trim(rgba))
+                } else {
                     ColorImage::from_rgba_unmultiplied(
                         [rgba.width() as usize, rgba.height() as usize],
                         rgba.as_raw(),
-                    ),
-                    TextureOptions::LINEAR,
-                )
+                    )
+                };
+                ctx.load_texture(key, pixels, ICON_TEXTURE)
             });
         ctx.data_mut(|d| d.insert_temp(id, loaded.clone()));
         loaded
@@ -5429,11 +5600,50 @@ fn paint_embedded_icon(p: &Painter, rect: Rect, key: &str, bytes: &[u8]) -> bool
             texture.id(),
             rect,
             Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-            Color32::WHITE,
+            Color32::WHITE.gamma_multiply(alpha),
         );
         return true;
     }
     false
+}
+
+fn recycle_bin_artwork(full: bool) -> (&'static str, &'static [u8]) {
+    if full {
+        (
+            "recycle-bin-full",
+            include_bytes!(concat!(env!("OUT_DIR"), "/RecycleBin-Full.ico")),
+        )
+    } else {
+        (
+            "recycle-bin-empty",
+            include_bytes!(concat!(env!("OUT_DIR"), "/RecycleBin-Empty.ico")),
+        )
+    }
+}
+
+/// The dock's Recycle Bin. Its ribs turn blue while the bin holds files.
+/// Returns false when the artwork is missing.
+pub(crate) fn recycle_bin_icon(p: &Painter, rect: Rect, full: bool, alpha: f32) -> bool {
+    let (key, bytes) = recycle_bin_artwork(full);
+    paint_embedded(p, rect, key, bytes, true, alpha)
+}
+
+#[cfg(test)]
+#[test]
+fn dock_artwork_decodes_at_full_size() {
+    for (name, bytes) in required_artwork() {
+        if name == "Start" || name.starts_with("Settings ") || name.starts_with("Recycle Bin") {
+            let art = ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((art.width(), art.height()), (256, 256), "{name}");
+            assert_eq!(
+                art.to_rgba8().get_pixel(0, 0)[3],
+                0,
+                "{name} needs a transparent background"
+            );
+        }
+    }
+    assert_ne!(recycle_bin_artwork(true), recycle_bin_artwork(false));
 }
 
 fn settings_app_artwork(light: bool) -> (&'static str, &'static [u8]) {
@@ -5472,7 +5682,7 @@ fn settings_artwork_follows_theme() {
 /// Theme-specific DesktopUI settings artwork, with an original drawn gear as fallback.
 pub fn settings_app_icon(p: &Painter, rect: Rect, light: bool, shape: IconShape) {
     let (key, bytes) = settings_app_artwork(light);
-    if paint_embedded_icon(p, rect, key, bytes) {
+    if paint_embedded(p, rect, key, bytes, true, 1.0) {
         return;
     }
     let size = rect.width().min(rect.height());
@@ -7509,6 +7719,26 @@ mod tests {
                 actions.is_empty(),
                 "right-click must only move the dock player"
             );
+        }
+        // A video in a browser pops out from its icon; the text still opens the app.
+        let video = NowPlaying {
+            source_id: "Chrome".into(),
+            kind: crate::media_kind::Kind::Video,
+            ..media.clone()
+        };
+        let song = NowPlaying {
+            kind: crate::media_kind::Kind::Music,
+            ..video.clone()
+        };
+        for (media, position, expected) in [
+            (&video, cover, MediaStripAction::PictureInPicture),
+            (&video, title, MediaStripAction::OpenSource),
+            (&song, cover, MediaStripAction::OpenSource),
+        ] {
+            draw(vec![], media, &mut actions); // lay out before clicking
+            click(position, |events| draw(events, media, &mut actions));
+            assert_eq!(actions, [expected]);
+            actions.clear();
         }
         click(layout.previous.unwrap().center(), |events| {
             draw(events, &media, &mut actions)

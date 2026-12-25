@@ -21,6 +21,13 @@
 - Faster hover response and easier scrolling between pages.
 - The dock keeps magnifying and animating while the launcher is open.
 
+## Real site logos in the media player
+- Videos from YouTube, Netflix, Twitch and other supported sites now show the site's own logo.
+- Music keeps its album cover. The site's logo appears when a track has no cover.
+- Logos are downloaded from the sites themselves, then saved on your PC for about 30 days.
+- If a logo can't be downloaded, the browser's icon is shown instead.
+- See the updated Privacy Policy for what a site can see when its logo is downloaded.
+
 ## Redesigned installer
 - Modernized the offline and online installer interfaces.
 - Replaced the generic installer logo with the official DesktopUI icon.

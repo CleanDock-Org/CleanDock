@@ -43,7 +43,7 @@ fn merge(saved: &[LauncherTile], apps: &HashMap<String, &LauncherEntry>) -> Vec<
 const ACCENT: Color32 = Color32::from_rgb(122, 168, 255);
 
 fn frost(alpha: u8) -> Color32 {
-    Color32::from_white_alpha(alpha)
+    veil(f32::from(alpha))
 }
 
 /// Pill-shaped translucent buttons and fields for everything inside `ui`.
@@ -101,7 +101,7 @@ pub fn launcher(
 ) {
     let mut p = Palette::new(false);
     p.tile = Color32::from_rgba_unmultiplied(255, 255, 255, 35);
-    p.border = Color32::from_white_alpha(42);
+    p.border = frost(42);
     let (available, progress) = ui
         .ctx()
         .data(|d| d.get_temp::<(Rect, f32)>(Id::new("primary-launcher-presentation")))
@@ -117,7 +117,7 @@ pub fn launcher(
     let mut content = sub_ui(ui, bounds);
     p.apply_settings(&mut content, false);
     modern_style(&mut content);
-    content.set_opacity(0.6 + 0.4 * progress);
+    content.set_opacity(0.15 + 0.85 * progress);
     let _ = light;
     input.search_kind = SearchKind::Apps;
     let excluded: HashSet<_> = settings
@@ -421,13 +421,13 @@ pub fn launcher(
     let shown = ui.ctx().animate_value_with_time(
         Id::new("launcher-page-slide"),
         page,
-        if settings.animations { 0.16 } else { 0.0 },
+        if settings.animations { 0.30 } else { 0.0 },
     );
-    let slide = vec2(
-        (page - shown).clamp(-1.0, 1.0) * 90.0,
-        (1.0 - progress) * 16.0,
-    );
-    let tiles = sub_ui(&mut content, grid);
+    // Fast start, gentle arrival; the incoming page fades in as it settles.
+    let left = (page - shown).clamp(-1.0, 1.0).powi(3);
+    let slide = vec2(left * 110.0, (1.0 - progress) * 18.0);
+    let mut tiles = sub_ui(&mut content, grid);
+    tiles.multiply_opacity(1.0 - 0.85 * left.abs());
     for (slot, (index, tile)) in visible
         .iter()
         .skip(input.launcher_page * capacity)
@@ -454,9 +454,12 @@ pub fn launcher(
         );
         // Ease hover in and out; the icon lifts and grows slightly.
         let lit = r.hovered() || r.dragged() || r.has_focus();
-        let hover = tiles
-            .ctx()
-            .animate_bool_with_time(r.id.with("hover"), lit, 0.08);
+        let hover = tiles.ctx().animate_bool_with_time_and_easing(
+            r.id.with("hover"),
+            lit,
+            0.16,
+            eframe::egui::emath::easing::cubic_out,
+        );
         if hover > 0.0 {
             tiles
                 .painter()

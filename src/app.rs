@@ -36,25 +36,41 @@ use tokio::sync::broadcast::{self, error::TryRecvError};
 use windows::Win32::Foundation::{HWND, RECT};
 
 const PAD: f32 = 10.0;
-const START_W: f32 = 38.0;
 const START_LOGO_BYTES: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/desktopui-startmenu.ico"));
-const WIDGET_W: f32 = 38.0;
 
 // Decode once during startup. Keep the artwork's original colors and transparency.
-fn decode_start_logo(bytes: &[u8]) -> Option<ColorImage> {
+fn decode_start_logo(bytes: &[u8]) -> Option<::image::RgbaImage> {
     if bytes.is_empty() {
         return None;
     }
-    let rgba = match ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico) {
-        Ok(image) => image.into_rgba8(),
+    match ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico) {
+        Ok(image) => {
+            let mut rgba = image.into_rgba8();
+            crate::icon_art::premultiply(&mut rgba);
+            Some(rgba)
+        }
         Err(error) => {
             tracing::warn!("Invalid embedded ICO: {error}; using built-in logo");
-            return None;
+            None
         }
-    };
-    let size = [rgba.width() as usize, rgba.height() as usize];
-    Some(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
+    }
+}
+
+/// The Start artwork is set in `config/artwork.ini`. Without a valid file, use
+/// the logo from the installed copy of Windows.
+fn load_start_art() -> Option<::image::RgbaImage> {
+    decode_start_logo(START_LOGO_BYTES)
+        .or_else(platform::icons::windows_logo)
+        .map(crate::icon_art::trim)
+}
+
+fn start_texture(ctx: &Context, art: &::image::RgbaImage) -> TextureHandle {
+    ctx.load_texture(
+        "desktopui-startmenu",
+        controls::fitted_icon(art),
+        controls::ICON_TEXTURE,
+    )
 }
 
 #[cfg(test)]
@@ -75,11 +91,9 @@ mod start_logo_tests {
             .write_to(&mut data, ::image::ImageFormat::Ico)
             .unwrap();
         let decoded = decode_start_logo(data.get_ref()).unwrap();
-        assert_eq!(decoded.size, [16, 16]);
-        assert_eq!(
-            decoded.pixels[0],
-            Color32::from_rgba_unmultiplied(30, 120, 200, 128)
-        );
+        assert_eq!(decoded.dimensions(), (16, 16));
+        // Premultiplied: 30, 120 and 200 at half opacity.
+        assert_eq!(decoded.get_pixel(0, 0).0, [15, 60, 100, 128]);
     }
 }
 
@@ -201,6 +215,22 @@ struct DockLayout {
     media: Rect,
 }
 
+impl DockLayout {
+    /// Magnified or bouncing icons that reach past the panel. The native window
+    /// region must include them, or Windows cuts them off at the panel edge.
+    fn icon_overhangs(&self) -> impl Iterator<Item = Rect> + '_ {
+        // Room for antialiasing and the highlight behind an open panel's icon.
+        const MARGIN: f32 = 2.0;
+        let panel = self.panel.expand(1.0);
+        [self.start, self.widgets, self.settings_app]
+            .into_iter()
+            .chain(self.items.iter().map(|item| item.rect))
+            .filter(|rect| rect.is_positive())
+            .map(|rect| rect.expand(MARGIN))
+            .filter(move |rect| !panel.contains_rect(*rect))
+    }
+}
+
 enum Action {
     Click(usize),
     DoubleClick(usize),
@@ -212,6 +242,7 @@ enum Action {
     Widgets,
     Media(platform::media::Command),
     OpenMediaSource(String),
+    PictureInPicture,
     MoveMediaToTopbar,
     Drag(usize, Pos2),
     DragEnd(usize, Pos2),
@@ -336,12 +367,15 @@ pub struct DockApp {
     audio_consent: SessionConsent,
     brightness_consent: SessionConsent,
     icon_tx: mpsc::SyncSender<PathBuf>,
+    site_icon_tx: mpsc::SyncSender<&'static str>,
     audio_tx: mpsc::SyncSender<AudioCmd>,
     radio_tx: mpsc::SyncSender<RadioCmd>,
     native_switch_tx: mpsc::SyncSender<platform::native_quick::Switch>,
     native_switch_rx: mpsc::Receiver<platform::native_quick::Reply>,
     native_switches: platform::native_quick::Switches,
     quick_acrylic: appearance::AcrylicBackdrop,
+    /// A panel was opened but its window is not ready to show it yet.
+    quick_waiting: bool,
     dock_acrylic: appearance::AcrylicBackdrop,
     window_motion: appearance::WindowMotion,
     resize_drag: Option<(i32, i32, f32, f32)>,
@@ -355,7 +389,10 @@ pub struct DockApp {
     order: Vec<String>,
     items: Vec<AnimItem>,
     icons: HashMap<String, TextureHandle>,
+    /// Small copies for the window preview, which is painted outside egui.
+    preview_art: HashMap<String, Arc<image::RgbaImage>>,
     start_logo: Option<TextureHandle>,
+    start_art: Option<::image::RgbaImage>,
     requested: HashMap<String, Instant>,
     icon_order: VecDeque<String>,
     icon_retry_at: Instant,
@@ -394,6 +431,13 @@ pub struct DockApp {
     media_measure_ppp: f32,
     pending_media_open: Option<(String, Instant, MediaOpenOrigin)>,
     media_artwork: Option<TextureHandle>,
+    /// App whose icon stands for the playing video: the site's, or the browser.
+    media_logo: Option<PathBuf>,
+    /// Texture key of the playing site's own icon.
+    media_site_icon: Option<String>,
+    media_logo_at: Instant,
+    /// Result of a picture-in-picture request that is still running.
+    pip_rx: Option<mpsc::Receiver<Result<(), String>>>,
     welcome_open: bool,
     whats_new_open: bool,
     settings_open: bool,
@@ -492,7 +536,8 @@ pub struct DockApp {
     downloads_path: Option<PathBuf>,
     last_unpin: Option<(usize, PinnedApp)>,
     frequent_apps: HashMap<String, (u32, PinnedApp)>,
-    reveal_at: Option<Instant>,
+    /// 0 = dock in place, 1 = fully past the screen edge.
+    slide: Spring,
     tooltip_fade_at: Instant,
 }
 
@@ -506,6 +551,7 @@ impl DockApp {
         safe_mode: bool,
         manual_launch: bool,
         icon_tx: mpsc::SyncSender<PathBuf>,
+        site_icon_tx: mpsc::SyncSender<&'static str>,
         audio_tx: mpsc::SyncSender<AudioCmd>,
         radio_tx: mpsc::SyncSender<RadioCmd>,
         brightness_tx: mpsc::SyncSender<BrightnessCmd>,
@@ -609,10 +655,13 @@ impl DockApp {
         } else {
             Visuals::dark()
         });
-        let start_logo = decode_start_logo(START_LOGO_BYTES).map(|image| {
-            cc.egui_ctx
-                .load_texture("desktopui-startmenu", image, TextureOptions::LINEAR)
-        });
+        platform::icons::set_rest_px(
+            (settings.icon_size * cc.egui_ctx.pixels_per_point()).round() as u32,
+        );
+        let start_art = load_start_art();
+        let start_logo = start_art
+            .as_ref()
+            .map(|art| start_texture(&cc.egui_ctx, art));
         let replacement_pending = settings.mode == Mode::Replacement;
         let startup_restore_pending = !replacement_pending && platform::taskbar::recovery_pending();
         let whats_new_open = !safe_mode && crate::startup_health::whats_new_pending();
@@ -625,12 +674,14 @@ impl DockApp {
             audio_consent: SessionConsent::default(),
             brightness_consent: SessionConsent::default(),
             icon_tx,
+            site_icon_tx,
             audio_tx,
             radio_tx,
             native_switch_tx,
             native_switch_rx,
             native_switches: Default::default(),
             quick_acrylic: Default::default(),
+            quick_waiting: false,
             dock_acrylic: Default::default(),
             window_motion: Default::default(),
             resize_drag: None,
@@ -644,7 +695,9 @@ impl DockApp {
             order: vec![],
             items: vec![],
             icons: HashMap::new(),
+            preview_art: HashMap::new(),
             start_logo,
+            start_art,
             requested: HashMap::new(),
             icon_order: VecDeque::new(),
             icon_retry_at: Instant::now(),
@@ -689,6 +742,10 @@ impl DockApp {
             media_measure_ppp: 0.0,
             pending_media_open: None,
             media_artwork: None,
+            media_logo: None,
+            media_site_icon: None,
+            media_logo_at: Instant::now(),
+            pip_rx: None,
             welcome_open,
             whats_new_open,
             settings_open: false,
@@ -809,7 +866,7 @@ impl DockApp {
             downloads_path: dirs::download_dir(),
             last_unpin: None,
             frequent_apps: HashMap::new(),
-            reveal_at: None,
+            slide: Spring::default(),
             tooltip_fade_at: Instant::now(),
         };
         this.refresh_monitor_selection();
@@ -1150,7 +1207,7 @@ impl DockApp {
         let paths: Vec<_> = self
             .items
             .iter()
-            .filter(|it| it.alive && !matches!(it.kind, ItemKind::TaskView | ItemKind::Recycle))
+            .filter(|it| it.alive && it.kind != ItemKind::TaskView)
             .map(|it| it.path.clone())
             .collect();
         for path in paths {
@@ -1167,6 +1224,119 @@ impl DockApp {
         }
     }
 
+    /// Icon source for a video: the site's own installed app if there is one,
+    /// otherwise the browser playing it. Music keeps its cover.
+    fn find_media_logo(&self) -> Option<PathBuf> {
+        let media = self.media.as_ref()?;
+        media.pip_browser()?;
+        let installed = media.site.and_then(|site| {
+            self.launcher_apps
+                .iter()
+                .find(|app| app.name.eq_ignore_ascii_case(site))
+                .map(|app| app.target.clone())
+        });
+        installed
+            .or_else(|| {
+                [2, 1].into_iter().find_map(|rank| {
+                    self.snapshot
+                        .windows
+                        .iter()
+                        .find(|w| media.window_match_rank(w) == rank)
+                        .map(|w| w.exe.clone())
+                })
+            })
+            .or_else(|| {
+                let exe = media.pip_browser()?;
+                self.snapshot
+                    .windows
+                    .iter()
+                    .find(|w| {
+                        w.exe
+                            .file_name()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(exe))
+                    })
+                    .map(|w| w.exe.clone())
+            })
+    }
+
+    /// Ask for the playing site's own icon. Music keeps its cover, so there the
+    /// icon only fills in when a track has none.
+    fn request_site_icon(&mut self) {
+        let site = self
+            .media
+            .as_ref()
+            .filter(|m| m.pip_browser().is_some() || m.artwork.is_none())
+            .and_then(|m| m.site)
+            .filter(|_| !self.safe_mode);
+        self.media_site_icon = site.map(crate::site_icons::key);
+        let (Some(site), Some(key)) = (site, self.media_site_icon.clone()) else {
+            return;
+        };
+        let waiting = self
+            .requested
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(30));
+        // Asked again now and then so a resized dock gets a sharp copy.
+        let current = self.icons.contains_key(&key)
+            && self
+                .icon_validated
+                .get(&key)
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(300));
+        if !waiting && !current && self.site_icon_tx.try_send(site).is_ok() {
+            self.requested.insert(key, Instant::now());
+        }
+    }
+
+    /// What the media players show: a logo for videos, the cover for music.
+    pub(crate) fn media_picture(&self) -> Option<&TextureHandle> {
+        self.media_site_icon
+            .as_ref()
+            .and_then(|key| self.icons.get(key))
+            .or_else(|| {
+                self.media_logo
+                    .as_ref()
+                    .and_then(|path| self.icons.get(&key_of(path)))
+            })
+            .or(self.media_artwork.as_ref())
+    }
+
+    fn request_picture_in_picture(&mut self, ctx: &Context) {
+        let Some((media, exe)) = self
+            .media
+            .as_ref()
+            .and_then(|m| m.pip_browser().map(|exe| (m, exe)))
+        else {
+            return;
+        };
+        if self.safe_mode || self.pip_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (title, ctx) = (media.title.clone(), ctx.clone());
+        self.pip_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = platform::browser_media::toggle_picture_in_picture(exe, &title);
+            let _ = tx.send(result.map_err(|error| error.to_string()));
+            ctx.request_repaint();
+        });
+    }
+
+    fn finish_picture_in_picture(&mut self) {
+        let Some(rx) = &self.pip_rx else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("the request stopped".to_owned()),
+            Ok(result) => result,
+        };
+        self.pip_rx = None;
+        if let Err(error) = result {
+            tracing::warn!("Picture-in-picture failed: {error}");
+            self.notify("Picture-in-picture is not available for this video.".into());
+        }
+    }
+
     fn trim_icon_cache(&mut self) {
         // Keep all dock items, and a bounded number of recently loaded other icons.
         let constrained = self.settings.low_resource_mode
@@ -1177,9 +1347,9 @@ impl DockApp {
             || self.power.battery_saver;
         let limit = if constrained { 96 } else { 256 };
         let byte_limit = if constrained {
-            8 * 1024 * 1024
+            20 * 1024 * 1024
         } else {
-            24 * 1024 * 1024
+            64 * 1024 * 1024
         };
         let bytes = |texture: &TextureHandle| {
             let [w, h] = texture.size();
@@ -1192,6 +1362,8 @@ impl DockApp {
             .filter(|it| it.alive)
             .map(|it| key_of(&it.path))
             .collect();
+        live.extend(self.media_logo.as_ref().map(|path| key_of(path)));
+        live.extend(self.media_site_icon.clone());
         if self.settings.dock_display_count > 1 {
             live.extend(self.snapshot.windows.iter().map(|w| key_of(&w.exe)));
         }
@@ -1216,6 +1388,7 @@ impl DockApp {
                 }
                 self.icon_validated.remove(&key);
                 self.icon_digests.remove(&key);
+                self.preview_art.remove(&key);
             }
             inspected += 1;
         }
@@ -1847,6 +2020,7 @@ impl DockApp {
                         // Failed extraction: remove stale texture but keep
                         // the request backoff so failures cannot spin.
                         self.icons.remove(&key);
+                        self.preview_art.remove(&key);
                         self.icon_validated.remove(&key);
                         self.icon_digests.remove(&key);
                         self.icon_order.retain(|k| k != &key);
@@ -1868,9 +2042,12 @@ impl DockApp {
                         || !self.icons.contains_key(&key)
                     {
                         let img = ColorImage::from_rgba_premultiplied(size, &rgba);
+                        if let Some(art) = preview::small_artwork(size, &rgba) {
+                            self.preview_art.insert(key.clone(), Arc::new(art));
+                        }
                         self.icons.insert(
                             key.clone(),
-                            ctx.load_texture(key.clone(), img, TextureOptions::LINEAR),
+                            ctx.load_texture(key.clone(), img, controls::ICON_TEXTURE),
                         );
                         self.icon_digests.insert(key, digest);
                     }
@@ -2414,21 +2591,19 @@ impl DockApp {
                 0.0
             }
     }
+    /// One slot for every built-in control, exactly like an application icon.
+    fn pitch(&self) -> f32 {
+        self.slot_size() + self.settings.icon_spacing
+    }
     fn widgets_w(&self) -> f32 {
         if self.settings.show_widgets && self.native_widgets {
-            WIDGET_W
+            self.pitch()
         } else {
             0.0
         }
     }
     fn fixed_width(&self) -> f32 {
-        PAD * 2.0
-            + START_W
-            + self.widgets_w()
-            + self.slot_size()
-            + self.settings.icon_spacing
-            + 14.0
-            + self.status_w()
+        PAD * 2.0 + self.pitch() + self.widgets_w() + self.pitch() + 14.0 + self.status_w()
     }
     fn media_w(&self) -> f32 {
         if self.presentation
@@ -2537,6 +2712,11 @@ impl DockApp {
         crate::dock_features::frame_budget(ceiling, profile_limit, constrained)
     }
 
+    /// Hidden and no longer sliding out, so nothing needs to be drawn.
+    fn concealed(&self) -> bool {
+        self.visibility.hidden && self.slide.v > 0.98
+    }
+
     fn motion_reduced(&self) -> bool {
         self.app_quiet
             || self.settings.reduced_motion
@@ -2590,22 +2770,17 @@ impl DockApp {
             .visible_range()
             .map(|n| (base + self.settings.icon_spacing) * self.items[n].presence.v.clamp(0.0, 1.0))
             .sum();
-        let radius_budget = (self.settings.magnification_radius * 2.0).ceil() as usize;
-        let extra = self.items.len().min(radius_budget) as f32
-            * base
-            * (self.magnification() - 1.0)
-            * self.hover.v.clamp(0.0, 1.0);
-        (self.fixed_width() + self.media_w() + slots + extra).min(self.max_width)
+        (self.fixed_width() + self.media_w() + slots).min(self.max_width)
     }
     fn envelope_width(&self) -> f32 {
         let count = self.items.len().saturating_add(1).max(1);
         let bucket = count.div_ceil(4).saturating_mul(4) as f32;
         (PAD * 2.
-            + START_W
+            + self.pitch() * 2.0
             + self.widgets_w()
             + self.media_w()
             + bucket * (80. + self.settings.icon_spacing)
-            + 160.
+            + 200.
             + 14.
             + self.status_w())
         .min(self.max_width)
@@ -2683,40 +2858,21 @@ impl DockApp {
             panel
         };
         let status_w = self.status_w();
-        let status = Rect::from_min_max(
-            pos2(panel.right() - PAD - status_w, panel.top() + 6.0),
-            pos2(panel.right() - PAD, panel.bottom() - 6.0),
-        );
-        let start = Rect::from_center_size(
-            pos2(panel.left() + PAD + START_W / 2.0 - 2.0, panel.center().y),
-            vec2(START_W - 4.0, panel.height() - 12.0),
-        );
-        let widgets = if self.widgets_w() > 0.0 {
-            Rect::from_center_size(
-                pos2(start.right() + WIDGET_W / 2.0, panel.center().y),
-                vec2(WIDGET_W - 5.0, panel.height() - 12.0),
-            )
-        } else {
-            Rect::NOTHING
-        };
-        let settings_app = Rect::from_center_size(
-            pos2(
-                start.right() + self.widgets_w() + 3. + slot_size / 2.,
-                panel.bottom() - 9. - base / 2.,
-            ),
-            vec2(base, base),
-        );
+        // The resting dock decides where every slot belongs. Magnification then
+        // opens space around the pointer, so the icon under it never drifts.
+        let pitch = self.pitch();
+        let builtin_count = if self.widgets_w() > 0.0 { 3 } else { 2 };
         let range = self.visible_range();
-        let sigma = (slot_size + self.settings.icon_spacing) * self.settings.magnification_radius;
+        let sigma = pitch * self.settings.magnification_radius;
         let slot_total: f32 = range
             .clone()
             .map(|i| {
                 (slot_size + self.settings.icon_spacing) * self.items[i].presence.v.clamp(0.0, 1.0)
             })
             .sum();
-        let bounds_left =
-            start.right() + self.widgets_w() + 3.0 + slot_size + self.settings.icon_spacing;
-        let media_right = status.left() - 9.0;
+        let bounds_left = panel.left() + PAD + pitch * builtin_count as f32;
+        let rest_status_left = panel.right() - PAD - status_w;
+        let media_right = rest_status_left - 9.0;
         let wanted = self.media_w();
         // The physical panel may be clamped (for example while changing
         // displays). Recheck against the actual icon bounds before painting.
@@ -2738,33 +2894,21 @@ impl DockApp {
             };
             controls::media_slot_width(wanted.min(actual_room), text, height)
         };
-        let media = if media_width > 0.0 {
-            Rect::from_min_max(
-                pos2(media_right - media_width + 8.0, panel.top() + 6.0),
-                pos2(media_right, panel.bottom() - 6.0),
-            )
-        } else {
-            Rect::NOTHING
-        };
         let bounds_right = media_right - media_width;
         let midpoint = (bounds_left + bounds_right) / 2.0;
-        let mut x = midpoint - slot_total / 2.0;
-        let mut slots = Vec::new();
-        for i in range.clone() {
-            let presence = self.items[i].presence.v.clamp(0.0, 1.0);
-            let slot = (slot_size + self.settings.icon_spacing) * presence;
-            let center = x + slot / 2.0;
+        // (resting left edge, slot width, resting icon size, added size)
+        let mut slots: Vec<(f32, f32, f32, f32)> = Vec::new();
+        let mut push = |x: f32, presence: f32, custom: Option<f32>| {
+            let slot = pitch * presence;
             let configured = if m > 1.0 {
-                self.items[i]
-                    .custom_magnification
-                    .unwrap_or(self.settings.magnification)
+                custom.unwrap_or(self.settings.magnification)
             } else {
                 1.0
             };
             let strength = (configured - 1.0) * hover.clamp(0.0, 1.0);
-            let sc = if strength > 0.0001 {
+            let scale = if strength > 0.0001 {
                 crate::dock_features::magnification_curve(
-                    mx - center,
+                    mx - (x + slot / 2.0),
                     sigma,
                     strength,
                     self.settings.magnification_curve,
@@ -2772,32 +2916,91 @@ impl DockApp {
             } else {
                 1.0
             };
-            slots.push((i, slot, base * presence, base * (sc - 1.0) * presence));
-            x += slot;
+            slots.push((x, slot, base * presence, base * (scale - 1.0) * presence));
+            x + slot
+        };
+        let mut x = panel.left() + PAD;
+        for _ in 0..builtin_count {
+            x = push(x, 1.0, None);
         }
-        let extra: f32 = slots.iter().map(|s| s.3).sum();
-        let fit = if extra > 0.0 {
-            ((bounds_right - bounds_left - slot_total) / extra).clamp(0.0, 1.0)
+        let mut x = midpoint - slot_total / 2.0;
+        for i in range.clone() {
+            x = push(
+                x,
+                self.items[i].presence.v.clamp(0.0, 1.0),
+                self.items[i].custom_magnification,
+            );
+        }
+        let axis = if vertical {
+            real_screen.y_range()
+        } else {
+            real_screen.x_range()
+        };
+        let wanted_extra: f32 = slots.iter().map(|s| s.3).sum();
+        let room = (axis.span() - 4.0 - panel.width()).max(0.0);
+        let fit = if wanted_extra > 0.0 {
+            (room / wanted_extra).min(1.0)
         } else {
             0.0
+        };
+        let extra = wanted_extra * fit;
+        let before: f32 = slots
+            .iter()
+            .map(|(x, slot, _, added)| added * fit * ((mx - x) / slot.max(0.01)).clamp(0.0, 1.0))
+            .sum();
+        let left = (panel.left() - before)
+            .min(axis.max - 2.0 - panel.width() - extra)
+            .max(axis.min + 2.0)
+            .min(panel.left());
+        let mut shift = left - panel.left();
+        let panel = Rect::from_min_max(
+            pos2(left, panel.top()),
+            pos2(panel.right() + shift + extra, panel.bottom()),
+        );
+        let placed: Vec<(f32, f32)> = slots
+            .iter()
+            .map(|(x, slot, size, added)| {
+                let added = added * fit;
+                let center = x + shift + (slot + added) / 2.0;
+                shift += added;
+                (center, size + added)
+            })
+            .collect();
+        let icon = |(x, size): (f32, f32), bounce: f32| {
+            Rect::from_center_size(
+                pos2(x, panel.bottom() - 9.0 - size / 2.0 + bounce),
+                Vec2::splat(size),
+            )
+        };
+        let start = icon(placed[0], 0.0);
+        let widgets = if builtin_count == 3 {
+            icon(placed[1], 0.0)
+        } else {
+            Rect::NOTHING
+        };
+        let settings_app = icon(placed[builtin_count - 1], 0.0);
+        let status = Rect::from_min_max(
+            pos2(panel.right() - PAD - status_w, panel.top() + 6.0),
+            pos2(panel.right() - PAD, panel.bottom() - 6.0),
+        );
+        let media = if media_width > 0.0 {
+            let right = status.left() - 9.0;
+            Rect::from_min_max(
+                pos2(right - media_width + 8.0, panel.top() + 6.0),
+                pos2(right, panel.bottom() - 6.0),
+            )
+        } else {
+            Rect::NOTHING
         };
         let mut items: Vec<ItemLayout> = (0..self.items.len())
             .map(|_| ItemLayout {
                 rect: Rect::NOTHING,
             })
             .collect();
-        let mut x = midpoint - (slot_total + extra * fit) / 2.0;
-        for (i, slot, base_size, added) in slots {
-            let width = slot + added * fit;
-            let size = base_size + added * fit;
-            let c = pos2(
-                x + width / 2.0,
-                panel.bottom() - 9.0 - size / 2.0 + self.bounce_offset(&self.items[i]),
-            );
+        for (i, slot) in range.zip(&placed[builtin_count..]) {
             items[i] = ItemLayout {
-                rect: Rect::from_center_size(c, Vec2::splat(size)),
+                rect: icon(*slot, self.bounce_offset(&self.items[i])),
             };
-            x += width;
         }
         let mirror = |r: Rect| {
             if matches!(edge, DockEdge::Top | DockEdge::Left) && r.is_positive() {
@@ -2825,9 +3028,9 @@ impl DockApp {
             items,
             status: real(status),
             divider_x: status.left() - 5.0,
-            start: real(start),
+            start: real(mirror(start)),
             settings_app: real(mirror(settings_app)),
-            widgets: real(widgets),
+            widgets: real(mirror(widgets)),
             media: real(media),
         }
     }
@@ -2863,8 +3066,15 @@ impl DockApp {
         }
     }
 
+    /// The dock follows the theme: white glass in light mode, dark otherwise.
+    fn dock_light(&self) -> bool {
+        self.light
+    }
+
     fn glass_fill(&self, opacity: u8, glass: bool, native: bool, overlap: bool) -> Color32 {
-        let base = if self.light {
+        let base = if glass {
+            crate::dock_features::glass_base(self.light)
+        } else if self.light {
             [244, 248, 253]
         } else {
             [28, 34, 45]
@@ -2873,12 +3083,8 @@ impl DockApp {
             self.settings.tint
         } else if self.settings.dock_style == DockStyle::Retro {
             [106, 116, 127]
-        } else if glass && self.settings.adaptive_glass {
-            if self.light {
-                [222, 233, 247]
-            } else {
-                [42, 52, 67]
-            }
+        } else if glass && self.settings.adaptive_glass && !self.light {
+            [26, 31, 41]
         } else {
             base
         };
@@ -2889,16 +3095,14 @@ impl DockApp {
                 }
             }
         }
-        let multiplier = if glass && native {
-            2.55 - 2.15 * f32::from(self.settings.glass_transparency) / 100.0
-        } else if glass {
-            2.35 - 0.85 * f32::from(self.settings.glass_transparency) / 100.0
+        let mut alpha = if glass {
+            crate::dock_features::glass_alpha(opacity, self.settings.glass_transparency, native)
         } else {
-            2.55
+            f32::from(opacity) * 2.55
         };
-        let mut alpha = f32::from(opacity) * multiplier;
         if glass && self.settings.dynamic_transparency && overlap {
-            alpha = (alpha + 30.0).min(255.0);
+            // Real blur already softens the window behind it.
+            alpha = (alpha + if native { 8.0 } else { 30.0 }).min(255.0);
         }
         Color32::from_rgba_unmultiplied(
             rgb[0],
@@ -2912,7 +3116,7 @@ impl DockApp {
     fn draw(&mut self, ui: &mut Ui, lay: &DockLayout, actions: &mut Vec<Action>) {
         let ctx = ui.ctx().clone();
         let p = ui.painter().clone();
-        let light = self.light;
+        let light = self.dock_light();
         let fill = self.glass_fill(
             self.settings.opacity,
             self.settings.effective_glass(),
@@ -2947,11 +3151,13 @@ impl DockApp {
             }
         }
         p.rect_filled(lay.panel, Rounding::same(radius), fill);
-        p.rect_stroke(
-            lay.panel,
-            Rounding::same(radius),
-            Stroke::new(1.0_f32, border),
-        );
+        if !self.settings.effective_glass() {
+            p.rect_stroke(
+                lay.panel,
+                Rounding::same(radius),
+                Stroke::new(1.0_f32, border),
+            );
+        }
 
         let vertical = self.settings.dock_edge.vertical();
         let classic = self.settings.dock_style == DockStyle::Classic
@@ -3050,21 +3256,7 @@ impl DockApp {
             let mut rect = l.rect;
             if self.animation_enabled() && self.settings.smooth_icon_positions && !dragging_me {
                 let id = Id::new(("dock-icon-position", &it.key));
-                let target = rect.center();
-                let previous = ctx.data_mut(|d| d.get_temp::<Pos2>(id).unwrap_or(target));
-                let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
-                let blend = 1.0
-                    - (-dt
-                        * 24.0
-                        * self.settings.animation_profile.speed()
-                        * self.settings.animation_speed)
-                        .exp();
-                let center = previous + (target - previous) * blend;
-                if center.distance(target) > 0.4 {
-                    ctx.request_repaint_after(self.animation_interval());
-                }
-                ctx.data_mut(|d| d.insert_temp(id, center));
-                rect = Rect::from_center_size(center, rect.size());
+                rect = self.glide_icon(&ctx, id, rect);
                 let active = it
                     .windows
                     .iter()
@@ -3081,8 +3273,10 @@ impl DockApp {
                     0.0
                 };
                 if self.settings.animation_profile.expressive() && self.settings.smooth_app_focus {
+                    // A brief pulse; the icon returns to the common size.
+                    let pulse = (std::f32::consts::PI * focus).sin().max(0.0);
                     rect =
-                        Rect::from_center_size(rect.center(), rect.size() * (1.0 + 0.045 * focus));
+                        Rect::from_center_size(rect.center(), rect.size() * (1.0 + 0.05 * pulse));
                 }
             } else {
                 ctx.data_mut(|d| {
@@ -3201,6 +3395,9 @@ impl DockApp {
                     crate::dock_features::removal_distance(lay.panel, self.settings.dock_edge, pt)
                         >= self.base() * self.settings.drag_remove_distance
                 });
+            if self.hover.v <= 0.001 && !dragging_me {
+                rect = controls::snap_icon(&p, rect);
+            }
             self.paint_icon(
                 &p,
                 it,
@@ -3455,6 +3652,14 @@ impl DockApp {
             ),
         };
         let grab = ui.interact(grip, Id::new("move-dock-grip"), Sense::drag());
+        // The handle appears when it is useful instead of cutting across icons.
+        let grip_presence = controls::paced_fraction(
+            &ctx,
+            Id::new("dock-grip-presence"),
+            grab.hovered() || self.dock_drag.is_some(),
+            self.animation_enabled(),
+            self.animation_interval(),
+        );
         p.rect_filled(
             Rect::from_center_size(
                 grip.center(),
@@ -3465,7 +3670,7 @@ impl DockApp {
                 },
             ),
             1.,
-            fg.gamma_multiply(0.45),
+            fg.gamma_multiply(0.5 * grip_presence),
         );
         if grab.drag_started() || grab.dragged() || grab.drag_stopped() {
             if let Some(pt) = ui.input(|i| i.pointer.interact_pos()) {
@@ -3514,10 +3719,40 @@ impl DockApp {
 
         // Distinct launch button and running-app overflow controls.
         let start = ui.interact(lay.start, Id::new("start_launch"), Sense::click());
-        if start.hovered() || (self.quick_open && self.page == Page::Launcher) {
-            p.rect_filled(lay.start.shrink(1.0), 11.0, fg.gamma_multiply(0.12));
-        }
-        let c = lay.start.center();
+        let at_rest = self.hover.v <= 0.001;
+        let (animate, interval) = (self.animation_enabled(), self.animation_interval());
+        // Hovering only magnifies, as for apps. The tile marks an open panel.
+        let open_tile = |rect: Rect, id: &str, on: bool| {
+            let t =
+                controls::paced_fraction(&ctx, Id::new(("dock-hover", id)), on, animate, interval);
+            if t > 0.0 {
+                p.rect_filled(
+                    rect.expand(2.0),
+                    rect.width() * 0.24,
+                    fg.gamma_multiply(0.12 * t),
+                );
+            }
+        };
+        let place = |rect: Rect, id: &str| {
+            let id = Id::new(("dock-builtin-position", id));
+            let rect = if animate && self.settings.smooth_icon_positions {
+                self.glide_icon(&ctx, id, rect)
+            } else {
+                ctx.data_mut(|d| d.insert_temp(id, rect.center()));
+                rect
+            };
+            if at_rest {
+                controls::snap_icon(&p, rect)
+            } else {
+                rect
+            }
+        };
+        let start_art = place(lay.start, "start");
+        open_tile(
+            start_art,
+            "start",
+            self.quick_open && self.page == Page::Launcher,
+        );
         // Theme-aware fallback logo (also the accent for the Settings indicator).
         let logo = if light {
             Color32::from_rgb(0, 104, 196)
@@ -3525,29 +3760,14 @@ impl DockApp {
             Color32::from_rgb(89, 177, 249)
         };
         if let Some(texture) = &self.start_logo {
-            let available = (lay.start.width().min(lay.start.height()) - 6.0).clamp(0.0, 28.0);
-            let [w, h] = texture.size();
-            let scale = available / w.max(h).max(1) as f32;
-            let rect = Rect::from_center_size(c, vec2(w as f32 * scale, h as f32 * scale));
             p.image(
                 texture.id(),
-                rect,
+                start_art,
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                 Color32::WHITE,
             );
         } else {
-            for row in 0..2 {
-                for col in 0..2 {
-                    p.rect_filled(
-                        Rect::from_center_size(
-                            c + vec2(col as f32 * 10. - 5., row as f32 * 10. - 5.),
-                            vec2(8.8, 8.8),
-                        ),
-                        0.,
-                        logo,
-                    );
-                }
-            }
+            controls::windows_panes(&p, start_art, logo);
         }
         if start.clicked() {
             actions.push(Action::Start);
@@ -3560,15 +3780,9 @@ impl DockApp {
             Id::new("built-in-settings-app"),
             Sense::click(),
         );
-        if settings.hovered() || self.settings_open {
-            p.rect_filled(lay.settings_app.expand(1.0), 11.0, fg.gamma_multiply(0.10));
-        }
-        controls::settings_app_icon(
-            &p,
-            lay.settings_app.shrink(2.0),
-            light,
-            self.settings.icon_shape,
-        );
+        let settings_art = place(lay.settings_app, "settings");
+        open_tile(settings_art, "settings", self.settings_open);
+        controls::settings_app_icon(&p, settings_art, light, self.settings.icon_shape);
         if self.settings_open {
             p.rect_filled(
                 Rect::from_center_size(
@@ -3598,6 +3812,19 @@ impl DockApp {
         if settings.hovered() && !self.quick_open && self.settings.show_tooltips {
             tooltip = Some((lay.settings_app, "DesktopUI Settings".into()));
         }
+        if lay.widgets.is_positive() {
+            let r = lay.widgets;
+            let response = ui.interact(r, Id::new("windows-widgets"), Sense::click());
+            response
+                .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Windows Widgets"));
+            controls::widgets_icon(&p, place(r, "widgets"), fg, 1.0);
+            if response.clicked() {
+                actions.push(Action::Widgets);
+            }
+            if response.hovered() && !self.quick_open && self.settings.show_tooltips {
+                tooltip = Some((r, "Windows Widgets".into()));
+            }
+        }
         if let Some((r, text)) = tooltip {
             self.tooltip_rect =
                 Some(self.paint_tooltip(&p, r, &text, fg, fill, border, lay.screen));
@@ -3610,27 +3837,6 @@ impl DockApp {
                 self.items.len()
             );
             bg.on_hover_text(text);
-        }
-        if lay.widgets.is_positive() {
-            let r = lay.widgets;
-            let response = ui.interact(r, Id::new("windows-widgets"), Sense::click());
-            response
-                .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Windows Widgets"));
-            if response.hovered() {
-                p.rect_filled(r, 8.0, fg.gamma_multiply(0.14));
-            }
-            let c = r.center();
-            for (x, y, w, h) in [(-10., -9., 9., 18.), (1., -9., 9., 8.), (1., 1., 9., 8.)] {
-                p.rect_stroke(
-                    Rect::from_min_size(c + vec2(x, y), vec2(w, h)),
-                    2.0,
-                    Stroke::new(1.5_f32, fg),
-                );
-            }
-            if response.clicked() {
-                actions.push(Action::Widgets);
-            }
-            response.on_hover_text("Windows Widgets");
         }
         if lay.media.is_positive() {
             // Capture the secondary click across the entire player, including
@@ -3646,16 +3852,15 @@ impl DockApp {
                 actions.push(Action::MoveMediaToTopbar);
             }
             if let Some(media) = self.media.as_ref() {
-                if let Some(action) = controls::media_strip(
-                    ui,
-                    lay.media,
-                    self.light,
-                    media,
-                    self.media_artwork.as_ref(),
-                ) {
+                if let Some(action) =
+                    controls::media_strip(ui, lay.media, light, media, self.media_picture())
+                {
                     match action {
                         controls::MediaStripAction::OpenSource => {
                             actions.push(Action::OpenMediaSource(media.source_id.clone()));
+                        }
+                        controls::MediaStripAction::PictureInPicture => {
+                            actions.push(Action::PictureInPicture);
                         }
                         controls::MediaStripAction::Transport(action) => {
                             actions.push(Action::Media(platform::media::Command {
@@ -3675,7 +3880,11 @@ impl DockApp {
                         && !media.source_id.is_empty()
                         && controls::media_strip_has_cover(lay.media)
                     {
-                        "\nClick album cover or track details to open app"
+                        if media.pip_browser().is_some() {
+                            "\nClick icon for picture-in-picture, details to open app"
+                        } else {
+                            "\nClick album cover or track details to open app"
+                        }
                     } else {
                         ""
                     };
@@ -3777,18 +3986,14 @@ impl DockApp {
         };
         let sr = ui.interact(status, Id::new("status"), Sense::click());
         // A quiet grouped status capsule separates system controls from apps.
-        p.rect_filled(
-            status,
-            11.0,
-            fg.gamma_multiply(if sr.hovered() || self.quick_open {
-                0.13
-            } else {
-                0.045
-            }),
+        let lit = controls::paced_fraction(
+            &ctx,
+            Id::new("dock-status-hover"),
+            sr.hovered() || self.quick_open,
+            self.animation_enabled(),
+            self.animation_interval(),
         );
-        if sr.hovered() || self.quick_open {
-            p.rect_stroke(status, 11.0, Stroke::new(0.7_f32, border));
-        }
+        p.rect_filled(status, 12.0, fg.gamma_multiply(0.05 + 0.08 * lit));
         if sr.clicked() {
             if notification_rect
                 .as_ref()
@@ -3886,7 +4091,7 @@ impl DockApp {
             );
             draw_battery(
                 &p,
-                pos2(status.left() + 77.0, cy - 5.0),
+                pos2(status.left() + 77.0, cy - 7.0),
                 self.power.percent,
                 self.power.charging,
                 self.power.ac_online,
@@ -3905,7 +4110,7 @@ impl DockApp {
                     }
                 });
             p.text(
-                pos2(status.left() + 77.0, cy + 10.0),
+                pos2(status.left() + 77.0, cy + 7.0),
                 Align2::CENTER_CENTER,
                 battery_text,
                 FontId::proportional(10.0),
@@ -3937,14 +4142,14 @@ impl DockApp {
                 let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
                 let clock = format_clock(now.wHour, now.wMinute, self.settings.clock_24h);
                 p.text(
-                    pos2(status.right() - 1.0, cy - 6.0),
+                    pos2(status.right() - 6.0, cy - 6.0),
                     Align2::RIGHT_CENTER,
                     clock,
                     FontId::proportional(13.0),
                     fg,
                 );
                 p.text(
-                    pos2(status.right() - 1.0, cy + 9.0),
+                    pos2(status.right() - 6.0, cy + 9.0),
                     Align2::RIGHT_CENTER,
                     format!("{:02}/{:02}/{}", now.wMonth, now.wDay, now.wYear),
                     FontId::proportional(10.0),
@@ -3986,19 +4191,46 @@ impl DockApp {
         }
     }
 
+    /// Smooth an icon's position between frames. Every dock icon uses this.
+    fn glide_icon(&self, ctx: &Context, id: Id, rect: Rect) -> Rect {
+        let target = rect.center();
+        let previous = ctx.data_mut(|d| d.get_temp::<Pos2>(id).unwrap_or(target));
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+        // Follow the pointer closely while magnified; glide when icons
+        // are added, removed or reordered.
+        let rate = 16.0 + 110.0 * self.hover.v.clamp(0.0, 1.0);
+        let blend = 1.0
+            - (-dt
+                * rate
+                * self.settings.animation_profile.speed()
+                * self.settings.animation_speed)
+                .exp();
+        let center = previous + (target - previous) * blend;
+        if center.distance(target) > 0.4 {
+            ctx.request_repaint_after(self.animation_interval());
+        }
+        ctx.data_mut(|d| d.insert_temp(id, center));
+        Rect::from_center_size(center, rect.size())
+    }
+
     fn paint_icon(&self, p: &Painter, it: &AnimItem, rect: Rect, alpha: f32, fg: Color32) {
         if it.kind == ItemKind::TaskView {
-            for (x, y) in [(-0.17, -0.15), (0.17, 0.15)] {
-                let r = Rect::from_center_size(
-                    rect.center() + vec2(x * rect.width(), y * rect.height()),
-                    rect.size() * 0.58,
-                );
-                p.rect_filled(r, 4., Color32::from_rgb(85, 104, 139));
-                p.rect_stroke(r, 4., Stroke::new(1.5_f32, fg));
-            }
+            controls::task_view_icon(p, rect, fg, alpha);
             return;
         }
-        if it.kind == ItemKind::Recycle {
+        let full_bin = self.recycle_count.is_some_and(|n| n > 0);
+        let custom_art = it
+            .custom_artwork_key
+            .as_ref()
+            .is_some_and(|key| self.icons.contains_key(key));
+        if it.kind == ItemKind::Recycle
+            && !custom_art
+            && controls::recycle_bin_icon(p, rect, full_bin, alpha)
+        {
+            return;
+        }
+        // Without the embedded artwork, wait for the icon from Windows.
+        if it.kind == ItemKind::Recycle && !self.icons.contains_key(&it.artwork_key) {
             let r = rect.shrink2(vec2(rect.width() * 0.23, rect.height() * 0.13));
             p.rect_filled(r, 5., Color32::from_rgb(142, 154, 169));
             p.rect_stroke(r, 5., Stroke::new(1.5_f32, fg));
@@ -4006,7 +4238,7 @@ impl DockApp {
                 [r.left_top() - vec2(3., 1.), r.right_top() + vec2(3., -1.)],
                 Stroke::new(3.0_f32, fg),
             );
-            if self.recycle_count.is_some_and(|n| n > 0) {
+            if full_bin {
                 p.text(
                     r.center(),
                     Align2::CENTER_CENTER,
@@ -4026,7 +4258,11 @@ impl DockApp {
                 rect.shrink(2.0).translate(vec2(0.0, 2.0)),
                 rect.width() * 0.18,
                 Color32::from_black_alpha(
-                    ((if self.light { 38.0_f32 } else { 54.0_f32 }) * alpha) as u8,
+                    ((if self.dock_light() {
+                        38.0_f32
+                    } else {
+                        54.0_f32
+                    }) * alpha) as u8,
                 ),
             );
         }
@@ -4049,7 +4285,7 @@ impl DockApp {
         } else {
             rect
         };
-        let rect = controls::icon_tile(p, rect, self.settings.icon_shape, self.light, alpha);
+        let rect = controls::icon_tile(p, rect, self.settings.icon_shape, self.dock_light(), alpha);
         match it
             .custom_artwork_key
             .as_ref()
@@ -4125,7 +4361,7 @@ impl DockApp {
             1.0
         };
         let alpha = (f32::from(self.settings.tooltip_opacity) * 2.55 * fade).round() as u8;
-        let bg = if self.light {
+        let bg = if self.dock_light() {
             Color32::from_rgba_unmultiplied(250, 250, 252, alpha)
         } else {
             Color32::from_rgba_unmultiplied(40, 40, 46, alpha)
@@ -4247,7 +4483,19 @@ impl DockApp {
                     )
                 });
             }
+            measure_changed |= self.media.as_ref().map(|m| (m.kind, m.site, &m.source_id))
+                != media.as_ref().map(|m| (m.kind, m.site, &m.source_id));
             self.media = media;
+        }
+        self.finish_picture_in_picture();
+        // The icon can arrive late or be dropped from the cache, so keep asking.
+        if measure_changed || self.media_logo_at.elapsed() > Duration::from_secs(5) {
+            self.media_logo_at = Instant::now();
+            self.media_logo = self.find_media_logo();
+            self.request_site_icon();
+            if let Some(path) = self.media_logo.clone() {
+                self.request_icon(path);
+            }
         }
         let ppp = ctx.pixels_per_point();
         if measure_changed || (ppp - self.media_measure_ppp).abs() > 0.01 {
@@ -4306,10 +4554,10 @@ impl DockApp {
         if self.animation_enabled() {
             moving |= self
                 .hover
-                .step(if in_zone { 1.0 } else { 0.0 }, dt, 420.0, 1.0);
+                .step(if in_zone { 1.0 } else { 0.0 }, dt, 240.0, 1.0);
             moving |= self
                 .quick
-                .step(if self.quick_open { 1.0 } else { 0.0 }, dt, 360.0, 0.9);
+                .step(if self.quick_open { 1.0 } else { 0.0 }, dt, 300.0, 0.95);
             for it in &mut self.items {
                 if !self.settings.smooth_dock_resize {
                     it.presence = Spring::at(if it.alive { 1.0 } else { 0.0 });
@@ -4451,7 +4699,7 @@ impl DockApp {
             && !self.settings.low_resource_mode
         {
             self.launcher_opened_at.map_or(1.0_f32, |at| {
-                (at.elapsed().as_secs_f32() / 0.16).clamp(0.0, 1.0)
+                (at.elapsed().as_secs_f32() / 0.26).clamp(0.0, 1.0)
             })
         } else {
             1.0
@@ -4522,7 +4770,7 @@ impl DockApp {
         );
         child.set_clip_rect(ui.clip_rect().intersect(rect));
         // No positional slide animation; it shifts clickable targets.
-        child.set_opacity(self.quick.v.clamp(0.0, 1.0).max(0.15));
+        child.set_opacity(self.quick.v.clamp(0.0, 1.0));
         let mut commands = Vec::new();
         let notice = self.notice.as_ref().map(|(s, _)| s.as_str());
         let state = controls::State {
@@ -4558,7 +4806,7 @@ impl DockApp {
                     self.quick_acrylic.active(),
                     self.show_popup_media(),
                     self.media.as_ref(),
-                    self.media_artwork.as_ref(),
+                    self.media_picture(),
                     &mut commands,
                 ) {
                     if let Some(media) = self.media.as_ref() {
@@ -4849,6 +5097,7 @@ impl DockApp {
         if self.page != page {
             self.panel_input.clear_sensitive();
         }
+        self.quick_waiting |= !self.quick_open && self.quick.v <= 0.01;
         self.quick_open = true;
         self.page = page;
         self.detail_refresh_at = Instant::now();
@@ -5119,7 +5368,11 @@ impl DockApp {
             self.folder_entries.clear();
             self.folder_error = None;
         }
-        self.quick_acrylic.hide();
+        // Otherwise the glass fades out together with the panel.
+        if self.page == Page::Launcher || !self.quick_acrylic.can_fade() {
+            self.quick_acrylic.hide();
+        }
+        self.quick_waiting = false;
         self.quick_open = false;
         if self.page == Page::Launcher {
             self.launcher_opened_at = None;
@@ -5491,6 +5744,7 @@ impl DockApp {
             Control::ClearIconCache => {
                 platform::icons::request_clear();
                 self.icons.clear();
+                self.preview_art.clear();
                 self.icon_order.clear();
                 self.requested.clear();
                 self.icon_digests.clear();
@@ -6271,6 +6525,7 @@ impl DockApp {
             }
             Action::Control(cmd) => self.control(cmd, ctx),
             Action::MoveMediaToTopbar => self.change_media_location(ctx, true),
+            Action::PictureInPicture => self.request_picture_in_picture(ctx),
             Action::OpenMediaSource(source_id) => {
                 // Only act on the source represented by the clicked artwork.
                 if self
@@ -6820,6 +7075,12 @@ impl DockApp {
             })
             .map(|(item, layout)| preview::Target {
                 key: &item.key,
+                name: &item.name,
+                artwork: item
+                    .custom_artwork_key
+                    .as_ref()
+                    .and_then(|key| self.preview_art.get(key))
+                    .or_else(|| self.preview_art.get(&item.artwork_key)),
                 windows: &item.windows,
                 icon: to_screen(layout.rect),
                 // Include the entire icon/dock height so a moved top-edge
@@ -6849,12 +7110,23 @@ impl DockApp {
             &targets,
             bounds,
             ppp,
-            self.light,
+            preview::Style {
+                light: self.light,
+                blur: self.settings.effective_glass()
+                    && self.settings.dock_glass_blur
+                    && !self.safe_mode,
+                animate: self.animation_enabled(),
+            },
             self.settings.preview_delay_ms,
         ) {
             // Native DWM renders the thumbnails itself. Poll only to bridge
             // pointer travel to the separate popup, not to capture images.
-            ctx.request_repaint_after(Duration::from_millis(40).max(self.animation_interval()));
+            let pace = self.animation_interval();
+            ctx.request_repaint_after(if self.previews.fading() {
+                pace
+            } else {
+                Duration::from_millis(40).max(pace)
+            });
         }
     }
 
@@ -6866,6 +7138,11 @@ impl DockApp {
         ppp: f32,
         viewport: Rect,
     ) {
+        // Start the opening fade once the panel can be seen, not while its
+        // window is still being resized. Cleared below when it is ready.
+        if self.quick_waiting {
+            self.quick = Spring::at(0.0);
+        }
         let dragging = !(self.quick_open && self.page == Page::Launcher)
             && (self.dragging.is_some() || self.dock_drag.is_some());
         let popup = (self.page != Page::Launcher && (self.quick_open || self.quick.v > 0.01))
@@ -6925,8 +7202,8 @@ impl DockApp {
             let b = ((target.bottom() - lay.screen.top()) * ppp).ceil() as i32;
             let next = (a.left + l, a.top + t, (r - l).max(1), (b - t).max(1));
             if self.last_place != next {
-                self.dock_acrylic.hide();
-                self.quick_acrylic.hide();
+                self.dock_acrylic.restack();
+                self.quick_acrylic.restack();
                 // Never expose an unpainted full-monitor drawable during resize.
                 if !appearance::set_hit_regions(self.hwnd, &[]) {
                     ctx.request_repaint_after(Duration::from_millis(16));
@@ -6965,7 +7242,7 @@ impl DockApp {
             ctx.request_repaint_after(Duration::from_millis(16));
             return;
         }
-        if self.visibility.hidden {
+        if self.concealed() {
             self.quick_acrylic.hide();
             self.dock_acrylic.hide();
             self.window_motion.hide();
@@ -6987,7 +7264,6 @@ impl DockApp {
         if dragging {
             hit.push(HitRegion::rect((0, 0, w, h)));
         } else {
-            let panel = lay.panel.expand(1.);
             let radius =
                 crate::geometry::dock_corner_radius(lay.panel, self.settings.effective_roundness());
             let shadow = if self.settings.dock_shadow > 0 {
@@ -7005,12 +7281,7 @@ impl DockApp {
             ));
             // Icons that fit inside the glass don't need any extra GDI rectangles.
             // Only the visible overhang of magnified/bouncing icons is added.
-            for item in &lay.items {
-                let r = item.rect.expand(1.);
-                if item.rect.is_positive() && !panel.contains_rect(r) {
-                    hit.push(px(r));
-                }
-            }
+            hit.extend(lay.icon_overhangs().map(px));
             if let Some(tooltip) = self.tooltip_rect {
                 if tooltip.is_positive() {
                     hit.push(px(tooltip));
@@ -7041,6 +7312,10 @@ impl DockApp {
         let region_ready = if hit == self.last_hit {
             true
         } else if appearance::set_hit_regions(self.hwnd, &hit) {
+            // The regions were cleared because the window was moved or resized.
+            if self.last_hit.is_empty() {
+                appearance::sync_pointer(self.hwnd);
+            }
             self.last_hit = hit;
             true
         } else {
@@ -7048,12 +7323,14 @@ impl DockApp {
             ctx.request_repaint_after(Duration::from_millis(100));
             false
         };
-        if self.quick_open {
-            self.dock_acrylic.hide();
+        if region_ready && self.quick_waiting {
+            self.quick_waiting = false;
+            ctx.request_repaint();
         }
         let was_active = self.quick_acrylic.active();
+        self.quick_acrylic.set_opacity(self.quick.v);
         if region_ready
-            && self.quick_open
+            && (self.quick_open || self.quick_acrylic.can_fade())
             && matches!(self.page, Page::Quick | Page::Notifications)
             && !dragging
             && !self.safe_mode
@@ -7102,12 +7379,12 @@ impl DockApp {
             ctx.request_repaint();
         }
         let was_glass = self.dock_acrylic.active();
-        // One acrylic backdrop at a time: both require a position immediately
-        // behind the same renderer. Never compete with the control centre.
+        // The dock keeps its glass while a panel is open: its backdrop is stacked
+        // right below the panel's, so neither competes for the same position.
         if self.settings.effective_glass()
             && self.settings.dock_glass_blur
             && region_ready
-            && !self.quick_open
+            && !(self.quick_open && self.page == Page::Launcher)
             && !self.settings.low_resource_mode
             && !self.gaming_active
             && !self.safe_mode
@@ -7116,15 +7393,23 @@ impl DockApp {
             && area.is_some()
         {
             let (l, t, r, b) = crate::geometry::pixel_rect(lay.panel, origin, ppp, w, h);
+            let full = crate::geometry::pixel_rect_unclipped(lay.panel, origin, ppp);
+            let (left, top, ..) = self.last_place;
             let radius =
                 crate::geometry::dock_corner_radius(lay.panel, self.settings.effective_roundness());
             if r > l && b > t && self.last_place.2 > 0 {
-                self.dock_acrylic.show(
-                    self.hwnd,
-                    self.last_place.0 + l,
-                    self.last_place.1 + t,
-                    r - l,
-                    b - t,
+                self.dock_acrylic
+                    .set_tint(crate::dock_features::native_glass_tint(self.light));
+                self.dock_acrylic.show_clipped(
+                    self.quick_acrylic.stack_under(self.hwnd),
+                    (left + l, top + t, r - l, b - t),
+                    // While sliding, part of the dock is past the screen edge.
+                    (
+                        left + full.0,
+                        top + full.1,
+                        full.2 - full.0,
+                        full.3 - full.1,
+                    ),
                     (radius * ppp * 2.0).round() as i32,
                     self.light,
                 );
@@ -7671,6 +7956,7 @@ impl eframe::App for DockApp {
                 .collect();
             self.frame_badges = badges;
         }
+        let mut refresh_bin = false;
         while let Ok(update) = self.extras_rx.try_recv() {
             use platform::dock_extras::Update::*;
             match update {
@@ -7732,9 +8018,22 @@ impl eframe::App for DockApp {
                     }
                 }
                 Recent(entries) => self.recent_documents = entries,
-                Recycle(count) => self.recycle_count = count,
+                Recycle(count) => {
+                    // Windows shows different artwork for an empty and a full bin.
+                    if self.recycle_count.map(|n| n > 0) != count.map(|n| n > 0) {
+                        for it in self.items.iter().filter(|i| i.kind == ItemKind::Recycle) {
+                            self.icon_validated.remove(&it.artwork_key);
+                            self.requested.remove(&it.artwork_key);
+                        }
+                        refresh_bin = true;
+                    }
+                    self.recycle_count = count;
+                }
                 _ => {}
             }
+        }
+        if refresh_bin {
+            self.request_missing_dock_icons();
         }
         while let Ok(reply) = self.native_switch_rx.try_recv() {
             self.native_switches.pending = None;
@@ -7928,6 +8227,15 @@ impl eframe::App for DockApp {
             }
         }
         let ppp = ctx.pixels_per_point();
+        if self.resize_drag.is_none()
+            && platform::icons::set_rest_px((self.settings.icon_size * ppp).round() as u32)
+        {
+            // Resample for the new size so resting icons stay pixel exact.
+            self.start_logo = self.start_art.as_ref().map(|art| start_texture(ctx, art));
+            self.icon_validated.clear();
+            self.requested.clear();
+            self.request_missing_dock_icons();
+        }
         let viewport = ctx.screen_rect();
         let ptr = ctx.input(|i| i.pointer.hover_pos());
         // Native display broadcasts and full topology refresh handle immediate
@@ -8138,7 +8446,6 @@ impl eframe::App for DockApp {
             now,
         );
         if changed || was_hidden != self.visibility.hidden {
-            self.reveal_at = (!self.visibility.hidden).then_some(now);
             self.tooltip_rect = None;
             ctx.request_repaint();
         }
@@ -8219,62 +8526,55 @@ impl eframe::App for DockApp {
             screen.left()
         };
         let mut lay = self.layout(screen, self.hover.v, self.mag_x + axis);
-        if self.animation_enabled()
-            && self.settings.animate_reveal
+        let sliding = self.settings.animate_reveal
+            && self.settings.animations
+            && !self.gaming_active
+            && !self.settings.low_resource_mode
+            && !self.motion_reduced()
+            && !(self.settings.battery_saver_mode && self.power.battery_saver)
             && !self.quick_open
             && self.dragging.is_none()
-            && self.dock_drag.is_none()
-        {
-            if let Some(start) = self.reveal_at {
-                let t = (start.elapsed().as_secs_f32() / 0.19).clamp(0.0, 1.0);
-                if t < 1.0 {
-                    let d = (1.0 - crate::dock_features::ease_arrival(t)) * 12.0;
-                    let offset = match self.settings.dock_edge {
-                        DockEdge::Bottom => vec2(0.0, d),
-                        DockEdge::Top => vec2(0.0, -d),
-                        DockEdge::Left => vec2(-d, 0.0),
-                        DockEdge::Right => vec2(d, 0.0),
-                    };
-                    // Keep even an animated edge within monitor bounds.
-                    let offset = vec2(
-                        offset.x.clamp(
-                            screen.left() - lay.panel.left(),
-                            screen.right() - lay.panel.right(),
-                        ),
-                        offset.y.clamp(
-                            screen.top() - lay.panel.top(),
-                            screen.bottom() - lay.panel.bottom(),
-                        ),
-                    );
-                    for rect in [
-                        &mut lay.panel,
-                        &mut lay.status,
-                        &mut lay.start,
-                        &mut lay.settings_app,
-                        &mut lay.widgets,
-                        &mut lay.media,
-                    ] {
-                        if rect.is_positive() {
-                            *rect = rect.translate(offset);
-                        }
-                    }
-                    for item in &mut lay.items {
-                        if item.rect.is_positive() {
-                            item.rect = item.rect.translate(offset);
-                        }
-                    }
-                    lay.divider_x += if self.settings.dock_edge.vertical() {
-                        offset.y
-                    } else {
-                        offset.x
-                    };
-                    moving = true;
-                } else {
-                    self.reveal_at = None;
+            && self.dock_drag.is_none();
+        let slide_to = if self.visibility.hidden { 1.0 } else { 0.0 };
+        if sliding {
+            moving |= self.slide.step(slide_to, dt, 190.0, 1.0);
+        } else {
+            self.slide = Spring::at(slide_to);
+        }
+        if self.slide.v > 0.0 && !self.concealed() {
+            // Travel past the nearest screen edge. The native window is clipped
+            // to this monitor, so the dock never appears on a neighbouring one.
+            let edge = self.settings.dock_edge;
+            let distance = match edge {
+                DockEdge::Bottom => screen.bottom() - lay.panel.top(),
+                DockEdge::Top => lay.panel.bottom() - screen.top(),
+                DockEdge::Left => lay.panel.right() - screen.left(),
+                DockEdge::Right => screen.right() - lay.panel.left(),
+            };
+            let d = distance.max(0.0) * self.slide.v.clamp(0.0, 1.0);
+            let offset = match edge {
+                DockEdge::Bottom => vec2(0.0, d),
+                DockEdge::Top => vec2(0.0, -d),
+                DockEdge::Left => vec2(-d, 0.0),
+                DockEdge::Right => vec2(d, 0.0),
+            };
+            for rect in [
+                &mut lay.panel,
+                &mut lay.status,
+                &mut lay.start,
+                &mut lay.settings_app,
+                &mut lay.widgets,
+                &mut lay.media,
+            ] {
+                if rect.is_positive() {
+                    *rect = rect.translate(offset);
                 }
             }
-        } else {
-            self.reveal_at = None;
+            for item in &mut lay.items {
+                if item.rect.is_positive() {
+                    item.rect = item.rect.translate(offset);
+                }
+            }
         }
         self.last_panel = lay.panel.translate(-screen.min.to_vec2());
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
@@ -8374,7 +8674,7 @@ impl eframe::App for DockApp {
         CentralPanel::default()
             .frame(Frame::none())
             .show(ctx, |ui| {
-                if !self.visibility.hidden {
+                if !self.concealed() {
                     self.draw(ui, &lay, &mut actions);
                 }
             });
@@ -8429,7 +8729,7 @@ impl eframe::App for DockApp {
         if let Some(at) = self.save_at {
             ctx.request_repaint_after(Duration::from_millis(401).saturating_sub(at.elapsed()));
         }
-        if !self.visibility.hidden
+        if !self.concealed()
             && (moving
                 || (!self.settings.adaptive_rendering
                     && !self.settings.low_resource_mode
@@ -8503,6 +8803,42 @@ fn draw_wifi(
             [c + vec2(-9.0, -13.0), c + vec2(8.5, 3.0)],
             Stroke::new(1.7_f32, fg),
         );
+    }
+}
+
+#[cfg(test)]
+mod dock_layout_tests {
+    use super::*;
+
+    #[test]
+    fn every_magnified_icon_may_leave_the_panel() {
+        let panel = Rect::from_min_size(pos2(100.0, 10.0), vec2(600.0, 60.0));
+        let icon = |x: f32, size: f32| {
+            Rect::from_min_size(pos2(panel.left() + x, panel.top() + 9.0), Vec2::splat(size))
+        };
+        let mut lay = DockLayout {
+            screen: Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)),
+            panel,
+            items: vec![ItemLayout {
+                rect: icon(240.0, 48.0),
+            }],
+            status: Rect::NOTHING,
+            divider_x: 0.0,
+            start: icon(10.0, 48.0),
+            settings_app: icon(160.0, 48.0),
+            widgets: Rect::NOTHING,
+            media: Rect::NOTHING,
+        };
+        assert_eq!(lay.icon_overhangs().count(), 0, "resting icons fit");
+
+        lay.start = icon(10.0, 65.0);
+        lay.widgets = icon(80.0, 65.0);
+        lay.settings_app = icon(160.0, 65.0);
+        lay.items[0].rect = icon(240.0, 65.0);
+        let shown: Vec<Rect> = lay.icon_overhangs().collect();
+        for rect in [lay.start, lay.widgets, lay.settings_app, lay.items[0].rect] {
+            assert!(shown.iter().any(|r| r.contains_rect(rect)), "{rect:?}");
+        }
     }
 }
 

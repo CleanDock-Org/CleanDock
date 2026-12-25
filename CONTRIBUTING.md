@@ -118,7 +118,7 @@ DesktopUI makes a few promises to its users. Changes must not break them:
 - The Windows taskbar must always come back. Restore-on-quit, crash recovery, the watchdog and `--restore-taskbar` must keep working.
 - DesktopUI does not replace the Windows shell, restart Explorer as a feature, or need administrator rights.
 - It does not record typed text, and it does not store passwords. Wi-Fi passwords go to Windows and are not saved.
-- It does not include telemetry or analytics, and it only talks to GitHub for updates and downloads. See [Privacy Policy](Privacy%20Policy.md).
+- It does not include telemetry or analytics, and it only connects to GitHub for updates and downloads, and to supported streaming sites to get their own icon for the media player. See [Privacy Policy](Privacy%20Policy.md).
 - Updates are verified before they run. Do not loosen those checks.
 
 If your change touches one of these, say so in your pull request.

@@ -466,7 +466,7 @@ impl DockApp {
         }
         if !state.visibility.hidden && self.settings.animate_reveal && motion && !local_panel {
             if let Some(start) = state.reveal_at {
-                let t = (start.elapsed().as_secs_f32() / 0.19).clamp(0.0, 1.0);
+                let t = (start.elapsed().as_secs_f32() / 0.30).clamp(0.0, 1.0);
                 if t < 1.0 {
                     let d = (1.0 - crate::dock_features::ease_arrival(t)) * 12.0;
                     let offset = match edge {
@@ -511,7 +511,7 @@ impl DockApp {
             state.icon_offset = Some((state.offset, count));
             state.icon_check = Some(Instant::now());
             for item in items.iter().skip(state.offset).take(count) {
-                if !matches!(item.kind, ItemKind::TaskView | ItemKind::Recycle) {
+                if item.kind != ItemKind::TaskView {
                     self.request_icon(item.path.clone());
                     if let Some(path) = self.settings.custom_icon(&item.path).map(|p| p.to_owned())
                     {
@@ -584,11 +584,13 @@ impl DockApp {
                                 }
                             }
                         }
-                        painter.rect_stroke(
-                            r.shrink(0.5),
-                            radius,
-                            Stroke::new(1.0_f32, fg.gamma_multiply(0.2)),
-                        );
+                        if !glass {
+                            painter.rect_stroke(
+                                r.shrink(0.5),
+                                radius,
+                                Stroke::new(1.0_f32, fg.gamma_multiply(0.2)),
+                            );
+                        }
                         let slot_rect = |n: usize| {
                             let t = 8.0 + step * (n as f32 + 0.5);
                             Rect::from_center_size(
@@ -599,6 +601,37 @@ impl DockApp {
                                 },
                                 Vec2::splat(icon),
                             )
+                        };
+                        // Every icon magnifies alike, within its slot and the bar.
+                        let hover = child
+                            .input(|i| i.pointer.hover_pos())
+                            .filter(|p| motion && r.contains(*p));
+                        let magnified = |rect: Rect, custom: Option<f32>| {
+                            let configured = custom.unwrap_or(self.settings.magnification);
+                            let zoom = match hover {
+                                Some(p) if configured > 1.0 => {
+                                    let distance = if vertical {
+                                        (p.y - rect.center().y).abs()
+                                    } else {
+                                        (p.x - rect.center().x).abs()
+                                    };
+                                    crate::dock_features::magnification_curve(
+                                        distance,
+                                        icon * self.settings.magnification_radius,
+                                        configured - 1.0,
+                                        self.settings.magnification_curve,
+                                    )
+                                    .min((step - 1.0) / icon)
+                                    .min((depth - 8.0) / icon)
+                                    .max(1.0)
+                                }
+                                _ => 1.0,
+                            };
+                            if zoom > 1.0 {
+                                Rect::from_center_size(rect.center(), rect.size() * zoom)
+                            } else {
+                                controls::snap_icon(painter, rect)
+                            }
                         };
                         let launch = slot_rect(0);
                         let response = hit_button(
@@ -611,17 +644,15 @@ impl DockApp {
                         if let Some(logo) = &self.start_logo {
                             painter.image(
                                 logo.id(),
-                                launch.shrink(icon * 0.18),
+                                magnified(launch, None),
                                 Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
                                 Color32::WHITE,
                             );
                         } else {
-                            painter.text(
-                                launch.center(),
-                                Align2::CENTER_CENTER,
-                                "⌕",
-                                FontId::proportional(icon * 0.6),
-                                fg,
+                            controls::windows_panes(
+                                painter,
+                                magnified(launch, None),
+                                Color32::from_rgb(89, 177, 249),
                             );
                         }
                         if response.clicked() {
@@ -638,7 +669,7 @@ impl DockApp {
                         );
                         controls::settings_app_icon(
                             painter,
-                            settings.shrink(2.0),
+                            magnified(settings, None),
                             light,
                             self.settings.icon_shape,
                         );
@@ -698,36 +729,7 @@ impl DockApp {
                                 &label,
                                 fg,
                             );
-                            let hover = child.input(|i| i.pointer.hover_pos());
-                            let configured_zoom = item
-                                .custom_magnification
-                                .unwrap_or(self.settings.magnification);
-                            let zoom = if motion
-                                && configured_zoom > 1.0
-                                && hover.is_some_and(|p| r.contains(p))
-                            {
-                                let p = hover.unwrap_or(rect.center());
-                                let distance = if vertical {
-                                    (p.y - rect.center().y).abs()
-                                } else {
-                                    (p.x - rect.center().x).abs()
-                                };
-                                crate::dock_features::magnification_curve(
-                                    distance,
-                                    icon * self.settings.magnification_radius,
-                                    configured_zoom - 1.0,
-                                    self.settings.magnification_curve,
-                                )
-                                .min((step - 1.0) / icon)
-                                .min((depth - 8.0) / icon)
-                                .max(1.0)
-                            } else {
-                                1.0
-                            };
-                            let art = Rect::from_center_size(
-                                rect.center(),
-                                rect.shrink(2.0).size() * zoom,
-                            );
+                            let art = magnified(rect, item.custom_magnification);
                             self.paint_icon(painter, item, art, 1.0, fg);
                             let indicator_presence = controls::paced_fraction(
                                 child,
@@ -1019,6 +1021,9 @@ impl DockApp {
                 && !local_panel
                 && state.last_rect == Some(place)
             {
+                state
+                    .acrylic
+                    .set_tint(crate::dock_features::native_glass_tint(light));
                 state.acrylic.show(
                     hwnd,
                     place.left,
@@ -1283,6 +1288,12 @@ impl DockApp {
                     };
                     preview::Target {
                         key: &items[*index].key,
+                        name: &items[*index].name,
+                        artwork: items[*index]
+                            .custom_artwork_key
+                            .as_ref()
+                            .and_then(|key| self.preview_art.get(key))
+                            .or_else(|| self.preview_art.get(&items[*index].artwork_key)),
                         windows: &items[*index].windows,
                         icon: *icon,
                         anchor,
@@ -1295,10 +1306,21 @@ impl DockApp {
                 &native_targets,
                 mon.work,
                 scale,
-                light,
+                preview::Style {
+                    light,
+                    blur: self.settings.effective_glass()
+                        && self.settings.dock_glass_blur
+                        && !self.safe_mode,
+                    animate: self.animation_enabled(),
+                },
                 self.settings.preview_delay_ms,
             ) {
-                ctx.request_repaint_after(Duration::from_millis(40).max(self.animation_interval()));
+                let pace = self.animation_interval();
+                ctx.request_repaint_after(if state.preview.fading() {
+                    pace
+                } else {
+                    Duration::from_millis(40).max(pace)
+                });
             }
         } else {
             state.preview.dismiss();
@@ -1604,7 +1626,7 @@ impl DockApp {
                                     panel.acrylic.active(),
                                     show_media,
                                     self.media.as_ref(),
-                                    self.media_artwork.as_ref(),
+                                    self.media_picture(),
                                     &mut commands,
                                 ) {
                                     if let Some(media) = self.media.as_ref() {

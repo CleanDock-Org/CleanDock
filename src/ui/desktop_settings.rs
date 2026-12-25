@@ -228,32 +228,30 @@ pub(super) fn dock_appearance_preview(ui: &mut Ui, p: Palette, settings: &Settin
         } else {
             Color32::from_rgb(53, 58, 65)
         }
+    } else if settings.effective_glass() {
+        let [r, g, b] = crate::dock_features::glass_base(light);
+        Color32::from_rgb(r, g, b)
     } else {
         palette.panel
     };
-    let opacity_factor = if settings.effective_glass() {
-        2.35 - 0.85 * f32::from(settings.glass_transparency) / 100.0
+    let alpha = if settings.effective_glass() {
+        crate::dock_features::glass_alpha(
+            settings.opacity,
+            settings.glass_transparency,
+            settings.dock_glass_blur && !settings.low_resource_mode,
+        )
     } else {
-        2.55
-    };
-    let alpha = (f32::from(settings.opacity) * opacity_factor).round() as u8;
+        f32::from(settings.opacity) * 2.55
+    }
+    .round() as u8;
     painter.rect_filled(
         dock,
         radius,
         Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha),
     );
-    painter.rect_stroke(
-        dock,
-        radius,
-        Stroke::new(
-            1.0_f32,
-            if settings.effective_glass() {
-                Color32::from_white_alpha(170)
-            } else {
-                palette.border
-            },
-        ),
-    );
+    if !settings.effective_glass() {
+        painter.rect_stroke(dock, radius, Stroke::new(1.0_f32, palette.border));
+    }
     if settings.effective_glass() {
         glass_surface(
             &painter,
@@ -460,7 +458,7 @@ pub(super) fn appearance_tab(
                             p,
                             &mut next.liquid_glass,
                             factory_settings().liquid_glass,
-                            "Liquid Glass highlights",
+                            "Frosted glass background",
                         );
                     });
                     ui.add_enabled_ui(!next.dock_edge.vertical(), |ui| {
