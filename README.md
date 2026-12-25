@@ -121,7 +121,8 @@ DesktopUI uses a per-user startup task when launch at sign-in is enabled. It sta
 
 | Action | Result |
 | --- | --- |
-| Click the Windows logo | Open or close CleanDock's app and file launcher |
+| Click the Windows logo | Open or close the Windows Start menu |
+| Right-click the Windows logo | Open DesktopUI's app and file launcher |
 | Ctrl + K (after enabling Keyboard Shortcuts) | Open or close the launcher (Floating or Replacement) |
 | Ctrl + Space (after enabling Keyboard Shortcuts) | Play or pause the current media session |
 | Ctrl + N (after enabling Keyboard Shortcuts) | Next track |
@@ -166,7 +167,8 @@ CleanDock cannot guarantee discovery of every portable executable or application
 ### Control center
 
 | Control | What it does |
-| Click the launcher icon | Open the app and file launcher. |
+| Click the Windows logo | Open the Windows Start menu. |
+| Right-click the Windows logo | Open the app and file launcher. |
 | Click an app | Launch, activate, or minimize it as applicable. |
 | Hover over a running app | View its available window previews. |
 | Click a window preview | Switch to that window. |
