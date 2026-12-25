@@ -1,8 +1,8 @@
 [package]
-name = "cleandock"
-version = "0.5.27"
+name = "DesktopUI"
+version = "0.5.32"
 edition = "2021"
-default-run = "cleandock"
+default-run = "DesktopUI"
 
 [[bin]]
 name = "downloader"
@@ -28,7 +28,7 @@ sha2 = "0.10"
 zeroize = "1"
 reqwest = { version = "0.12", features = ["blocking", "json"] }
 windows-core = "0.58"
-image = { version = "0.25", default-features = false, features = ["ico"] }
+image = { version = "0.25", default-features = false, features = ["ico", "jpeg", "png", "bmp"] }
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.58"
@@ -59,6 +59,7 @@ features = [
   "Win32_System_SystemServices",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
+  "Win32_System_ProcessStatus",
   "Win32_System_Variant",
   "Win32_UI_Accessibility",
   "Win32_UI_Controls",
@@ -78,14 +79,21 @@ features = [
   "Storage_Streams",
   "Foundation",
   "Foundation_Collections",
+  "Foundation_Numerics",
+  "System",
+  "UI",
+  "UI_Composition",
+  "UI_Composition_Desktop",
+  "Win32_System_WinRT",
+  "Win32_System_WinRT_Composition",
   "ApplicationModel",
   "UI_Notifications",
   "UI_Notifications_Management",
 ]
 
 [profile.release]
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 8
 opt-level = 3
 strip = true
 

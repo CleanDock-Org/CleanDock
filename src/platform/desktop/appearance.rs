@@ -10,12 +10,42 @@ use windows::{
             OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
             PROCESS_QUERY_LIMITED_INFORMATION,
         },
-        UI::WindowsAndMessaging::*,
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::*,
+        },
     },
 };
 
+/// Stop Windows painting a classic title bar over the borderless root window
+/// when another surface (for example Win+Shift+S) takes focus. The window region
+/// turns off DWM frame rendering, so the default handler would draw it with GDI.
+unsafe extern "system" fn frame_guard(
+    h: HWND,
+    m: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    // Undocumented themed-caption paint messages (WM_NCUAHDRAW*).
+    const NCUAHDRAWCAPTION: u32 = 0x00AE;
+    const NCUAHDRAWFRAME: u32 = 0x00AF;
+    match m {
+        WM_NCPAINT | NCUAHDRAWCAPTION | NCUAHDRAWFRAME => LRESULT(0),
+        // Still forward, so winit tracks focus; -1 means "do not repaint".
+        WM_NCACTIVATE => DefSubclassProc(h, m, w, LPARAM(-1)),
+        WM_NCDESTROY => {
+            let _ = RemoveWindowSubclass(h, Some(frame_guard), id);
+            DefSubclassProc(h, m, w, l)
+        }
+        _ => DefSubclassProc(h, m, w, l),
+    }
+}
+
 pub fn style_window(hwnd: HWND) {
     unsafe {
+        let _ = SetWindowSubclass(hwnd, Some(frame_guard), 0x4446, 0);
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(
             hwnd,
@@ -78,7 +108,7 @@ pub fn prepare_topbar_popup(hwnd: HWND, desired: RECT, ready: bool) -> bool {
     }
 }
 
-/// Hide a known CleanDock popup immediately while eframe retires its viewport.
+/// Hide a known DesktopUI popup immediately while eframe retires its viewport.
 pub fn hide_topbar_popup(hwnd: HWND) {
     // The caller resolved the current-process HWND by its exact popup title.
     unsafe {
@@ -98,6 +128,27 @@ pub fn place(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) -> bool {
     unsafe { SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE).is_ok() }
 }
 
+/// Tell the renderer where a resting pointer is after its window moved. It only
+/// learns positions from mouse messages, so a click without moving the mouse
+/// would otherwise land on the old spot.
+pub fn sync_pointer(hwnd: HWND) {
+    let Some((x, y)) = cursor_position() else {
+        return;
+    };
+    let mut p = POINT { x, y };
+    // SAFETY: plain queries about this process's live window; the posted
+    // message carries only coordinates packed the way WM_MOUSEMOVE expects.
+    unsafe {
+        if WindowFromPoint(p) != hwnd
+            || !windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut p).as_bool()
+        {
+            return;
+        }
+        let packed = ((p.y as u16 as u32) << 16) | p.x as u16 as u32;
+        let _ = PostMessageW(hwnd, WM_MOUSEMOVE, WPARAM(0), LPARAM(packed as isize));
+    }
+}
+
 pub fn cursor_position() -> Option<(i32, i32)> {
     let mut pt = POINT::default();
     unsafe { GetCursorPos(&mut pt) }.ok().map(|_| (pt.x, pt.y))
@@ -106,6 +157,20 @@ pub fn cursor_position() -> Option<(i32, i32)> {
 pub fn ensure_topmost(hwnd: HWND) {
     if unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize == 0 {
         keep_topmost(hwnd);
+    }
+}
+
+pub fn lower_launcher(hwnd: HWND) {
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -256,8 +321,8 @@ pub fn restore_foreground(dock: HWND, previous: isize) {
 }
 
 /// True only for the Explorer desktop itself or the explicitly authorized
-/// CleanDock TopBar flyout. Do not treat arbitrary Explorer windows (including
-/// File Explorer) or other CleanDock windows as the desktop.
+/// DesktopUI TopBar flyout. Do not treat arbitrary Explorer windows (including
+/// File Explorer) or other DesktopUI windows as the desktop.
 pub fn desktop_or_topbar_panel_foreground(panel_title: Option<&str>) -> bool {
     // All HWNDs are borrowed from the OS, never dereferenced or retained here.
     // No focus, shell, or taskbar state is changed by this read-only check.
@@ -278,7 +343,7 @@ pub fn desktop_or_topbar_panel_foreground(panel_title: Option<&str>) -> bool {
         if pid == std::process::id() {
             let mut title = [0u16; 256];
             let len = GetWindowTextW(foreground, &mut title).max(0) as usize;
-            if String::from_utf16_lossy(&title[..len]).starts_with("CleanDock TopBar ") {
+            if String::from_utf16_lossy(&title[..len]).starts_with("DesktopUI TopBar ") {
                 return true;
             }
         }
@@ -374,16 +439,165 @@ pub fn window_bounds(h: HWND, own: HWND) -> Option<(RECT, bool)> {
     }
 }
 
-// A narrow, separate non-activating native surface for Control Center only.
+/// Blurred backdrop drawn with Windows.UI.Composition. Unlike the DWM system
+/// backdrop, which only follows a window region's bounding box, this one is
+/// clipped to the real rounded shape with smooth edges.
+struct CompositionGlass {
+    // Dropping the target detaches the visuals from the window.
+    _target: windows::UI::Composition::Desktop::DesktopWindowTarget,
+    root: windows::UI::Composition::ContainerVisual,
+    shape: windows::UI::Composition::CompositionRoundedRectangleGeometry,
+    tint: windows::UI::Composition::CompositionColorBrush,
+}
+
+impl CompositionGlass {
+    fn attach(h: HWND) -> windows::core::Result<Self> {
+        use windows::{
+            core::Interface,
+            Foundation::Numerics::Vector2,
+            Win32::{
+                Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH},
+                System::WinRT::{
+                    Composition::ICompositorDesktopInterop, CreateDispatcherQueueController,
+                    DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
+                },
+            },
+            UI::Composition::Compositor,
+        };
+        thread_local! {
+            // A compositor needs a dispatcher queue on its thread for as long as
+            // it lives. The window's existing message loop services it.
+            static QUEUE: Option<windows::System::DispatcherQueueController> = unsafe {
+                CreateDispatcherQueueController(DispatcherQueueOptions {
+                    dwSize: std::mem::size_of::<DispatcherQueueOptions>() as u32,
+                    threadType: DQTYPE_THREAD_CURRENT,
+                    apartmentType: DQTAT_COM_NONE,
+                })
+            }
+            .ok();
+        }
+        // An error here can mean the thread already has a queue, which is fine;
+        // creating the compositor below is the real test.
+        QUEUE.with(|_| {});
+        let enable = BOOL::from(true);
+        // SAFETY: `h` is a live window owned by this thread and `enable`
+        // outlives the call.
+        unsafe {
+            DwmSetWindowAttribute(
+                h,
+                DWMWA_USE_HOSTBACKDROPBRUSH,
+                (&enable as *const BOOL).cast(),
+                std::mem::size_of::<BOOL>() as u32,
+            )?;
+        }
+        let compositor = Compositor::new()?;
+        let interop: ICompositorDesktopInterop = compositor.cast()?;
+        // SAFETY: same window as above; the target is released before it.
+        let target = unsafe { interop.CreateDesktopWindowTarget(h, false)? };
+        let root = compositor.CreateContainerVisual()?;
+        let shape = compositor.CreateRoundedRectangleGeometry()?;
+        root.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
+        let tint = compositor.CreateColorBrush()?;
+        let fill = Vector2 { X: 1.0, Y: 1.0 };
+        let blur = compositor.CreateSpriteVisual()?;
+        blur.SetRelativeSizeAdjustment(fill)?;
+        blur.SetBrush(&compositor.CreateHostBackdropBrush()?)?;
+        let shade = compositor.CreateSpriteVisual()?;
+        shade.SetRelativeSizeAdjustment(fill)?;
+        shade.SetBrush(&tint)?;
+        root.Children()?.InsertAtTop(&blur)?;
+        // Not every setup offers the wallpaper; the glass works without it.
+        if let Ok(brush) = compositor.TryCreateBlurredWallpaperBackdropBrush() {
+            let wallpaper = compositor.CreateSpriteVisual()?;
+            wallpaper.SetRelativeSizeAdjustment(fill)?;
+            wallpaper.SetBrush(&brush)?;
+            wallpaper.SetOpacity(WALLPAPER_SHARE)?;
+            root.Children()?.InsertAtTop(&wallpaper)?;
+        }
+        root.Children()?.InsertAtTop(&shade)?;
+        target.SetRoot(&root)?;
+        Ok(Self {
+            _target: target,
+            root,
+            shape,
+            tint,
+        })
+    }
+
+    fn set_tint(&self, light: bool, strength: u8) -> windows::core::Result<()> {
+        let (r, g, b) = if light { (243, 246, 250) } else { (16, 18, 24) };
+        self.tint.SetColor(windows::UI::Color {
+            A: strength,
+            R: r,
+            G: g,
+            B: b,
+        })
+    }
+
+    fn set_opacity(&self, opacity: f32) -> windows::core::Result<()> {
+        self.root.SetOpacity(opacity)
+    }
+
+    /// `shape` is the rounded rectangle (x, y, w, h) relative to the window. It
+    /// may reach past the `w` by `h` window, which then cuts it off straight.
+    fn set_shape(
+        &self,
+        w: i32,
+        h: i32,
+        shape: (i32, i32, i32, i32),
+        diameter: i32,
+    ) -> windows::core::Result<()> {
+        use windows::Foundation::Numerics::Vector2;
+        // Half a pixel inside, under the antialiased rim drawn by the renderer.
+        let inset = 0.5;
+        self.root.SetSize(Vector2 {
+            X: w as f32,
+            Y: h as f32,
+        })?;
+        self.shape.SetOffset(Vector2 {
+            X: shape.0 as f32 + inset,
+            Y: shape.1 as f32 + inset,
+        })?;
+        self.shape.SetSize(Vector2 {
+            X: (shape.2 as f32 - 2.0 * inset).max(1.0),
+            Y: (shape.3 as f32 - 2.0 * inset).max(1.0),
+        })?;
+        let radius = (diameter as f32 / 2.0 - inset).max(0.0);
+        self.shape.SetCornerRadius(Vector2 {
+            X: radius,
+            Y: radius,
+        })
+    }
+}
+
+/// How much of the blurred wallpaper is mixed into the glass. A blurred dark app
+/// is just dark, so without this the glass looked like a solid bar over one.
+const WALLPAPER_SHARE: f32 = 0.5;
+
+/// Tint over the blur behind panels, strong enough for small text.
+const PANEL_TINT: u8 = 120;
+
+/// x, y, width and height in physical pixels.
+type Bounds = (i32, i32, i32, i32);
+
+// A narrow, separate non-activating native surface for the dock and popups.
 // DWM system backdrop (Desktop Acrylic) is documented on Win11 22H2+.
 // Keeping it separate avoids applying DWM frame changes to the transparent
 // eframe renderer or the shell. Older builds and failed HRESULTs use tint.
 #[derive(Default)]
 pub struct AcrylicBackdrop {
+    glass: Option<CompositionGlass>,
     hwnd: Option<HWND>,
     active: bool,
     unsupported: bool,
-    last: Option<(i32, i32, i32, i32, i32, bool)>,
+    last: Option<(Bounds, Bounds, i32, bool)>,
+    /// Opacity requested by the owner; unset means fully visible.
+    opacity: Option<f32>,
+    configured_opacity: Option<f32>,
+    /// Strength of the tint over the blur; unset means `PANEL_TINT`.
+    tint: Option<u8>,
+    configured_light: Option<(bool, u8)>,
+    configured_region: Option<(i32, i32, Bounds, i32)>,
     retry_after: Option<std::time::Instant>,
 }
 
@@ -391,6 +605,9 @@ unsafe extern "system" fn acrylic_wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
     match m {
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // DWM paints an inactive window's acrylic as a flat colour. This one is
+        // never activated, so always report the active frame state.
+        WM_NCACTIVATE => DefWindowProcW(h, m, WPARAM(1), l),
         _ => DefWindowProcW(h, m, w, l),
     }
 }
@@ -398,6 +615,36 @@ unsafe extern "system" fn acrylic_wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
 impl AcrylicBackdrop {
     pub fn active(&self) -> bool {
         self.active
+    }
+    /// Whether the glass can fade. The DWM fallback is only ever on or off.
+    pub fn can_fade(&self) -> bool {
+        self.glass.is_some()
+    }
+    /// Takes effect at the next `show`, together with its placement.
+    pub fn set_opacity(&mut self, opacity: f32) {
+        self.opacity = Some(opacity.clamp(0.0, 1.0));
+    }
+    /// Takes effect at the next `show`. Lower values show more behind the glass.
+    pub fn set_tint(&mut self, strength: u8) {
+        if self.tint != Some(strength) {
+            self.tint = Some(strength);
+            self.last = None;
+        }
+    }
+    /// The renderer moved: place the glass behind it again at the next `show`
+    /// instead of hiding it in between, which made it blink.
+    pub fn restack(&mut self) {
+        self.last = None;
+    }
+    /// Window another backdrop should sit under so both stay directly behind
+    /// `renderer`: this surface when it is next in z-order, else `renderer`.
+    pub fn stack_under(&self, renderer: HWND) -> HWND {
+        self.hwnd
+            .filter(|h| unsafe { GetWindow(renderer, GW_HWNDNEXT) }.ok() == Some(*h))
+            .unwrap_or(renderer)
+    }
+    pub fn window(&self) -> Option<HWND> {
+        self.hwnd
     }
     pub fn support_status(&self) -> Option<bool> {
         if self.unsupported {
@@ -409,7 +656,8 @@ impl AcrylicBackdrop {
         }
     }
 
-    fn create() -> Option<HWND> {
+    /// `composed` windows have no bitmap of their own, only visuals.
+    fn create(composed: bool) -> Option<HWND> {
         use windows::{
             core::w,
             Win32::{
@@ -423,7 +671,7 @@ impl AcrylicBackdrop {
             }
             let module = GetModuleHandleW(None).ok()?;
             let instance = HINSTANCE(module.0);
-            let class = w!("CleanDock.ControlCenterAcrylic");
+            let class = w!("DesktopUI.ControlCenterAcrylic");
             if !*CLASS.get_or_init(|| {
                 let wc = WNDCLASSW {
                     hInstance: instance,
@@ -440,9 +688,17 @@ impl AcrylicBackdrop {
             // No owner: an owned window would always be above the dock.
             // Begin hidden and disabled; never subscribe to input.
             let h = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST,
+                WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOPMOST
+                    | if composed {
+                        WS_EX_NOREDIRECTIONBITMAP
+                    } else {
+                        WINDOW_EX_STYLE(0)
+                    },
                 class,
-                w!("CleanDock Control Center backdrop"),
+                w!("DesktopUI Control Center backdrop"),
                 WS_POPUP | WS_DISABLED,
                 0,
                 0,
@@ -454,6 +710,9 @@ impl AcrylicBackdrop {
                 None,
             )
             .ok()?;
+            if composed {
+                return Some(h);
+            }
             let margins = MARGINS {
                 cxLeftWidth: -1,
                 cxRightWidth: -1,
@@ -489,6 +748,21 @@ impl AcrylicBackdrop {
         diameter: i32,
         light: bool,
     ) -> bool {
+        let bounds = (x, y, w, h);
+        self.show_clipped(dock, bounds, bounds, diameter, light)
+    }
+
+    /// Like `show`, for a surface partly outside the screen: only `visible` is
+    /// covered, while the rounded shape keeps the size and place of `full`.
+    pub fn show_clipped(
+        &mut self,
+        dock: HWND,
+        visible: Bounds,
+        full: Bounds,
+        diameter: i32,
+        light: bool,
+    ) -> bool {
+        let (x, y, w, h) = visible;
         use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
         if self.unsupported || w < 1 || h < 1 {
             self.hide();
@@ -501,7 +775,21 @@ impl AcrylicBackdrop {
             return false;
         }
         if self.hwnd.is_none() {
-            self.hwnd = Self::create();
+            if let Some(h) = Self::create(true) {
+                match CompositionGlass::attach(h) {
+                    Ok(glass) => {
+                        self.glass = Some(glass);
+                        self.hwnd = Some(h);
+                    }
+                    Err(e) => {
+                        tracing::warn!("Composition backdrop unavailable, using DWM acrylic: {e}");
+                        let _ = unsafe { DestroyWindow(h) };
+                    }
+                }
+            }
+            if self.hwnd.is_none() {
+                self.hwnd = Self::create(false);
+            }
             if self.hwnd.is_none() {
                 self.unsupported = true;
                 return false;
@@ -510,36 +798,81 @@ impl AcrylicBackdrop {
         let Some(backdrop) = self.hwnd else {
             return false;
         };
-        let signature = (x, y, w, h, diameter, light);
-        // Never compete for z-order with another window. If the small surface
-        // is not immediately behind our renderer, fall back to tint.
-        if self.active && self.last == Some(signature) {
-            if unsafe { GetWindow(dock, GW_HWNDNEXT) }.ok() == Some(backdrop) {
-                return true;
+        let opacity = self.opacity.unwrap_or(1.0);
+        if self.configured_opacity != Some(opacity) {
+            if let Some(glass) = &self.glass {
+                self.configured_opacity = glass.set_opacity(opacity).is_ok().then_some(opacity);
             }
-            self.hide();
-            self.retry_after =
-                Some(std::time::Instant::now() + std::time::Duration::from_millis(500));
-            return false;
         }
-        // Hide before changing region/position so no old strip remains.
-        self.hide();
-        let dark = BOOL::from(!light);
-        let accepted = unsafe {
-            DwmSetWindowAttribute(
-                backdrop,
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
-                (&dark as *const BOOL).cast(),
-                std::mem::size_of::<BOOL>() as u32,
-            )
-            .is_ok()
+        let signature = (visible, full, diameter, light);
+        // Opening a preview or menu can put another window between the renderer
+        // and its glass. Place the glass again below without hiding it first,
+        // which made the blur drop out; only a failed attempt falls back to tint.
+        if self.active
+            && self.last == Some(signature)
+            && unsafe { GetWindow(dock, GW_HWNDNEXT) }.ok() == Some(backdrop)
+        {
+            return true;
+        }
+        // Move a visible backdrop in place. Hiding it for every step made the
+        // glass flicker while the dock was magnifying or sliding.
+        let tint = self.tint.unwrap_or(PANEL_TINT);
+        if self.configured_light != Some((light, tint)) {
+            let dark = BOOL::from(!light);
+            let accepted = unsafe {
+                DwmSetWindowAttribute(
+                    backdrop,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    (&dark as *const BOOL).cast(),
+                    std::mem::size_of::<BOOL>() as u32,
+                )
+                .is_ok()
+            };
+            let accepted = match &self.glass {
+                Some(glass) => glass.set_tint(light, tint).is_ok(),
+                None => accepted,
+            };
+            if accepted {
+                self.configured_light = Some((light, tint));
+            } else {
+                self.configured_light = None;
+            }
+        }
+        // Without composition, shape whatever part is visible, as before.
+        let shape = if self.glass.is_some() {
+            (full.0 - x, full.1 - y, full.2, full.3)
+        } else {
+            (0, 0, w, h)
         };
-        let rounded = HitRegion {
-            bounds: (0, 0, w, h),
-            diameter: diameter.clamp(0, w.min(h)),
-        };
-        if !accepted
-            || !set_hit_regions(backdrop, &[rounded])
+        let clipped = shape != (0, 0, w, h);
+        let diameter = diameter.clamp(0, shape.2.min(shape.3).max(0));
+        let region = (w, h, shape, diameter);
+        if self.configured_region != Some(region) {
+            let rounded = HitRegion {
+                // Native regions have hard pixel corners. Keep them one pixel
+                // inside, below the antialiased rim drawn by the renderer.
+                bounds: (1, 1, (w - 1).max(2), (h - 1).max(2)),
+                diameter: (diameter - 2).max(0),
+            };
+            // The composed surface is already clipped smoothly; its region only
+            // has to keep clicks out of the corners, so let it sit wider.
+            let rounded = if self.glass.is_some() {
+                HitRegion {
+                    bounds: (0, 0, w, h),
+                    diameter: if clipped { 0 } else { (diameter - 4).max(0) },
+                }
+            } else {
+                rounded
+            };
+            let shaped = self
+                .glass
+                .as_ref()
+                .map_or(true, |glass| glass.set_shape(w, h, shape, diameter).is_ok());
+            self.configured_region =
+                (shaped && set_hit_regions(backdrop, &[rounded])).then_some(region);
+        }
+        if self.configured_light != Some((light, tint))
+            || self.configured_region != Some(region)
             || unsafe { SetWindowPos(backdrop, dock, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW) }
                 .is_err()
             || unsafe { GetWindow(dock, GW_HWNDNEXT) }.ok() != Some(backdrop)
@@ -547,6 +880,11 @@ impl AcrylicBackdrop {
             self.hide();
             self.retry_after = Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
             return false;
+        }
+        if !self.active {
+            unsafe {
+                let _ = SendMessageW(backdrop, WM_NCACTIVATE, WPARAM(1), LPARAM(0));
+            }
         }
         self.retry_after = None;
         self.active = true;
@@ -571,6 +909,7 @@ impl AcrylicBackdrop {
 impl Drop for AcrylicBackdrop {
     fn drop(&mut self) {
         self.hide();
+        self.glass = None;
         if let Some(h) = self.hwnd.take() {
             unsafe {
                 let _ = DestroyWindow(h);
@@ -580,7 +919,7 @@ impl Drop for AcrylicBackdrop {
 }
 
 /// Locate only a viewport belonging to this process. Titles are private to
-/// CleanDock; never move a similarly titled window belonging to another app.
+/// DesktopUI; never move a similarly titled window belonging to another app.
 pub fn owned_viewport(title: &str) -> Option<HWND> {
     use windows::core::PCWSTR;
     let title = crate::platform::wide(title);
@@ -598,18 +937,42 @@ pub fn owned_viewport(title: &str) -> Option<HWND> {
 }
 
 pub fn place_if_changed(hwnd: HWND, desired: RECT) {
-    let mut current = RECT::default();
-    // The caller has checked the current-process identity.
-    if unsafe { GetWindowRect(hwnd, &mut current) }.is_ok() && current == desired {
+    // Cache successful geometry for a short interval, then verify against
+    // Windows again to recover from external movement or an HWND reuse.
+    thread_local! {
+        static GEOMETRY: std::cell::RefCell<std::collections::HashMap<isize, (RECT, std::time::Instant)>> = Default::default();
+    }
+    let key = hwnd.0 as isize;
+    if GEOMETRY.with(|cache| {
+        cache.borrow().get(&key).is_some_and(|(rect, at)| {
+            *rect == desired && at.elapsed() < std::time::Duration::from_millis(250)
+        })
+    }) {
         return;
     }
-    let _ = place(
-        hwnd,
-        desired.left,
-        desired.top,
-        desired.right - desired.left,
-        desired.bottom - desired.top,
-    );
+    let mut current = RECT::default();
+    let same = unsafe { GetWindowRect(hwnd, &mut current) }.is_ok() && current == desired;
+    if same
+        || place(
+            hwnd,
+            desired.left,
+            desired.top,
+            desired.right - desired.left,
+            desired.bottom - desired.top,
+        )
+    {
+        GEOMETRY.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 64 {
+                cache.clear();
+            }
+            cache.insert(key, (desired, std::time::Instant::now()));
+        });
+    } else {
+        GEOMETRY.with(|cache| {
+            cache.borrow_mut().remove(&key);
+        });
+    }
 }
 /// A brief translucent window silhouette that travels from the window's
 /// physical bounds to its dock icon. No capture, hooks, or desktop-wide
@@ -624,12 +987,12 @@ impl WindowMotion {
     fn create() -> Option<HWND> {
         use windows::{core::w, Win32::System::LibraryLoader::GetModuleHandleW};
         static CLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        // The class belongs to CleanDock; the disabled layered popup neither
+        // The class belongs to DesktopUI; the disabled layered popup neither
         // accepts input nor takes focus. Windows owns the stock brush.
         unsafe {
             let module = GetModuleHandleW(None).ok()?;
             let instance = HINSTANCE(module.0);
-            let class = w!("CleanDock.WindowMotion");
+            let class = w!("DesktopUI.WindowMotion");
             if !*CLASS.get_or_init(|| {
                 RegisterClassW(&WNDCLASSW {
                     hInstance: instance,
@@ -648,7 +1011,7 @@ impl WindowMotion {
                     | WS_EX_TOOLWINDOW
                     | WS_EX_TOPMOST,
                 class,
-                w!("CleanDock Window Motion"),
+                w!("DesktopUI Window Motion"),
                 WS_POPUP | WS_DISABLED | WS_BORDER,
                 0,
                 0,
@@ -757,7 +1120,7 @@ impl Drop for WindowMotion {
 }
 
 /// Read the system-managed glass color. Windows may derive it from wallpaper;
-/// no wallpaper file or display pixels are accessed by CleanDock.
+/// no wallpaper file or display pixels are accessed by DesktopUI.
 pub fn system_glass_color() -> Option<[u8; 3]> {
     use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
     let mut color = 0u32;

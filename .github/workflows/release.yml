@@ -19,7 +19,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      CLEANDOCK_UPDATE_REPO: ${{ github.repository }}
+      DESKTOPUI_UPDATE_REPO: ${{ github.repository }}
     outputs:
       version: ${{ steps.metadata.outputs.version }}
       commit: ${{ steps.metadata.outputs.commit }}
@@ -33,6 +33,9 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktopui-windows-release
+          cache-on-failure: true
       - name: Validate package version
         id: metadata
         shell: pwsh
@@ -56,12 +59,15 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "commit=$commit" >> $env:GITHUB_OUTPUT
-          "artifact=CleanDock-Windows-$version" >> $env:GITHUB_OUTPUT
+          "artifact=DesktopUI-Windows-$version" >> $env:GITHUB_OUTPUT
       - name: Install Inno Setup
         shell: pwsh
         run: |
-          choco install innosetup -y --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+          $existing = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+          if (-not $existing -and -not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+          }
       - name: Validate web-installer script syntax
         shell: pwsh
         run: |
@@ -71,7 +77,7 @@ jobs:
       - name: Build app, downloader and installer
         shell: pwsh
         run: |
-          cargo fmt --all
+          cargo fmt --all -- --check
           if ($LASTEXITCODE -ne 0) { throw "Format check failed." }
           .\build.ps1 -Package
       - name: Validate executable packages and checksums
@@ -84,10 +90,10 @@ jobs:
         with:
           name: ${{ steps.metadata.outputs.artifact }}
           path: |
-            dist/CleanDock-Setup-${{ steps.metadata.outputs.version }}.exe
-            dist/CleanDock-Downloader.exe
-            dist/CleanDock-Web-Installer.exe
-            dist/cleandock-v${{ steps.metadata.outputs.version }}-x86_64-pc-windows-msvc.zip
+            dist/DesktopUI-Setup-${{ steps.metadata.outputs.version }}.exe
+            dist/DesktopUI-Downloader.exe
+            dist/DesktopUI-Web-Installer.exe
+            dist/DesktopUI-v${{ steps.metadata.outputs.version }}-x86_64-pc-windows-msvc.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
@@ -98,14 +104,14 @@ jobs:
           PACKAGE_VERSION: ${{ steps.metadata.outputs.version }}
         run: |
           @"
-          ## CleanDock $env:PACKAGE_VERSION — Windows packages
+          ## DesktopUI $env:PACKAGE_VERSION — Windows packages
 
           Download the artifact at the bottom of this workflow run. It contains:
 
-          - CleanDock-Setup-$env:PACKAGE_VERSION.exe (offline installer)
-          - CleanDock-Downloader.exe (online installer)
-          - CleanDock-Web-Installer.exe (custom Rust-based web installer)
-          - cleandock-v$env:PACKAGE_VERSION-x86_64-pc-windows-msvc.zip (portable app)
+          - DesktopUI-Setup-$env:PACKAGE_VERSION.exe (offline installer)
+          - DesktopUI-Downloader.exe (online installer)
+          - DesktopUI-Web-Installer.exe (custom Rust-based web installer)
+          - DesktopUI-v$env:PACKAGE_VERSION-x86_64-pc-windows-msvc.zip (portable app)
           - SHA256SUMS.txt
 
           The app and downloader were built for Windows x64. Setup is unsigned unless a signing workflow is configured. Build-only runs do not publish a release or create a tag.
@@ -121,7 +127,7 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: cleandock-publish-${{ needs.build.outputs.version }}
+      group: desktopui-publish-${{ needs.build.outputs.version }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -179,6 +185,21 @@ jobs:
           }
           # gh creates a draft, uploads all assets, then publishes; clients do
           # not discover an incomplete release. A failed upload may leave a draft.
-          gh release create $tag "dist/CleanDock-Setup-$v.exe" "dist/CleanDock-Downloader.exe" "dist/CleanDock-Web-Installer.exe" "dist/cleandock-v$v-x86_64-pc-windows-msvc.zip" "dist/SHA256SUMS.txt" --repo $repo --verify-tag --title "CleanDock $v" --notes-file CHANGELOG.md
+          # Generate public metadata only after package verification. The installer
+          # still requires the original SHA256SUMS.txt during installation.
+          $setup = Get-Item -LiteralPath "dist/DesktopUI-Setup-$v.exe"
+          $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = @{
+            tag_name = $tag
+            draft = $false
+            prerelease = $false
+            body = (Get-Content -LiteralPath CHANGELOG.md -Raw)
+            assets = @(
+              @{ name = $setup.Name; size = $setup.Length; digest = "sha256:$hash" }
+              @{ name = 'SHA256SUMS.txt' }
+            )
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath dist/updates.json -Encoding utf8NoBOM
+          gh release create $tag "dist/DesktopUI-Setup-$v.exe" "dist/DesktopUI-Downloader.exe" "dist/DesktopUI-Web-Installer.exe" "dist/DesktopUI-v$v-x86_64-pc-windows-msvc.zip" "dist/SHA256SUMS.txt" "dist/updates.json" --repo $repo --verify-tag --title "DesktopUI $v" --notes-file CHANGELOG.md
           if ($LASTEXITCODE -ne 0) { throw "Publishing failed. Check Releases for a draft; build artifacts remain downloadable." }
-          "Published [CleanDock $v](https://github.com/$repo/releases/tag/$tag)." >> $env:GITHUB_STEP_SUMMARY
+          "Published [DesktopUI $v](https://github.com/$repo/releases/tag/$tag)." >> $env:GITHUB_STEP_SUMMARY

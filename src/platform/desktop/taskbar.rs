@@ -2,7 +2,13 @@
 //! Never kill Explorer or rewrite its private Taskband/registry data.
 use crate::protected_storage as storage;
 use anyhow::{ensure, Context, Result};
-use std::{fs, os::windows::process::CommandExt, process::Child, sync::Mutex};
+use std::{
+    fs,
+    os::windows::process::CommandExt,
+    process::Child,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 use windows::{
     core::w,
     Win32::{
@@ -14,6 +20,7 @@ use windows::{
 
 static WATCHER: Mutex<Option<Child>> = Mutex::new(None);
 static RESTORE_LOCK: Mutex<()> = Mutex::new(());
+static HIDE_BUDGET: OnceLock<Mutex<crate::write_budget::Window>> = OnceLock::new();
 
 fn flag() -> std::path::PathBuf {
     crate::settings::dir().join("taskbar_original_state.txt")
@@ -112,10 +119,26 @@ pub fn hide() -> Result<()> {
     if fs::symlink_metadata(flag()).is_ok() {
         recover()?;
     }
+    let taskbar = abd()?.hWnd;
+    ensure!(
+        super::taskbar_visibility::verified_shell_taskbar(taskbar)?,
+        "Waiting for Windows taskbar initialization"
+    );
     let orig = get_state()?;
     ensure!(
         orig & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP) == 0,
         "Unexpected Windows taskbar state; replacement was not enabled"
+    );
+    // Limit repeated attempts to open a NEW journal. Never perform a new
+    // hide without its durable original state; actual recovery is exempt.
+    let budget = HIDE_BUDGET
+        .get_or_init(|| Mutex::new(crate::write_budget::Window::new(6, Duration::from_secs(60))));
+    ensure!(
+        budget
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(Instant::now()),
+        "New taskbar replacement attempts are paused by write-rate protection"
     );
     // Persist the exact original state before changing any Windows preference.
     storage::write_new(&flag(), orig.to_string().as_bytes())
@@ -186,7 +209,7 @@ fn restore_original_state() -> Result<()> {
         "Invalid taskbar state in recovery journal"
     );
     let current = get_state()?;
-    // Do not overwrite a choice made outside CleanDock.
+    // Do not overwrite a choice made outside DesktopUI.
     if current & ABS_AUTOHIDE != 0 && original & ABS_AUTOHIDE == 0 {
         set_state(current & !ABS_AUTOHIDE)?;
         ensure!(
@@ -220,6 +243,10 @@ pub fn set_edge_suppression(enabled: bool) -> Result<()> {
 /// Preserve the pre-replacement preference journal rather than capturing the
 /// new shell's transient default as the user's original setting.
 pub fn resume_replacement() -> Result<()> {
+    ensure!(
+        super::taskbar_visibility::verified_shell_taskbar(abd()?.hWnd)?,
+        "Waiting for Windows taskbar initialization"
+    );
     if fs::symlink_metadata(flag()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
         return hide();
     }

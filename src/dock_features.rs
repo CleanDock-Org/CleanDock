@@ -299,6 +299,64 @@ impl Parser<'_> {
     }
 }
 
+/// Colour of the dock's frosted glass: white in light mode, dark otherwise.
+pub fn glass_base(light: bool) -> [u8; 3] {
+    if light {
+        [244, 248, 253]
+    } else {
+        [15, 17, 23]
+    }
+}
+
+/// Strength of the tint drawn by the native blur under the dock. Dark glass
+/// needs more so white text stays readable over a bright window.
+pub fn native_glass_tint(light: bool) -> u8 {
+    if light {
+        30
+    } else {
+        52
+    }
+}
+
+/// Alpha of the dock's own glass fill. `native` means a real blur is behind it;
+/// without one the fill stays strong, because nothing softens the background.
+pub fn glass_alpha(opacity: u8, transparency: u8, native: bool) -> f32 {
+    let clear = f32::from(transparency.min(100)) / 100.0;
+    let factor = if native {
+        2.55 * (1.0 - clear).powf(1.8)
+    } else {
+        2.35 - 0.85 * clear
+    };
+    (f32::from(opacity) * factor).clamp(0.0, 255.0)
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::*;
+
+    /// Share of the background hidden by both tint layers together.
+    fn cover(light: bool, transparency: u8) -> f32 {
+        let fill = glass_alpha(88, transparency, true) / 255.0;
+        let tint = f32::from(native_glass_tint(light)) / 255.0;
+        1.0 - (1.0 - fill) * (1.0 - tint)
+    }
+
+    #[test]
+    fn default_glass_lets_the_background_through() {
+        assert!((0.25..0.4).contains(&cover(false, 55)));
+        assert!((0.25..0.4).contains(&cover(true, 55)));
+    }
+
+    #[test]
+    fn more_transparency_never_makes_the_glass_thicker() {
+        for native in [false, true] {
+            for step in 0..100 {
+                assert!(glass_alpha(88, step + 1, native) <= glass_alpha(88, step, native));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

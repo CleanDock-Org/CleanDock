@@ -449,7 +449,7 @@ fn run(bus: Sender<Event>) {
         }
 
         let poll = if ip.complete() && !probe.needs_fast_poll() {
-            EVENT_POLL
+            super::resource_poll(6, EVENT_POLL.as_secs(), 30)
         } else {
             FALLBACK_POLL
         };
