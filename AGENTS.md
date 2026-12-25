@@ -232,8 +232,10 @@ Before finishing any code change, run (or ask the maintainer to run) the three C
   and not saved by DesktopUI.
 - Do **not** add telemetry, analytics, crash uploaders, ads or new network destinations. The only
   documented network use is the GitHub public release feed / downloads (and the installer
-  downloading from GitHub). See `Privacy-Policy.md`. If a change would alter data handling, flag it so
-  the maintainer can update the privacy policy.
+  downloading from GitHub), and `src/site_icons.rs` getting a supported streaming site's icon over
+  HTTPS from the addresses and hosts listed there, only when that site is playing in a browser. Never use
+  a third-party icon service, follow redirects or send what is playing. See `Privacy Policy.md`. If a
+  change would alter data handling, flag it so the maintainer can update the privacy policy.
 - Do **not** loosen update verification in `Updates/updater.rs` / `Updates/update_state.rs` (exact installer
   filename, declared size, SHA-256, GitHub asset digest, restricted GitHub HTTPS endpoints, stable
   non-draft non-prerelease releases only). Keep release asset names exactly as the scripts and updater

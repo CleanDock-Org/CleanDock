@@ -16,7 +16,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 
 /// Version assumed for a file that has no `version` key at all, i.e. one
 /// written before versioning existed. Without this, serde would fill the gap
@@ -807,10 +807,10 @@ impl Default for Settings {
             dock_y: DEFAULT_DOCK_Y,
             theme: Theme::System,
             opacity: DEFAULT_OPACITY,
-            liquid_glass: false,
+            liquid_glass: true,
             control_center_blur: true,
             dock_style: DockStyle::Modern,
-            classic_reflections: true,
+            classic_reflections: false,
             launch_bounce: true,
             live_previews: true,
             reserve_space: false,
@@ -1363,6 +1363,13 @@ impl Settings {
         // v7: follow Windows animation preference; preserve existing custom bindings.
         if self.version < 7 {
             self.follow_windows_motion = true;
+        }
+        // v9: dark frosted glass is the standard Modern background. It can be
+        // switched off again; the Classic and Retro styles are left alone.
+        if self.version < 9 && self.dock_style == DockStyle::Modern {
+            self.liquid_glass = true;
+            // Mirrored icon slivers belong to the older glossy look.
+            self.classic_reflections = false;
         }
         if self.intelligent_hide {
             self.avoid_window_overlap = false;
@@ -2020,6 +2027,19 @@ path='C:\Example.exe'
         assert!(migrated.compact_rendering);
         assert!(migrated.windows_key_enabled());
         assert!(migrated.edge_suppression_enabled());
+    }
+
+    #[test]
+    fn frosted_glass_is_enabled_once_for_the_modern_style() {
+        let load = |text: &str| toml::from_str::<Settings>(text).unwrap().validate();
+        assert!(load("version = 8\nliquid_glass = false").effective_glass());
+        let retro = load("version = 8\ndock_style = \"Retro\"\nliquid_glass = false");
+        assert!(!retro.liquid_glass && !retro.effective_glass());
+        assert!(!load("version = 8\nclassic_reflections = true").classic_reflections);
+        assert!(load("version = 9\nclassic_reflections = true").classic_reflections);
+        // Turning it off afterwards is remembered.
+        assert!(!load("version = 9\nliquid_glass = false").effective_glass());
+        assert!(Settings::default().effective_glass());
     }
 
     #[test]

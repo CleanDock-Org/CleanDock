@@ -168,14 +168,29 @@ pub fn pixel_rect(
     width: i32,
     height: i32,
 ) -> (i32, i32, i32, i32) {
+    let (l, t, r, b) = pixel_rect_unclipped(rect, origin, ppp);
+    (
+        l.clamp(0, width),
+        t.clamp(0, height),
+        r.clamp(0, width),
+        b.clamp(0, height),
+    )
+}
+
+/// Like `pixel_rect`, for a shape that may reach past its window.
+pub fn pixel_rect_unclipped(
+    rect: Rect,
+    origin: eframe::egui::Pos2,
+    ppp: f32,
+) -> (i32, i32, i32, i32) {
     let q = 2.;
     let lo = |v: f32| ((v * ppp / q).floor() * q) as i32;
     let hi = |v: f32| ((v * ppp / q).ceil() * q) as i32;
     (
-        lo(rect.left() - origin.x).clamp(0, width),
-        lo(rect.top() - origin.y).clamp(0, height),
-        hi(rect.right() - origin.x).clamp(0, width),
-        hi(rect.bottom() - origin.y).clamp(0, height),
+        lo(rect.left() - origin.x),
+        lo(rect.top() - origin.y),
+        hi(rect.right() - origin.x),
+        hi(rect.bottom() - origin.y),
     )
 }
 
@@ -234,6 +249,17 @@ pub fn dock_hit_region(
 #[cfg(test)]
 mod position_tests {
     use super::*;
+    #[test]
+    fn sliding_shape_keeps_its_size_when_the_window_clips_it() {
+        // A dock 30 points above the top of its window.
+        let dock = Rect::from_min_size(pos2(100.0, -30.0), vec2(600.0, 60.0));
+        let full = pixel_rect_unclipped(dock, pos2(0.0, 0.0), 1.0);
+        assert_eq!(full, (100, -30, 700, 30));
+        assert_eq!(
+            pixel_rect(dock, pos2(0.0, 0.0), 1.0, 800, 400),
+            (100, 0, 700, 30)
+        );
+    }
     #[test]
     fn dock_roundness_changes_only_the_region_corner_diameter() {
         let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(400.0, 60.0));

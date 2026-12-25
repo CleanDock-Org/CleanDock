@@ -20,6 +20,7 @@
 //! Needs Rust 1.82+ (`Option::is_none_or`) and these `windows` features:
 //! `Foundation`, `Foundation_Collections`, `Media_Control`, `Graphics_Imaging`,
 //! `Storage_Streams`, `Win32_System_Com`.
+use crate::media_kind::{self, Kind};
 use std::{
     collections::HashMap,
     path::Path,
@@ -42,6 +43,7 @@ use windows::{
         GlobalSystemMediaTransportControlsSessionMediaProperties as Properties,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     },
+    Media::MediaPlaybackType,
     Storage::Streams::IRandomAccessStream,
     Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
 };
@@ -58,6 +60,9 @@ const OP_TIMEOUT: Duration = Duration::from_secs(2);
 /// Retry if the player exposes artwork after its metadata arrives.
 const ART_RETRY: Duration = Duration::from_secs(5);
 const MAX_CACHED_IDENTITIES: usize = 32;
+/// A tab is renamed slightly after its media changes, so look again a few times.
+const TAB_RETRY: Duration = Duration::from_secs(2);
+const TAB_TRIES: u8 = 3;
 
 // ───────────────────────────── public types ─────────────────────────────
 
@@ -78,6 +83,9 @@ pub struct NowPlaying {
     pub can_previous: bool,
     pub can_play_pause: bool,
     pub can_next: bool,
+    pub kind: Kind,
+    /// Name of the streaming site, when a browser is playing and it is known.
+    pub site: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,6 +288,11 @@ pub(crate) fn fit_artist_source(
 }
 
 impl NowPlaying {
+    /// Browser whose own picture-in-picture can show this. Music has none.
+    pub fn pip_browser(&self) -> Option<&'static str> {
+        media_kind::browser_exe(&self.source_id).filter(|_| self.kind != Kind::Music)
+    }
+
     /// Match the session's exact player identity, never arbitrary substrings.
     pub fn matches_executable(&self, exe: &Path) -> bool {
         let Some(name) = exe.file_name().and_then(|s| s.to_str()) else {
@@ -561,7 +574,16 @@ fn subscribe_session(s: &Session, tx: &Sender<Msg>) -> Result<Vec<Unsub>> {
 
 // ───────────────────────────── worker ─────────────────────────────
 
+/// Browser tab of the current track, looked up once per track.
+struct TabCache {
+    key: (String, String),
+    tab: Option<String>,
+    at: Instant,
+    tries: u8,
+}
+
 struct Worker {
+    tab: Option<TabCache>,
     manager: Manager,
     tx: Sender<Msg>,
     subs: HashMap<String, Vec<Unsub>>,
@@ -613,6 +635,25 @@ impl Worker {
         self.artwork.as_ref().and_then(|cache| cache.image.clone())
     }
 
+    fn tab(&mut self, exe: &str, source: &str, title: &str) -> Option<String> {
+        let same = |c: &TabCache| c.key.0 == source && c.key.1 == title;
+        let tries = match self.tab.as_ref().filter(|c| same(c)) {
+            Some(c) if c.tab.is_some() || c.tries >= TAB_TRIES || c.at.elapsed() < TAB_RETRY => {
+                return c.tab.clone();
+            }
+            Some(c) => c.tries,
+            None => 0,
+        };
+        let tab = super::browser_media::tab_title(exe, title);
+        self.tab = Some(TabCache {
+            key: (source.to_owned(), title.to_owned()),
+            tab: tab.clone(),
+            at: Instant::now(),
+            tries: tries + 1,
+        });
+        tab
+    }
+
     fn snapshot(&mut self, session: &Session) -> Option<NowPlaying> {
         let properties = wait(session.TryGetMediaPropertiesAsync(), OP_TIMEOUT)?;
         let title = properties.Title().ok()?.to_string_lossy();
@@ -631,7 +672,12 @@ impl Worker {
         let source = self.identity(&source_id(session));
         let album = text(properties.AlbumTitle()).unwrap_or_default();
         let artwork = self.artwork(
-            (source.id.clone(), title.clone(), artist.clone(), album),
+            (
+                source.id.clone(),
+                title.clone(),
+                artist.clone(),
+                album.clone(),
+            ),
             &properties,
         );
         let playback = session.GetPlaybackInfo().ok();
@@ -652,7 +698,22 @@ impl Worker {
                     c.IsPlayEnabled().unwrap_or(true)
                 }
         });
+        let browser = media_kind::browser_exe(&source.id);
+        let tab = browser.and_then(|exe| self.tab(exe, &source.id, &title));
+        let (kind, site) = media_kind::classify(&media_kind::Clues {
+            browser: browser.is_some(),
+            windows_video: properties
+                .PlaybackType()
+                .and_then(|t| t.Value())
+                .is_ok_and(|t| t == MediaPlaybackType::Video),
+            title: &title,
+            artist: &artist,
+            album: &album,
+            tab: tab.as_deref(),
+        });
         Some(NowPlaying {
+            kind,
+            site: site.map(|s| s.name),
             title,
             artist,
             playing,
@@ -818,6 +879,7 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>, mut out: Outbox) {
         subs: HashMap::new(),
         identities: HashMap::new(),
         artwork: None,
+        tab: None,
     };
     let mut commands = Vec::new();
     let mut first = true;

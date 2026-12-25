@@ -7,8 +7,11 @@ mod bus;
 mod controls;
 mod dock_features;
 mod geometry;
+mod icon_art;
+mod media_kind;
 mod performance;
 mod platform;
+mod preview_canvas;
 #[path = "platform/system/protected_storage.rs"]
 mod protected_storage;
 mod search_ranking;
@@ -17,6 +20,7 @@ mod settings;
 mod settings_catalog;
 mod settings_writer;
 mod shortcuts;
+mod site_icons;
 mod startup_health;
 mod taskbar_visibility_state;
 mod types;
@@ -352,6 +356,7 @@ fn main() -> anyhow::Result<()> {
     let radio_tx = platform::radios::spawn(tx.clone());
     let brightness_tx = platform::brightness::spawn(tx.clone());
     let icon_tx = platform::icons::spawn(tx.clone());
+    let site_icon_tx = site_icons::spawn(tx.clone());
     let wifi_tx = platform::wifi::spawn(tx.clone());
     let bluetooth_tx = platform::bluetooth::spawn(tx.clone());
     let launcher_tx = platform::launcher::spawn(tx.clone());
@@ -392,6 +397,7 @@ fn main() -> anyhow::Result<()> {
                 safe_mode,
                 manual_launch,
                 icon_tx,
+                site_icon_tx,
                 audio_tx,
                 radio_tx,
                 brightness_tx,

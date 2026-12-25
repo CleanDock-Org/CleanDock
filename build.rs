@@ -10,6 +10,8 @@ const EMBEDDED_ARTWORK: &[&str] = &[
     "DesktopUI-startmenu.ico",
     "DesktopUI-White.ico",
     "DesktopUI-SettingsIcon-Dark.ico",
+    "RecycleBin-Empty.ico",
+    "RecycleBin-Full.ico",
     "SettingsGeneral-Light.ico",
     "SettingsGeneral-Dark.ico",
     "SettingsSoftware-Icon.ico",

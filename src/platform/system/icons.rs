@@ -1,5 +1,6 @@
-//! Icon extraction through IShellItemImageFactory (the same path Explorer uses): 128px, alpha, no GDI hacks.
-use crate::{bus::Event, platform::wide};
+//! Icon extraction through IShellItemImageFactory (the same path Explorer uses): the app's own 256px artwork,
+//! alpha, no GDI hacks. Sizing and resampling live in `icon_art`.
+use crate::{bus::Event, icon_art, platform::wide};
 use std::{
     collections::VecDeque,
     ffi::c_void,
@@ -21,10 +22,34 @@ use windows::{
 
 // Only local executable/artwork icons are persisted. Shell namespace items,
 // shortcuts and folders may change independently of their source file.
-const CACHE_BYTES: usize = 128 * 128 * 4;
+const MAX_EDGE: usize = icon_art::MASTER as usize;
+const CACHE_BYTES: usize = MAX_EDGE * MAX_EDGE * 4;
 const CACHE_HEADER: usize = 32 + 2 + 2 + 32;
 const CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-const CACHE_LIMIT: usize = 240;
+// Entries are up to four times larger than the old 128px ones.
+const CACHE_LIMIT: usize = 160;
+/// Physical pixel width of a resting dock icon, published by the UI.
+static REST_PX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(48);
+/// Returns true when icons need to be requested again at the new size.
+pub(crate) fn set_rest_px(px: u32) -> bool {
+    let old = REST_PX.swap(px, std::sync::atomic::Ordering::AcqRel);
+    icon_art::texture_edge(old) != icon_art::texture_edge(px)
+}
+/// Edge used for icon textures at the current dock size.
+pub(crate) fn texture_edge() -> u32 {
+    icon_art::texture_edge(REST_PX.load(std::sync::atomic::Ordering::Acquire))
+}
+/// Resample cached artwork for the current dock size. Runs on the icon worker.
+fn deliver(size: [usize; 2], rgba: &[u8]) -> ([usize; 2], Arc<Vec<u8>>) {
+    let edge = texture_edge();
+    match image::RgbaImage::from_raw(size[0] as u32, size[1] as u32, rgba.to_vec()) {
+        Some(image) => (
+            [edge as usize; 2],
+            Arc::new(icon_art::fit(&image, edge).into_raw()),
+        ),
+        None => (size, Arc::new(rgba.to_vec())),
+    }
+}
 static CLEAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static DISK_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) fn request_clear() {
@@ -53,7 +78,7 @@ fn fingerprint(path: &Path) -> Option<[u8; 32]> {
         return None;
     }
     let mut hash = Sha256::new();
-    hash.update(b"DesktopUI icon cache v1 / 128px");
+    hash.update(b"DesktopUI icon cache v2 / 256px trimmed");
     hash.update(crate::types::key_of(path).as_bytes());
     hash.update(meta.file_size().to_le_bytes());
     hash.update(meta.last_write_time().to_le_bytes());
@@ -69,7 +94,7 @@ fn cache_name(key: &str) -> String {
 fn encode_icon(stamp: &[u8; 32], size: [usize; 2], rgba: &[u8]) -> Option<Vec<u8>> {
     use sha2::{Digest, Sha256};
     let [w, h] = size;
-    if !(1..=128).contains(&w) || !(1..=128).contains(&h) || rgba.len() != w * h * 4 {
+    if !(1..=MAX_EDGE).contains(&w) || !(1..=MAX_EDGE).contains(&h) || rgba.len() != w * h * 4 {
         return None;
     }
     let mut data = Vec::with_capacity(CACHE_HEADER + rgba.len());
@@ -89,8 +114,8 @@ fn decode_icon(stamp: &[u8; 32], data: &[u8]) -> Option<(usize, usize, Vec<u8>)>
     let w = u16::from_le_bytes(data[32..34].try_into().ok()?) as usize;
     let h = u16::from_le_bytes(data[34..36].try_into().ok()?) as usize;
     let rgba = &data[CACHE_HEADER..];
-    if !(1..=128).contains(&w)
-        || !(1..=128).contains(&h)
+    if !(1..=MAX_EDGE).contains(&w)
+        || !(1..=MAX_EDGE).contains(&h)
         || rgba.len() != w * h * 4
         || Sha256::digest(rgba)[..] != data[36..68]
     {
@@ -165,7 +190,14 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<PathBuf> {
     let (tx, rx) = mpsc::sync_channel::<PathBuf>(128);
     std::thread::spawn(move || {
         let mut worker = super::shell_worker::Worker::default();
-        let mut disk = dirs::cache_dir().map(|dir| dir.join("DesktopUI").join("icons-v1"));
+        // Earlier versions cached 128px icons separately; drop those files.
+        if let Some(old) = dirs::cache_dir()
+            .map(|dir| dir.join("DesktopUI").join("icons-v1"))
+            .filter(|dir| dir.is_dir())
+        {
+            let _ = maintain_cache(&old, true);
+        }
+        let mut disk = dirs::cache_dir().map(|dir| dir.join("DesktopUI").join("icons-v2"));
         if disk.as_ref().is_some_and(|dir| clean_cache(dir).is_err()) {
             tracing::warn!("Persistent icon cache unavailable; using memory cache");
             disk = None;
@@ -180,7 +212,7 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<PathBuf> {
                 if CLEAR.swap(false, std::sync::atomic::Ordering::AcqRel) {
                     cache.clear();
                     if let Some(dir) =
-                        dirs::cache_dir().map(|dir| dir.join("DesktopUI").join("icons-v1"))
+                        dirs::cache_dir().map(|dir| dir.join("DesktopUI").join("icons-v2"))
                     {
                         if let Err(error) = maintain_cache(&dir, true) {
                             tracing::warn!("Icon cache cleanup incomplete: {:?}", error.kind());
@@ -217,16 +249,17 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<PathBuf> {
             }
             let key = crate::types::key_of(&p);
             let stamp = fingerprint(&p);
+            // The bin's artwork follows its contents, not a file on disk.
+            let live = key.contains("recyclebin");
             cache.retain(|(k, st, at, _, _)| {
-                at.elapsed() < Duration::from_secs(300) && (k != &key || st == &stamp)
+                !(live && k == &key)
+                    && at.elapsed() < Duration::from_secs(300)
+                    && (k != &key || st == &stamp)
             });
             if let Some(index) = cache.iter().position(|(k, _, _, _, _)| k == &key) {
                 if let Some(entry) = cache.remove(index) {
-                    let _ = bus.send(Event::Icon {
-                        key,
-                        size: entry.3,
-                        rgba: entry.4.clone(),
-                    });
+                    let (size, rgba) = deliver(entry.3, &entry.4);
+                    let _ = bus.send(Event::Icon { key, size, rgba });
                     cache.push_back(entry);
                     continue;
                 }
@@ -242,8 +275,8 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<PathBuf> {
                     Duration::from_secs(4),
                 ) {
                     Some(super::shell_worker::Reply::Icon(icon)) => icon.filter(|(w, h, rgba)| {
-                        (1..=128).contains(w)
-                            && (1..=128).contains(h)
+                        (1..=MAX_EDGE).contains(w)
+                            && (1..=MAX_EDGE).contains(h)
                             && rgba.len() == (*w) * (*h) * 4
                     }),
                     _ => None,
@@ -263,10 +296,11 @@ pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<PathBuf> {
                 }
                 // Deliver first; durable cache writes must not delay the
                 // first paint of the icon that has just been extracted.
+                let (size, pixels) = deliver([w, h], &rgba);
                 let _ = bus.send(Event::Icon {
                     key: key.clone(),
-                    size: [w, h],
-                    rgba: rgba.clone(),
+                    size,
+                    rgba: pixels,
                 });
                 // Do not cache an extraction if the source changed during it.
                 if !hit
@@ -332,7 +366,7 @@ mod cache_tests {
         assert!(decode_icon(&stamp, &data[..30]).is_none());
         data[CACHE_HEADER] = 0;
         assert!(decode_icon(&stamp, &data).is_none());
-        assert!(encode_icon(&stamp, [129, 1], &[0; 516]).is_none());
+        assert!(encode_icon(&stamp, [MAX_EDGE + 1, 1], &vec![0; (MAX_EDGE + 1) * 4]).is_none());
     }
 }
 
@@ -379,6 +413,99 @@ pub(super) fn media_source_name(id: &str) -> Option<String> {
     }
 }
 
+/// The Windows logo from this PC's own branding resources. Nothing is copied
+/// into DesktopUI; the caller keeps a fallback for editions without it.
+pub(crate) fn windows_logo() -> Option<image::RgbaImage> {
+    use windows::{
+        core::w,
+        Win32::{
+            Foundation::{FreeLibrary, HMODULE},
+            System::LibraryLoader::*,
+        },
+    };
+    let root = PathBuf::from(std::env::var_os("SystemRoot")?);
+    let file = wide(root.join(r"Branding\Basebrd\basebrd.dll"));
+    // Loaded as data: no code from the library runs. Freed on every return.
+    struct Data(HMODULE);
+    impl Drop for Data {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = FreeLibrary(self.0);
+            }
+        }
+    }
+    let read = |module: &Data, id: usize| unsafe {
+        let resource = FindResourceW(module.0, PCWSTR(id as *const u16), w!("IMAGE"));
+        if resource.is_invalid() {
+            return None;
+        }
+        let size = SizeofResource(module.0, resource) as usize;
+        let data = LockResource(LoadResource(module.0, resource).ok()?);
+        if data.is_null() || !(1..=4 * 1024 * 1024).contains(&size) {
+            return None;
+        }
+        // SAFETY: Windows guarantees `size` readable bytes while loaded.
+        let bytes = std::slice::from_raw_parts(data.cast::<u8>(), size);
+        image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            .ok()
+            .map(|image| image.into_rgba8())
+    };
+    let module = unsafe {
+        Data(
+            LoadLibraryExW(
+                PCWSTR(file.as_ptr()),
+                None,
+                LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+            )
+            .ok()?,
+        )
+    };
+    // "Logo Windows 11" banners, largest scale first.
+    [2123, 1123, 123]
+        .into_iter()
+        .find_map(|id| logo_from_banner(read(&module, id)?))
+}
+
+/// Cut the square symbol off a "symbol + product name" banner.
+fn logo_from_banner(mut banner: image::RgbaImage) -> Option<image::RgbaImage> {
+    icon_art::premultiply(&mut banner);
+    let banner = icon_art::trim(banner);
+    let (w, h) = banner.dimensions();
+    let gap = (h / 12).max(2);
+    if h < 16 || w < h * 2 {
+        return None;
+    }
+    // The symbol is as tall as the banner; empty columns must follow it.
+    let clear = |x: u32| (0..h).all(|y| banner.get_pixel(x, y)[3] < 20);
+    if clear(0) {
+        return None; // Trimmed artwork starts with a visible column.
+    }
+    let end = (h * 9 / 10..h * 11 / 10).find(|&x| (x..x + gap).all(clear))?;
+    Some(icon_art::trim(
+        image::imageops::crop_imm(&banner, 0, 0, end, h).to_image(),
+    ))
+}
+
+#[cfg(test)]
+mod logo_tests {
+    use super::*;
+    #[test]
+    fn symbol_is_separated_from_the_product_name() {
+        let solid = image::Rgba([0, 120, 212, 255]);
+        let banner = image::RgbaImage::from_fn(200, 40, |x, _| {
+            if x < 40 || (55..190).contains(&x) {
+                solid
+            } else {
+                image::Rgba([0; 4])
+            }
+        });
+        assert_eq!(logo_from_banner(banner).unwrap().dimensions(), (40, 40));
+        // Artwork without a clear gap is rejected rather than cut in half.
+        assert!(logo_from_banner(image::RgbaImage::from_pixel(200, 40, solid)).is_none());
+        assert!(logo_from_banner(image::RgbaImage::new(200, 40)).is_none());
+    }
+}
+
 pub(super) fn load(path: &Path, px: i32) -> Option<(usize, usize, Vec<u8>)> {
     // Custom artwork is decoded from a bounded local file, never through
     // an executable or a shell verb. Invalid artwork leaves the app fallback.
@@ -410,16 +537,11 @@ pub(super) fn load(path: &Path, px: i32) -> Option<(usize, usize, Vec<u8>)> {
             limits.max_image_height = Some(4096);
             limits.max_alloc = Some(64 * 1024 * 1024);
             reader.limits(limits);
-            let rgba = reader
-                .decode()
-                .ok()?
-                .thumbnail(px as u32, px as u32)
-                .into_rgba8();
-            return Some((
-                rgba.width() as usize,
-                rgba.height() as usize,
-                rgba.into_raw(),
-            ));
+            let mut rgba = reader.decode().ok()?.into_rgba8();
+            // Files hold straight alpha; the shell path and the renderer use
+            // premultiplied colour.
+            icon_art::premultiply(&mut rgba);
+            return Some(prepare(rgba, px as u32));
         }
     }
     unsafe {
@@ -497,16 +619,26 @@ unsafe fn load_image(item: &IShellItemImageFactory, px: i32) -> Option<(usize, u
             p[3] = 255;
         }
     }
-    if bw > px || bh > px {
-        let image = image::RgbaImage::from_raw(bw as u32, bh as u32, buf)?;
-        let reduced = image::DynamicImage::ImageRgba8(image)
-            .thumbnail(px as u32, px as u32)
-            .into_rgba8();
-        return Some((
-            reduced.width() as usize,
-            reduced.height() as usize,
-            reduced.into_raw(),
-        ));
+    let image = image::RgbaImage::from_raw(bw as u32, bh as u32, buf)?;
+    Some(prepare(image, px as u32))
+}
+
+/// Trim to the visible artwork and bound it to the cache size.
+fn prepare(image: image::RgbaImage, max: u32) -> (usize, usize, Vec<u8>) {
+    let mut image = icon_art::trim(icon_art::unframe(image));
+    let edge = image.width().max(image.height());
+    if edge > max {
+        let size = |n: u32| (n * max / edge).max(1);
+        image = image::imageops::resize(
+            &image,
+            size(image.width()),
+            size(image.height()),
+            image::imageops::FilterType::Lanczos3,
+        );
     }
-    Some((bw as usize, bh as usize, buf))
+    (
+        image.width() as usize,
+        image.height() as usize,
+        image.into_raw(),
+    )
 }

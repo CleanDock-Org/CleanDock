@@ -194,7 +194,9 @@ pub(crate) fn serve(pid: u32) -> anyhow::Result<()> {
     while let Ok(frame) = read_frame(&mut input, MAX_REQUEST) {
         let request: Request = serde_json::from_slice(&frame)?;
         let result = match request {
-            Request::Icon(path) => Reply::Icon(super::icons::load(&path, 128)),
+            Request::Icon(path) => {
+                Reply::Icon(super::icons::load(&path, crate::icon_art::MASTER as i32))
+            }
             Request::Catalogue => {
                 let (entries, limited) = super::launcher::read_catalogue();
                 Reply::Catalogue(entries, limited)
