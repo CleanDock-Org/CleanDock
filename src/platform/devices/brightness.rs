@@ -295,8 +295,8 @@ fn coalesce(
     }
 }
 
-pub fn spawn(bus: Sender<Event>) -> mpsc::Sender<BrightnessCmd> {
-    let (tx, rx) = mpsc::channel();
+pub fn spawn(bus: Sender<Event>) -> mpsc::SyncSender<BrightnessCmd> {
+    let (tx, rx) = mpsc::sync_channel(16);
     thread::spawn(move || {
         let mut deferred = None;
         while let Some(first) = deferred.take().or_else(|| rx.recv().ok()) {

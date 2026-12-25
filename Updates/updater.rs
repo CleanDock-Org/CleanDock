@@ -16,11 +16,11 @@ use std::{
 
 const MAX_SETUP: u64 = 150 * 1024 * 1024;
 const MAX_METADATA: u64 = 1024 * 1024;
-const STAGE_OWNER: &str = "cleandock-owner-v1.txt";
+const STAGE_OWNER: &str = "DesktopUI-owner-v1.txt";
 
 fn stage_owner_bytes(dir: &Path) -> Vec<u8> {
     format!(
-        "CleanDock installer stage v1\n{}",
+        "DesktopUI installer stage v1\n{}",
         dir.file_name().unwrap_or_default().to_string_lossy()
     )
     .into_bytes()
@@ -43,7 +43,7 @@ fn allowed_host(url: &reqwest::Url) -> bool {
 }
 fn client() -> Result<reqwest::blocking::Client> {
     Ok(reqwest::blocking::Client::builder()
-        .user_agent(concat!("CleanDock/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("DesktopUI/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(240))
         .https_only(true)
@@ -96,7 +96,7 @@ fn parse_release(rel: &serde_json::Value) -> Result<Release> {
 }
 fn parse_release_for_channel(rel: &serde_json::Value, beta: bool) -> Result<Release> {
     let (tag, version, _) = release_version_for_channel(rel, beta)?;
-    let setup_name = format!("CleanDock-Setup-{version}.exe");
+    let setup_name = format!("DesktopUI-Setup-{version}.exe");
     let assets = rel["assets"].as_array().context("Release missing assets")?;
     let mut installers = assets
         .iter()
@@ -137,38 +137,165 @@ fn parse_release_for_channel(rel: &serde_json::Value, beta: bool) -> Result<Rele
     })
 }
 
-/// Last `releases/latest` response and its ETag. A `304 Not Modified` reply to
-/// a conditional request does not count against GitHub's unauthenticated rate
-/// limit, which the two-minute update timer would otherwise exhaust.
-static LATEST_CACHE: Mutex<Option<(String, serde_json::Value)>> = Mutex::new(None);
-
-fn latest_metadata() -> Result<serde_json::Value> {
-    ensure!(valid_repo(REPO), "GitHub repository not configured");
-    let cached = LATEST_CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let mut request = client()?.get(format!(
-        "https://api.github.com/repos/{REPO}/releases/latest"
-    ));
-    if let Some((etag, _)) = &cached {
+// Serialize metadata requests across UI entry points. Public release assets
+// do not consume the REST API quota. Older releases retain an API fallback.
+#[derive(Default)]
+struct MetadataCache {
+    value: Option<serde_json::Value>,
+    etag: Option<String>,
+    checked: Option<Instant>,
+}
+static LATEST_CACHE: Mutex<MetadataCache> = Mutex::new(MetadataCache {
+    value: None,
+    etag: None,
+    checked: None,
+});
+static LIST_CACHE: Mutex<MetadataCache> = Mutex::new(MetadataCache {
+    value: None,
+    etag: None,
+    checked: None,
+});
+static API_GATE: Mutex<u64> = Mutex::new(0);
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+fn cooldown_path() -> Option<PathBuf> {
+    Some(
+        dirs::config_dir()?
+            .join("CleanDock")
+            .join("github-update-cooldown.json"),
+    )
+}
+fn api_metadata(cache: &mut MetadataCache, endpoint: &str) -> Result<serde_json::Value> {
+    let mut gate = API_GATE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = unix_now();
+    if let Some(path) = cooldown_path() {
+        if let Ok(bytes) = storage::read(&path, 4096) {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                if value["repo"].as_str() == Some(REPO) {
+                    *gate = (*gate).max(
+                        value["until"]
+                            .as_u64()
+                            .unwrap_or(0)
+                            .min(now.saturating_add(86400)),
+                    );
+                }
+            }
+        }
+    }
+    ensure!(
+        now >= *gate,
+        "GitHub update checks temporarily limited; retry in {} minutes",
+        gate.saturating_sub(now).div_ceil(60)
+    );
+    let mut request = client()?.get(format!("https://api.github.com/repos/{REPO}/{endpoint}"));
+    if let Some(etag) = &cache.etag {
         request = request.header(reqwest::header::IF_NONE_MATCH, etag);
     }
     let response = request.send()?;
-    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
-        if let Some((_, value)) = cached {
-            return Ok(value);
+    if matches!(response.status().as_u16(), 403 | 429) {
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+        };
+        let reset = header("x-ratelimit-reset").unwrap_or(now + 3600);
+        let retry = header("retry-after").unwrap_or(60);
+        *gate = reset
+            .max(now.saturating_add(retry))
+            .min(now.saturating_add(86400));
+        if let Some(path) = cooldown_path() {
+            if let Ok(bytes) =
+                serde_json::to_vec(&serde_json::json!({"repo": REPO, "until": *gate}))
+            {
+                let _ = storage::write_atomic(&path, &bytes);
+            }
         }
+        bail!(
+            "GitHub update checks temporarily limited; retry in {} minutes",
+            gate.saturating_sub(now).div_ceil(60)
+        );
+    }
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+        return cache
+            .value
+            .clone()
+            .context("Missing cached release metadata");
     }
     let response = response.error_for_status()?;
-    let etag = response
+    cache.etag = response
         .headers()
         .get(reqwest::header::ETAG)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
-    let value: serde_json::Value = serde_json::from_slice(&read_limited(response)?)?;
-    *LATEST_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = etag.map(|e| (e, value.clone()));
-    Ok(value)
+    Ok(serde_json::from_slice(&read_limited(response)?)?)
+}
+fn latest_metadata() -> Result<serde_json::Value> {
+    ensure!(valid_repo(REPO), "GitHub repository not configured");
+    let mut cache = LATEST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache
+        .checked
+        .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
+    {
+        return cache
+            .value
+            .clone()
+            .context("Update check cooling down; retry shortly");
+    }
+    cache.checked = Some(Instant::now());
+    let manifest = (|| -> Result<serde_json::Value> {
+        // Revalidate the moving latest-release URL instead of reusing a
+        // cached redirect to a previous release's immutable asset.
+        let url = format!(
+            "https://github.com/{REPO}/releases/latest/download/updates.json?check={}",
+            unix_now()
+        );
+        let response = client()?
+            .get(url)
+            .header(reqwest::header::CACHE_CONTROL, "no-cache")
+            .send()?
+            .error_for_status()?;
+        let value = serde_json::from_slice(&read_limited(response)?)?;
+        parse_release(&value)?;
+        Ok(value)
+    })();
+    let result = match manifest {
+        Ok(value) => {
+            cache.etag = None;
+            Ok(value)
+        }
+        Err(_) => api_metadata(&mut cache, "releases/latest"),
+    };
+    cache.value = result.as_ref().ok().cloned();
+    if result.is_err() {
+        cache.etag = None;
+    }
+    result
+}
+fn release_list() -> Result<serde_json::Value> {
+    ensure!(valid_repo(REPO), "GitHub repository not configured");
+    let mut cache = LIST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache
+        .checked
+        .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
+    {
+        return cache
+            .value
+            .clone()
+            .context("Update check cooling down; retry shortly");
+    }
+    cache.checked = Some(Instant::now());
+    let result = api_metadata(&mut cache, "releases?per_page=20");
+    cache.value = result.as_ref().ok().cloned();
+    if result.is_err() {
+        cache.etag = None;
+    }
+    result
 }
 
 /// The compiled repository is supplied by release CI or the local build script.
@@ -208,6 +335,37 @@ pub fn check() -> Status {
     }
 }
 
+/// Find the closest earlier public stable release with expected assets.
+#[allow(dead_code)]
+pub fn previous_stable() -> Status {
+    let result = (|| -> Result<Release> {
+        ensure!(valid_repo(REPO), "GitHub repository not configured");
+        let installed = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
+        let json = release_list()?;
+        let rows = json.as_array().context("Invalid release list")?;
+        let mut previous = Vec::new();
+        for row in rows.iter().take(20) {
+            if let Ok((_, _, version)) = release_version(row) {
+                if version < installed {
+                    if let Ok(release) = parse_release(row) {
+                        previous.push((version, release));
+                    }
+                }
+            }
+        }
+        previous.sort_by(|a, b| b.0.cmp(&a.0));
+        previous
+            .into_iter()
+            .next()
+            .map(|(_, release)| release)
+            .context("No earlier stable release with matching installer assets was found")
+    })();
+    match result {
+        Ok(release) => Status::Available(release),
+        Err(error) => Status::Failed(format!("Rollback lookup failed: {error:#}")),
+    }
+}
+
 /// Opt-in preview channel. Stable releases remain eligible; never downgrade
 /// or execute a draft, invalid tag, or a release lacking verified assets.
 #[allow(dead_code)] // shared with the stable-only downloader binary
@@ -218,10 +376,7 @@ pub fn check_beta() -> Status {
     let result = (|| -> Result<Status> {
         ensure!(valid_repo(REPO), "GitHub repository not configured");
         let installed = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
-        let json: serde_json::Value = serde_json::from_slice(&get_small(
-            &client()?,
-            &format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
-        )?)?;
+        let json = release_list()?;
         let rows = json.as_array().context("Invalid release list")?;
         let mut candidates = Vec::new();
         for row in rows.iter().take(20) {
@@ -271,7 +426,7 @@ fn asset_url(release: &Release, name: &str) -> String {
 }
 fn temp_dir() -> Result<PathBuf> {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let path = std::env::temp_dir().join(format!("CleanDock-Setup-{}-{nonce}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("DesktopUI-Setup-{}-{nonce}", std::process::id()));
     let _parent_guard = storage::directory(&std::env::temp_dir(), false)?;
     fs::create_dir(&path)?;
     storage::write_new(&path.join(STAGE_OWNER), &stage_owner_bytes(&path))?;
@@ -281,7 +436,7 @@ fn temp_dir() -> Result<PathBuf> {
 // The updater owns only this exact private directory naming scheme. Never
 // recursively remove arbitrary temp folders or follow directory junctions.
 fn installer_dir_owner(name: &str) -> Option<u32> {
-    let (pid, nonce) = name.strip_prefix("CleanDock-Setup-")?.split_once('-')?;
+    let (pid, nonce) = name.strip_prefix("DesktopUI-Setup-")?.split_once('-')?;
     if pid.is_empty()
         || nonce.is_empty()
         || !pid.bytes().all(|b| b.is_ascii_digit())
@@ -304,7 +459,7 @@ fn installer_marker_pid(name: &str) -> Option<u32> {
 }
 
 fn verified_setup_name(name: &str) -> bool {
-    name.strip_prefix("CleanDock-Setup-")
+    name.strip_prefix("DesktopUI-Setup-")
         .and_then(|rest| rest.strip_suffix(".exe"))
         .is_some_and(|version| semver::Version::parse(version).is_ok())
 }
@@ -518,7 +673,7 @@ fn download_to(
     // Exact tag/name originate from validated semver and fixed asset names.
     ensure!(
         verified_setup_name(&release.setup_name)
-            && release.setup_name == format!("CleanDock-Setup-{}.exe", release.version),
+            && release.setup_name == format!("DesktopUI-Setup-{}.exe", release.version),
         "Invalid installer filename"
     );
     ensure!(!cancelled.load(Ordering::Acquire), "Download cancelled");
@@ -629,7 +784,7 @@ pub fn install(release: Release, cancelled: &AtomicBool, mut publish: impl FnMut
     })();
     publish(match result {
         Ok(()) => Status::Finished(
-            "Setup completed. Launch CleanDock from Start if it did not restart.".into(),
+            "Setup completed. Launch DesktopUI from Start if it did not restart.".into(),
         ),
         Err(e) => Status::Failed(format!("{e:#}")),
     });
@@ -640,27 +795,27 @@ mod tests {
     use super::*;
     #[test]
     fn cleanup_matches_only_owned_names() {
-        assert_eq!(installer_dir_owner("CleanDock-Setup-123-456789"), Some(123));
+        assert_eq!(installer_dir_owner("DesktopUI-Setup-123-456789"), Some(123));
         for bad in [
-            "CleanDock-Setup-0-123",
-            "CleanDock-Setup-other",
-            "CleanDock-Setup-2-3-extra",
-            "CleanDock-Setup-2-../x",
-            "CleanDock-setup-2-3",
+            "DesktopUI-Setup-0-123",
+            "DesktopUI-Setup-other",
+            "DesktopUI-Setup-2-3-extra",
+            "DesktopUI-Setup-2-../x",
+            "DesktopUI-setup-2-3",
         ] {
             assert_eq!(installer_dir_owner(bad), None);
         }
         assert_eq!(installer_marker_pid("installer-42.pid"), Some(42));
         assert_eq!(installer_marker_pid("installer-0.pid"), None);
         assert_eq!(installer_marker_pid("installer-42.exe"), None);
-        assert!(verified_setup_name("CleanDock-Setup-0.9.1-beta.2.exe"));
-        assert!(!verified_setup_name("CleanDock-Setup-unknown.exe"));
+        assert!(verified_setup_name("DesktopUI-Setup-0.9.1-beta.2.exe"));
+        assert!(!verified_setup_name("DesktopUI-Setup-unknown.exe"));
         assert!(!verified_setup_name("install-engine.exe"));
     }
 
     #[test]
     fn repo_validation() {
-        assert!(valid_repo("owner/CleanDock"));
+        assert!(valid_repo("owner/DesktopUI"));
         for bad in [
             "",
             "https://github.com/a/b",
@@ -689,7 +844,7 @@ mod tests {
     #[test]
     fn preview_requires_opt_in_and_matching_public_tag() {
         let beta = serde_json::json!({"tag_name":"v1.2.4-beta.1","draft":false,"prerelease":true,
-            "assets":[{"name":"CleanDock-Setup-1.2.4-beta.1.exe","size":100},{"name":"SHA256SUMS.txt"}]});
+            "assets":[{"name":"DesktopUI-Setup-1.2.4-beta.1.exe","size":100},{"name":"SHA256SUMS.txt"}]});
         assert!(parse_release(&beta).is_err());
         assert!(parse_release_for_channel(&beta, true).is_ok());
         let mut draft = beta.clone();
@@ -711,7 +866,7 @@ mod tests {
     #[test]
     fn release_requires_matching_installer_and_sums() {
         let mut r = serde_json::json!({"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":[
-            {"name":"CleanDock-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}
+            {"name":"DesktopUI-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}
         ]});
         assert_eq!(parse_release(&r).unwrap().version, "1.2.3");
         r["tag_name"] = "v1.2.4".into();
@@ -723,10 +878,10 @@ mod tests {
     #[test]
     fn rejects_ambiguous_release_assets() {
         let mut release = serde_json::json!({"tag_name":"v1.2.3","draft":false,"prerelease":false,"assets":[
-            {"name":"CleanDock-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}, {"name":"SHA256SUMS.txt"}
+            {"name":"DesktopUI-Setup-1.2.3.exe","size":100}, {"name":"SHA256SUMS.txt"}, {"name":"SHA256SUMS.txt"}
         ]});
         assert!(parse_release(&release).is_err());
-        release["assets"][2] = serde_json::json!({"name":"CleanDock-Setup-1.2.3.exe","size":100});
+        release["assets"][2] = serde_json::json!({"name":"DesktopUI-Setup-1.2.3.exe","size":100});
         assert!(parse_release(&release).is_err());
     }
     #[test]
