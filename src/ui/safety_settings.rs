@@ -1329,6 +1329,12 @@ const INDEX: &[Entry] = &[
     Entry {
         tab: SettingsTab::Appearance,
         route: "Dock Items",
+        label: "Import pinned apps from Windows taskbar",
+        anchor: "Import pinned apps from Windows taskbar",
+    },
+    Entry {
+        tab: SettingsTab::Appearance,
+        route: "Dock Items",
         label: "Temporary pins (until DesktopUI exits)",
         anchor: "Temporary pins (until DesktopUI exits)",
     },

@@ -357,6 +357,8 @@ pub struct DockApp {
     activity_foreground: isize,
     integration_pause: Option<Settings>,
     pin_repair_rx: Option<mpsc::Receiver<Vec<(PinnedApp, PinnedApp)>>>,
+    pin_import_rx: Option<mpsc::Receiver<anyhow::Result<platform::taskbar_pins::Found>>>,
+    pin_import_status: Option<String>,
     environment: platform::process_metrics::Environment,
     environment_at: Instant,
     presentation: bool,
@@ -817,6 +819,8 @@ impl DockApp {
             activity_foreground: 0,
             integration_pause: None,
             pin_repair_rx: None,
+            pin_import_rx: None,
+            pin_import_status: None,
             environment: platform::process_metrics::environment(),
             environment_at: Instant::now(),
             presentation: false,
@@ -1361,6 +1365,78 @@ impl DockApp {
             tracing::warn!("Picture-in-picture failed: {error}");
             self.notify("Picture-in-picture is not available for this video.".into());
         }
+    }
+
+    fn import_taskbar_pins(&mut self, ctx: &Context) {
+        if self.safe_mode || self.pin_import_rx.is_some() {
+            return;
+        }
+        if self.settings.lock_dock_layout {
+            self.report_pin_import(
+                "Dock layout is locked. Unlock it in General → Startup & Maintenance.".into(),
+            );
+            return;
+        }
+        if self.desktop_preview.is_some() {
+            self.report_pin_import("Keep or revert the layout preview first.".into());
+            return;
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (apps, ctx) = (self.launcher_apps.clone(), ctx.clone());
+        self.pin_import_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(platform::taskbar_pins::read(apps));
+            ctx.request_repaint();
+        });
+        self.report_pin_import("Looking for your pinned taskbar apps…".into());
+    }
+
+    fn finish_pin_import(&mut self) {
+        let Some(rx) = &self.pin_import_rx else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("the request stopped")),
+            Ok(result) => result,
+        };
+        self.pin_import_rx = None;
+        let mut found = match result {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!("Taskbar pin import failed: {error:#}");
+                self.report_pin_import("Your pinned taskbar apps could not be read.".into());
+                return;
+            }
+        };
+        // Either can change while the pins are being read.
+        if self.settings.lock_dock_layout || self.desktop_preview.is_some() {
+            self.report_pin_import("The dock layout changed. Import again when ready.".into());
+            return;
+        }
+        let (mut added, mut present) = (0, 0);
+        for pin in std::mem::take(&mut found.pins) {
+            let key = key_of(&pin.path);
+            if self.settings.pinned.iter().any(|p| key_of(&p.path) == key) {
+                present += 1;
+                continue;
+            }
+            self.temporary_pins.retain(|p| key_of(&p.path) != key);
+            self.settings.pinned.push(pin);
+            added += 1;
+        }
+        if added > 0 {
+            self.inspect_pins();
+            self.queue_preference_save();
+            self.rebuild();
+        }
+        self.report_pin_import(platform::taskbar_pins::summary(added, present, &found));
+    }
+
+    /// The welcome window has no notice area, so it shows the status itself.
+    fn report_pin_import(&mut self, message: String) {
+        self.pin_import_status = Some(message.clone());
+        self.notify(message);
     }
 
     fn trim_icon_cache(&mut self) {
@@ -5283,13 +5359,14 @@ impl DockApp {
         }
         let mut close = false;
         let mut open_settings = false;
+        let mut import_pins = false;
         let mut show_next_time = self.settings.show_welcome;
         let fill = self.window_fill(&self.welcome_glass);
         ctx.show_viewport_immediate(
             ViewportId::from_hash_of("desktopui-welcome"),
             ViewportBuilder::default()
                 .with_title("Welcome to DesktopUI")
-                .with_inner_size([560.0, 425.0])
+                .with_inner_size([560.0, 560.0])
                 .with_transparent(true)
                 .with_min_inner_size([480.0, 370.0])
                 .with_resizable(true)
@@ -5302,14 +5379,17 @@ impl DockApp {
                     return;
                 }
                 controls::set_surface_glass(child, fill);
-                let (done, settings) = controls::welcome_window(
+                let action = controls::welcome_window(
                     child,
                     &self.settings,
                     self.light,
                     &mut show_next_time,
+                    self.pin_import_rx.is_some(),
+                    self.pin_import_status.as_deref(),
                 );
-                close |= done || settings;
-                open_settings |= settings;
+                close |= action.done || action.open_settings;
+                open_settings |= action.open_settings;
+                import_pins |= action.import_pins;
             },
         );
         let allowed =
@@ -5326,6 +5406,9 @@ impl DockApp {
         }
         if close {
             self.welcome_open = false;
+        }
+        if import_pins {
+            self.control(Control::ImportTaskbarPins, ctx);
         }
         if open_settings {
             self.open_panel(true);
@@ -5894,6 +5977,7 @@ impl DockApp {
                     self.integration_pause = Some(previous);
                 }
             }
+            Control::ImportTaskbarPins => self.import_taskbar_pins(ctx),
             Control::RepairPinnedShortcuts => {
                 if self.safe_mode || self.pin_repair_rx.is_some() { return; }
                 let pins = self.settings.pinned.clone();
@@ -7825,6 +7909,7 @@ impl eframe::App for DockApp {
                 Err(error) => self.notify(format!("Failed · Settings not saved: {error}")),
             }
         }
+        self.finish_pin_import();
         if let Some(result) = self.pin_repair_rx.as_ref().map(|rx| rx.try_recv()) {
             match result {
                 Ok(repairs) => {
