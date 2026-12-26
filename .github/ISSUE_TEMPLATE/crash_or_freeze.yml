@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: DesktopUI website
-    url: https://cleandock-web.web.app
+    url: https://desktopui.1chenyip.dev
     about: Learn about DesktopUI and download official releases.
   - name: Existing issues
     url: https://github.com/DesktopUI-Team/DesktopUI/issues

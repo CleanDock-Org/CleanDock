@@ -53,7 +53,7 @@ Features that exist in the code or README (verify in source before relying on an
 - In-app updates from public GitHub releases, with verified downloads.
 - Custom installers (offline setup, downloader, web installer) built from this repo.
 
-Official website: <https://cleandock-web.web.app>. Repository: `DesktopUI-Team/DesktopUI`.
+Official website: <https://desktopui.1chenyip.dev>. Repository: `DesktopUI-Team/DesktopUI`.
 Current crate version: see `Cargo.toml` (do not hard-code a version in new text).
 
 ---
