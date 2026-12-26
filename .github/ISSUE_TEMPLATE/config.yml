@@ -6,6 +6,3 @@ contact_links:
   - name: Existing issues
     url: https://github.com/CleanDock-Team/CleanDock/issues
     about: Search for duplicate reports or existing discussions before opening an issue.
-  - name: Security guidance
-    url: https://github.com/CleanDock-Team/CleanDock/security
-    about: Review security policy and reporting options before public disclosure.
