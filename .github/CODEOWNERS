@@ -2,14 +2,14 @@
 # The last matching pattern wins.
 
 # Default owners for everything
-*                      @Aidenthebest6789 @1chenyip
+*                      @Aidenthebest6789 @1chenyip @meloburr
 
 # Release and CI automation
-/.github/workflows/    @Aidenthebest6789 @1chenyip
-/release.ps1           @Aidenthebest6789 @1chenyip
-/build.ps1             @Aidenthebest6789 @1chenyip
+/.github/workflows/    @Aidenthebest6789 @1chenyip @meloburr
+/release.ps1           @Aidenthebest6789 @1chenyip @meloburr
+/build.ps1             @Aidenthebest6789 @1chenyip @meloburr
 
 # Legal and license files
-/LICENSE               @Aidenthebest6789 @1chenyip
-/Privacy*Policy.md     @Aidenthebest6789 @1chenyip
-/Terms*of*Service.md   @Aidenthebest6789 @1chenyip
+/LICENSE               @Aidenthebest6789 @1chenyip @meloburr
+/Privacy*Policy.md     @Aidenthebest6789 @1chenyip @meloburr
+/Terms*of*Service.md   @Aidenthebest6789 @1chenyip @meloburr
