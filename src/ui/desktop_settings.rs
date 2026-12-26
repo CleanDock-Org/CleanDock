@@ -1134,6 +1134,14 @@ pub(super) fn appearance_tab(
                     "Copies regular local files up to 512 MB. Originals are retained and existing files are never overwritten.",None);
             });
             settings_card(ui, p, "Pinning and application behavior", |ui| {
+                if ui
+                    .button("Import pinned apps from Windows taskbar")
+                    .clicked()
+                {
+                    out.push(Command::ImportTaskbarPins);
+                }
+                msg(ui, p, "Adds your taskbar's pinned apps to the dock. Your taskbar and current dock apps stay as they are.");
+                ui.separator();
                 resettable_switch(
                     ui,
                     p,

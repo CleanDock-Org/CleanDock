@@ -235,6 +235,7 @@ pub enum Command {
     ClearLocalActivity,
     ToggleIntegrationPause,
     RepairPinnedShortcuts,
+    ImportTaskbarPins,
     ClearIconCache,
     ImportProfile,
     OpenStack(PathBuf),
@@ -3561,18 +3562,28 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
     });
 }
 
+/// What the user chose in the welcome window this frame.
+pub(crate) struct WelcomeAction {
+    pub done: bool,
+    pub open_settings: bool,
+    pub import_pins: bool,
+}
+
 pub(crate) fn welcome_window(
     ctx: &Context,
     settings: &Settings,
     light: bool,
     show_next: &mut bool,
-) -> (bool, bool) {
+    importing: bool,
+    import_status: Option<&str>,
+) -> WelcomeAction {
     let mut p = Palette::for_settings(light, !settings.classic_settings_ui);
     if !settings.high_contrast_settings {
         p = p.on_glass(ctx, light);
     }
     let mut done = false;
     let mut open_settings = false;
+    let mut import_pins = false;
     CentralPanel::default().frame(Frame::none().fill(p.panel).inner_margin(22.0)).show(ctx, |ui| {
         p.apply_settings(ui, light);
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -3587,6 +3598,11 @@ pub(crate) fn welcome_window(
             let mut step = ui.ctx().data_mut(|d| d.get_temp::<usize>(id).unwrap_or(0));
             ui.label(format!("Step {} of 3", step + 1));
             if step == 0 {
+            settings_card(ui, p, "Bring your pinned apps", |ui| {
+                msg(ui, p, "Copy the apps pinned to your Windows taskbar into the dock. Your taskbar stays as it is.");
+                if ui.add_enabled(!importing, Button::new("Import pinned apps")).clicked() { import_pins = true; }
+                if let Some(status) = import_status { msg(ui, p, status); }
+            });
             settings_card(ui, p, "Make your desktop yours", |ui| {
                 ui.label(RichText::new("Floating mode").strong().color(p.text));
                 msg(ui, p, "Keep the Windows taskbar alongside your dock.");
@@ -3616,7 +3632,11 @@ pub(crate) fn welcome_window(
             ui.ctx().data_mut(|d| d.insert_temp(id, step));
         });
     });
-    (done, open_settings)
+    WelcomeAction {
+        done,
+        open_settings,
+        import_pins,
+    }
 }
 
 pub(crate) fn open_whats_new_page(ctx: &Context) {
