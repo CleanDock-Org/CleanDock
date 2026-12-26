@@ -7,14 +7,14 @@
 A modern, macOS-inspired dock and desktop customization experience for Windows 11. DesktopUI brings your applications, window management, media, and everyday system controls together in one customizable interface.
 
 [![Download DesktopUI](https://img.shields.io/badge/Download-DesktopUI-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/DesktopUI-Team/DesktopUI/releases/latest/download/DesktopUI-Web-Installer.exe)
-[![Official website](https://img.shields.io/badge/Official-Website-2563EB?style=for-the-badge)](https://cleandock.1chenyip.dev/#)
+[![Official website](https://img.shields.io/badge/Official-Website-2563EB?style=for-the-badge)](https://desktopui.1chenyip.dev/#)
 
 [![Latest release](https://img.shields.io/github/v/release/DesktopUI-Team/DesktopUI?label=Latest%20release)](https://github.com/DesktopUI-Team/DesktopUI/releases/latest)
 [![Windows checks](https://github.com/DesktopUI-Team/DesktopUI/actions/workflows/check.yml/badge.svg)](https://github.com/DesktopUI-Team/DesktopUI/actions)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
 ![Rust](https://img.shields.io/badge/Built%20with-Rust-orange?logo=rust&logoColor=white)
 
-[Website](https://cleandock.1chenyip.dev/#) · [Releases](https://github.com/DesktopUI-Team/DesktopUI/releases) · [What's New](CHANGELOG.md) · [Report an Issue](https://github.com/DesktopUI-Team/DesktopUI/issues)
+[Website](https://desktopui.1chenyip.dev/#) · [Releases](https://github.com/DesktopUI-Team/DesktopUI/releases) · [What's New](CHANGELOG.md) · [Report an Issue](https://github.com/DesktopUI-Team/DesktopUI/issues)
 
 </div>
 
@@ -76,7 +76,7 @@ The web installer obtains the latest stable setup from the official GitHub relea
 4. Confirm **Install DesktopUI** when prompted.
 5. Launch DesktopUI from the Start menu if it does not open automatically.
 
-You can also download DesktopUI from the [official website](https://cleandock.1chenyip.dev/#).
+You can also download DesktopUI from the [official website](https://desktopui.1chenyip.dev/#).
 
 ### Alternative downloads
 
@@ -233,7 +233,7 @@ DesktopUI provides controls for choosing which desktop and system integrations t
 - Personal file search, when enabled, indexes supported file names and paths rather than file contents.
 - The Issues page opens GitHub; it does not submit feedback automatically through a Discord webhook.
 
-Read the [Privacy Policy](https://cleandock.1chenyip.dev/privacy) and [Terms of Service](https://cleandock.1chenyip.dev/terms) for more information.
+Read the [Privacy Policy](https://desktopui.1chenyip.dev/privacy) and [Terms of Service](https://desktopui.1chenyip.dev/terms) for more information.
 
 ### Control Center compatibility
 
@@ -417,9 +417,9 @@ DesktopUI is provided under the project's custom code license. The source-code p
 
 DesktopUI is an independent desktop customization project for Windows. It is not affiliated with or endorsed by Microsoft or Apple.
 
-- **Official website:** [cleandock.1chenyip.dev](https://cleandock.1chenyip.dev/#)
-- **Terms of Service:** [Read the Terms of Service](https://cleandock.1chenyip.dev/terms) · [Repository copy](Terms%20of%20Service.md)
-- **Privacy Policy:** [Read the Privacy Policy](https://cleandock.1chenyip.dev/privacy) · [Repository copy](Privacy%20Policy.md)
+- **Official website:** [desktopui.1chenyip.dev](https://desktopui.1chenyip.dev/#)
+- **Terms of Service:** [Read the Terms of Service](https://desktopui.1chenyip.dev/terms) · [Repository copy](Terms%20of%20Service.md)
+- **Privacy Policy:** [Read the Privacy Policy](https://desktopui.1chenyip.dev/privacy) · [Repository copy](Privacy%20Policy.md)
 - **License:** [LICENSE](LICENSE)
 
 ---
@@ -428,6 +428,6 @@ DesktopUI is an independent desktop customization project for Windows. It is not
 
 **DesktopUI** — Built for a more personal Windows desktop.
 
-[Website](https://cleandock.1chenyip.dev/#) · [Download](https://github.com/DesktopUI-Team/DesktopUI/releases/latest/download/DesktopUI-Web-Installer.exe) · [GitHub](https://github.com/DesktopUI-Team/DesktopUI) · [Issues](https://github.com/DesktopUI-Team/DesktopUI/issues)
+[Website](https://desktopui.1chenyip.dev/#) · [Download](https://github.com/DesktopUI-Team/DesktopUI/releases/latest/download/DesktopUI-Web-Installer.exe) · [GitHub](https://github.com/DesktopUI-Team/DesktopUI) · [Issues](https://github.com/DesktopUI-Team/DesktopUI/issues)
 
 </div>
