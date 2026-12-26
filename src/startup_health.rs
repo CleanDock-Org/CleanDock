@@ -2,32 +2,29 @@
 //! This stores only version strings and a bounded attempt counter, not logs
 //! or user preferences. The main single-instance lock serializes updates.
 use serde::{Deserialize, Serialize};
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex, OnceLock,
-    },
-    time::{Duration, Instant},
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FAILURE_LIMIT: u8 = 2;
-const HEALTHY_AFTER: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct State {
+    tracking_revision: u8,
     attempt_version: String,
     unfinished_starts: u8,
     newest_seen_version: String,
     pending_whats_new: String,
+    session_open: bool,
 }
 
 #[derive(Default)]
 struct Session {
     state: State,
     automatic_safe_mode: bool,
-    first_frame: Option<Instant>,
     marked_healthy: bool,
     // A failed read/write disables rewriting the state during this session.
     writable: bool,
@@ -84,6 +81,20 @@ impl State {
         safe
     }
 
+    fn begin_session(&mut self, version: &str, existing_profile: bool) -> bool {
+        // Windows can end a healthy session without calling the GUI exit hook.
+        // Only repeated starts that never completed a frame count as failures.
+        // Earlier builds counted an unclosed Windows session as a failure.
+        // Migrate once rather than inheriting their false failure counts.
+        if self.tracking_revision != 1 {
+            self.unfinished_starts = 0;
+            self.tracking_revision = 1;
+        }
+        let safe = self.begin(version, existing_profile);
+        self.session_open = true;
+        safe
+    }
+
     fn acknowledge(&mut self, version: &str) {
         if self.pending_whats_new == version {
             self.pending_whats_new.clear();
@@ -92,7 +103,8 @@ impl State {
 }
 
 /// Call only after acquiring the dock's single-instance lock, before starting
-/// desktop workers. If crash bookkeeping cannot be written, fail safe.
+/// desktop workers. The taskbar and profile protections are independent of
+/// this best-effort diagnostic marker.
 pub(crate) fn begin(existing_profile: bool) -> bool {
     let mut session = session().lock().unwrap_or_else(|e| e.into_inner());
     // `Err(true)`: the file's contents are corrupt, which is safe to replace.
@@ -122,7 +134,7 @@ pub(crate) fn begin(existing_profile: bool) -> bool {
         }
     };
     session.state = state;
-    let safe = session.state.begin(VERSION, existing_profile);
+    let safe = session.state.begin_session(VERSION, existing_profile);
     session.writable = match persist(&session.state) {
         Ok(()) => true,
         Err(error) => {
@@ -137,7 +149,7 @@ pub(crate) fn begin(existing_profile: bool) -> bool {
             "Repeated unfinished startups triggered safe mode"
         );
     }
-    session.automatic_safe_mode = safe || !session.writable;
+    session.automatic_safe_mode = safe;
     session.automatic_safe_mode
 }
 
@@ -157,6 +169,9 @@ pub(crate) fn acknowledge_whats_new() -> anyhow::Result<()> {
     let mut session = session().lock().unwrap_or_else(|e| e.into_inner());
     if !session.writable {
         anyhow::bail!("Startup state is read-only");
+    }
+    if session.state.pending_whats_new != VERSION {
+        return Ok(());
     }
     let mut next = session.state.clone();
     next.acknowledge(VERSION);
@@ -188,28 +203,66 @@ fn mark_healthy(session: &mut Session) {
     }
 }
 
-/// A first frame alone isn't enough: require 20 seconds of subsequent UI
-/// lifetime. Call at the end of the normal frame, not on hidden early returns.
+/// A completed dock frame confirms startup. Runtime health is monitored
+/// separately; a healthy session ended by Windows is not a failed launch.
 pub(crate) fn frame_completed() {
     let mut session = session().lock().unwrap_or_else(|e| e.into_inner());
     if session.marked_healthy || !session.writable || panicked() {
         return;
     }
-    let first = *session.first_frame.get_or_insert_with(Instant::now);
-    if first.elapsed() >= HEALTHY_AFTER {
-        mark_healthy(&mut session);
-    }
+    mark_healthy(&mut session);
 }
 
-/// A deliberate, successful exit before the 20-second threshold is not a crash.
+/// A deliberate, successful UI exit is not a startup failure.
 pub(crate) fn clean_exit() {
     let mut session = session().lock().unwrap_or_else(|e| e.into_inner());
-    mark_healthy(&mut session);
+    if session.writable && !panicked() {
+        let mut next = session.state.clone();
+        next.unfinished_starts = 0;
+        next.session_open = false;
+        match persist(&next) {
+            Ok(()) => session.state = next,
+            Err(error) => tracing::warn!("Could not record clean shutdown: {error}"),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_shutdown_after_healthy_start_does_not_trigger_safe_mode() {
+        let mut state = State::default();
+        assert!(!state.begin_session("1.0.0", false));
+        state.unfinished_starts = 0;
+        assert!(!state.begin_session("1.0.0", true));
+        state.unfinished_starts = 0;
+        state.session_open = false;
+        assert!(!state.begin_session("1.0.0", true));
+    }
+
+    #[test]
+    fn old_crash_counter_is_migrated_once() {
+        let mut state = State {
+            attempt_version: "1.0.0".into(),
+            unfinished_starts: 3,
+            session_open: true,
+            ..State::default()
+        };
+        assert!(!state.begin_session("1.0.0", true));
+        assert_eq!(state.unfinished_starts, 1);
+        assert!(!state.begin_session("1.0.0", true));
+        assert!(state.begin_session("1.0.0", true));
+    }
+
+    #[test]
+    fn repeated_incomplete_sessions_still_trigger_recovery() {
+        let mut state = State::default();
+        assert!(!state.begin_session("1.0.0", true));
+        assert!(!state.begin_session("1.0.0", true));
+        assert!(state.begin_session("1.0.0", true));
+    }
 
     #[test]
     fn two_incomplete_attempts_trigger_safe_mode_only_for_that_version() {

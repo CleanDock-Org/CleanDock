@@ -103,6 +103,8 @@ pub(super) fn reset_appearance(next: &mut Settings) {
     next.live_previews = d.live_previews;
     next.animations = d.animations;
     next.low_resource_mode = d.low_resource_mode;
+    next.performance_profile = d.performance_profile;
+    next.suspend_inactive_displays = d.suspend_inactive_displays;
     next.compact_rendering = d.compact_rendering;
     next.show_running = d.show_running;
     next.show_tooltips = d.show_tooltips;
@@ -113,11 +115,13 @@ pub(super) fn reset_appearance(next: &mut Settings) {
     next.adaptive_glass = d.adaptive_glass;
     next.custom_tint = d.custom_tint;
     next.tint = d.tint;
+    next.tint_control_center = d.tint_control_center;
     next.indicator_style = d.indicator_style;
     next.animation_speed = d.animation_speed;
     next.animation_profile = d.animation_profile;
     next.classic_settings_ui = d.classic_settings_ui;
     next.reduced_motion = d.reduced_motion;
+    next.follow_windows_motion = d.follow_windows_motion;
     next.battery_saver_mode = d.battery_saver_mode;
     next.show_recent_apps = d.show_recent_apps;
     next.folder_stacks = d.folder_stacks;
@@ -225,32 +229,26 @@ pub(super) fn dock_appearance_preview(ui: &mut Ui, p: Palette, settings: &Settin
         } else {
             Color32::from_rgb(53, 58, 65)
         }
+    } else if settings.effective_glass() {
+        let [r, g, b] = crate::dock_features::glass_base(light);
+        Color32::from_rgb(r, g, b)
     } else {
         palette.panel
     };
-    let opacity_factor = if settings.effective_glass() {
-        2.35 - 0.85 * f32::from(settings.glass_transparency) / 100.0
+    let alpha = if settings.effective_glass() {
+        crate::dock_features::glass_alpha(
+            settings.opacity,
+            settings.glass_transparency,
+            settings.dock_glass_blur && !settings.low_resource_mode,
+        )
     } else {
-        2.55
-    };
-    let alpha = (f32::from(settings.opacity) * opacity_factor).round() as u8;
-    painter.rect_filled(
-        dock,
-        radius,
-        Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha),
-    );
-    painter.rect_stroke(
-        dock,
-        radius,
-        Stroke::new(
-            1.0_f32,
-            if settings.effective_glass() {
-                Color32::from_white_alpha(170)
-            } else {
-                palette.border
-            },
-        ),
-    );
+        f32::from(settings.opacity) * 2.55
+    }
+    .round() as u8;
+    painter.rect_filled(dock, radius, base.gamma_multiply(f32::from(alpha) / 255.0));
+    if !settings.effective_glass() {
+        painter.rect_stroke(dock, radius, Stroke::new(1.0_f32, palette.border));
+    }
     if settings.effective_glass() {
         glass_surface(
             &painter,
@@ -457,7 +455,7 @@ pub(super) fn appearance_tab(
                             p,
                             &mut next.liquid_glass,
                             factory_settings().liquid_glass,
-                            "Liquid Glass highlights",
+                            "Frosted glass background",
                         );
                     });
                     ui.add_enabled_ui(!next.dock_edge.vertical(), |ui| {
@@ -469,18 +467,6 @@ pub(super) fn appearance_tab(
                             "Icon reflections (horizontal dock)",
                         );
                     });
-                    ui.add_enabled_ui(
-                        matches!(next.dock_style, DockStyle::Modern | DockStyle::Glass),
-                        |ui| {
-                            resettable_switch(
-                                ui,
-                                p,
-                                &mut next.adaptive_glass,
-                                factory_settings().adaptive_glass,
-                                "Adaptive glass tint",
-                            );
-                        },
-                    );
                     setting_heading(
                         ui,
                         p,
@@ -492,6 +478,28 @@ pub(super) fn appearance_tab(
                         modern,
                         Slider::new(&mut next.dock_roundness, crate::settings::DOCK_ROUNDNESS)
                             .suffix("%"),
+                    );
+                });
+            });
+            settings_card(ui, p, "Custom color tint", |ui| {
+                resettable_detail_switch(
+                    ui,
+                    p,
+                    &mut next.custom_tint,
+                    factory_settings().custom_tint,
+                    "Custom dock tint",
+                    "Off uses the neutral glass of the current theme.",
+                    None,
+                );
+                ui.add_enabled_ui(next.custom_tint, |ui| {
+                    setting_heading(ui, p, &mut next.tint, factory_settings().tint, "Tint color");
+                    ui.color_edit_button_srgb(&mut next.tint);
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut next.tint_control_center,
+                        factory_settings().tint_control_center,
+                        "Also tint the Control Center and other windows",
                     );
                 });
             });
@@ -677,18 +685,7 @@ pub(super) fn appearance_tab(
                     );
                 });
             });
-            settings_card(ui, p, "Colors and indicators", |ui| {
-                resettable_switch(
-                    ui,
-                    p,
-                    &mut next.custom_tint,
-                    factory_settings().custom_tint,
-                    "Custom dock tint",
-                );
-                ui.add_enabled_ui(next.custom_tint, |ui| {
-                    setting_heading(ui, p, &mut next.tint, factory_settings().tint, "Tint color");
-                    ui.color_edit_button_srgb(&mut next.tint);
-                });
+            settings_card(ui, p, "Indicators", |ui| {
                 setting_heading(
                     ui,
                     p,
@@ -886,6 +883,21 @@ pub(super) fn appearance_tab(
             });
 
             settings_card(ui, p, "Performance and animation", |ui| {
+                ui.label("Performance profile");
+                ComboBox::from_id_salt("performance-profile")
+                    .selected_text(next.performance_profile.label())
+                    .show_ui(ui, |ui| {
+                        for profile in crate::performance::Profile::ALL {
+                            ui.selectable_value(
+                                &mut next.performance_profile,
+                                profile,
+                                profile.label(),
+                            );
+                        }
+                    });
+                resettable_detail_switch(ui, p, &mut next.suspend_inactive_displays, true,
+                    "Suspend inactive displays", "After five minutes, release secondary dock and TopBar rendering resources. Wake when activity is observed; primary navigation remains available.", Some(Icon::Power));
+
                 resettable_detail_switch(
                     ui, p, &mut next.low_resource_mode, factory_settings().low_resource_mode,
                     "Low-resource mode",
@@ -1071,7 +1083,7 @@ pub(super) fn appearance_tab(
                     "Previous and next virtual desktop in dock menus",
                 );
                 resettable_detail_switch(ui,p,&mut next.startup_app_actions,false,"Per-app sign-in shortcuts",
-                    "Add or remove a CleanDock-owned Startup shortcut from an app's right-click menu. Turning this menu off does not delete existing shortcuts; remove them first if desired.",None);
+                    "Add or remove a DesktopUI-owned Startup shortcut from an app's right-click menu. Turning this menu off does not delete existing shortcuts; remove them first if desired.",None);
                 resettable_detail_switch(ui,p,&mut next.remember_running_order,false,"Remember running application order",
                     "Stores app identities and their order locally so returning apps keep a stable position.",None);
                 if ui.button("Forget saved running order").clicked() {
@@ -1122,12 +1134,20 @@ pub(super) fn appearance_tab(
                     "Copies regular local files up to 512 MB. Originals are retained and existing files are never overwritten.",None);
             });
             settings_card(ui, p, "Pinning and application behavior", |ui| {
+                if ui
+                    .button("Import pinned apps from Windows taskbar")
+                    .clicked()
+                {
+                    out.push(Command::ImportTaskbarPins);
+                }
+                msg(ui, p, "Adds your taskbar's pinned apps to the dock. Your taskbar and current dock apps stay as they are.");
+                ui.separator();
                 resettable_switch(
                     ui,
                     p,
                     &mut next.temporary_pins_enabled,
                     true,
-                    "Temporary pins (until CleanDock exits)",
+                    "Temporary pins (until DesktopUI exits)",
                 );
                 resettable_switch(
                     ui,
@@ -1322,7 +1342,7 @@ pub(super) fn appearance_tab(
                     p,
                     &mut next.launcher_settings_search,
                     true,
-                    "Search CleanDock settings",
+                    "Search DesktopUI settings",
                 );
                 resettable_switch(
                     ui,
@@ -1507,7 +1527,7 @@ pub(super) fn appearance_tab(
                     ui,
                     p,
                     &format!(
-                        "{} connected display(s). CleanDock supports up to three.",
+                        "{} connected display(s). DesktopUI supports up to three.",
                         monitors
                     ),
                 );
@@ -1763,7 +1783,7 @@ fn app_rules(ui: &mut Ui, p: Palette, next: &mut Settings, icons: bool) {
     ui.horizontal(|ui| {
         ui.add(
             TextEdit::singleline(&mut path)
-                .hint_text("Application executable path")
+                .hint_text(RichText::new("Application executable path").color(p.muted))
                 .desired_width((ui.available_width() - 64.0).max(80.0)),
         );
         let candidate = PathBuf::from(path.trim().trim_matches('"'));
@@ -1799,7 +1819,10 @@ fn app_rules(ui: &mut Ui, p: Palette, next: &mut Settings, icons: bool) {
                 if icons {
                     let mut icon = rule.icon.to_string_lossy().into_owned();
                     if ui
-                        .add(TextEdit::singleline(&mut icon).hint_text("C:\\Icons\\app.ico"))
+                        .add(
+                            TextEdit::singleline(&mut icon)
+                                .hint_text(RichText::new("C:\\Icons\\app.ico").color(p.muted)),
+                        )
                         .changed()
                     {
                         rule.icon = PathBuf::from(icon.trim_matches('"'));
@@ -1860,6 +1883,20 @@ fn app_rules(ui: &mut Ui, p: Palette, next: &mut Settings, icons: bool) {
                         false,
                         "Exclude from launcher app results",
                     );
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut rule.quiet_dock,
+                        false,
+                        "Reduce dock motion and alerts while this app is focused",
+                    );
+                    resettable_switch(
+                        ui,
+                        p,
+                        &mut rule.no_previews,
+                        false,
+                        "Disable live previews while this app is focused",
+                    );
                     ui.add_enabled_ui(rule.saved_window.is_some(), |ui| {
                         resettable_switch(
                             ui,
@@ -1876,7 +1913,7 @@ fn app_rules(ui: &mut Ui, p: Palette, next: &mut Settings, icons: bool) {
                     ui.label("Launcher search alias");
                     ui.add(
                         TextEdit::singleline(&mut rule.launch_alias)
-                            .hint_text("e.g. work browser")
+                            .hint_text(RichText::new("e.g. work browser").color(p.muted))
                             .char_limit(48),
                     );
                     ui.label("Click behavior");

@@ -386,7 +386,7 @@ bool showTip() {
         WNDCLASSW wc{};
         wc.lpfnWndProc = tipProc;
         wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"CleanDockTopBarHoverLabel";
+        wc.lpszClassName = L"DesktopUITopBarHoverLabel";
         if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
         tip.hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
@@ -509,7 +509,7 @@ bool init(Bar& b) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = barProc;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"CleanDockNativeTopBarBeta";
+    wc.lpszClassName = L"DesktopUINativeTopBarBeta";
     if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return false;
 

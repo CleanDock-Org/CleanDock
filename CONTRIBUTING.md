@@ -1,10 +1,10 @@
-# Contributing to CleanDock
+# Contributing to DesktopUI
 
-Thanks for wanting to help! CleanDock welcomes bug reports, ideas, documentation fixes, design feedback and code.
+Thanks for wanting to help! DesktopUI welcomes bug reports, ideas, documentation fixes, design feedback and code.
 We try to be friendly to first-time contributors. A few simple rules make reviews faster for everyone.
 
 Everyone works from their own fork, and maintainers review and merge. The text and the rules
-below are written for CleanDock.
+below are written for DesktopUI.
 
 **Notice: please fill in the template pull request given to you, failure to do follow these steps/rules (mentioned in this file) can be corrected or the pull request may be declined.**
 
@@ -36,19 +36,19 @@ below are written for CleanDock.
 
 ## Start with an issue
 
-[Search the existing issues](https://github.com/CleanDock-Team/CleanDock/issues) first. If nothing matches, open a new one and pick
+[Search the existing issues](https://github.com/DesktopUI-Team/DesktopUI/issues) first. If nothing matches, open a new one and pick
 the form that fits (bug, crash, taskbar or startup problem, performance, compatibility, installer or update, feature request,
-design feedback, documentation). The forms ask for the details we need, such as your CleanDock version and Windows build.
+design feedback, documentation). The forms ask for the details we need, such as your DesktopUI version and Windows build.
 
 For anything bigger than a small fix, please open an issue **before** you start coding. It lets maintainers agree on scope with
 you and saves you from building something we cannot accept.
 
 ## How contributions work: fork and pull request
 
-You do **not** need write access to this repository, and we do not create branches for contributors. CleanDock uses the
+You do **not** need write access to this repository, and we do not create branches for contributors. DesktopUI uses the
 fork-and-pull model:
 
-1. **Fork** the CleanDock repository to your own GitHub account.
+1. **Fork** the DesktopUI repository to your own GitHub account.
 2. **Clone** your fork and create a focused branch for your change (for example `fix-launcher-unc-path`).
 3. **Make and test** your change, then commit and push the branch to your fork.
 4. **Open a pull request** from your fork's branch into the project's default branch (`main`). Fill in the pull request template.
@@ -68,7 +68,7 @@ So please:
 
 ## Set up your machine
 
-CleanDock targets **Windows 11** (build 22000 or later, 64-bit) and is written in Rust.
+DesktopUI targets **Windows 11** (build 22000 or later, 64-bit) and is written in Rust.
 
 - A stable Rust toolchain for MSVC, and the `x86_64-pc-windows-msvc` target.
 - Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK.
@@ -113,12 +113,12 @@ what to try. Only report what you actually ran.
 - **Add a test next to your fix** when it is practical, especially for pure logic.
 - **Use documented Windows APIs.** Look functions up in the official Microsoft documentation instead of guessing, and avoid undocumented behavior.
 
-CleanDock makes a few promises to its users. Changes must not break them:
+DesktopUI makes a few promises to its users. Changes must not break them:
 
 - The Windows taskbar must always come back. Restore-on-quit, crash recovery, the watchdog and `--restore-taskbar` must keep working.
-- CleanDock does not replace the Windows shell, restart Explorer as a feature, or need administrator rights.
+- DesktopUI does not replace the Windows shell, restart Explorer as a feature, or need administrator rights.
 - It does not record typed text, and it does not store passwords. Wi-Fi passwords go to Windows and are not saved.
-- It does not include telemetry or analytics, and it only talks to GitHub for updates and downloads. See [Privacy Policy](Privacy%20Policy.md).
+- It does not include telemetry or analytics, and it only connects to GitHub for updates and downloads, and to supported streaming sites to get their own icon for the media player. See [Privacy Policy](Privacy%20Policy.md).
 - Updates are verified before they run. Do not loosen those checks.
 
 If your change touches one of these, say so in your pull request.
@@ -128,8 +128,8 @@ tools can follow.
 
 ## Pull request policy
 
-We accept changes that make sense for CleanDock. Be ready to explain why the change is needed and what it costs to maintain, because it
-affects everyone who runs CleanDock, not only you.
+We accept changes that make sense for DesktopUI. Be ready to explain why the change is needed and what it costs to maintain, because it
+affects everyone who runs DesktopUI, not only you.
 
 - Describe what changed, why, and how you tested it. Link the related issue.
 - Preserve existing behavior unless changing it is the point of the pull request.
@@ -156,7 +156,7 @@ Tools that generate code, text or images can be useful, but they do not replace 
 
 ## Images, icons and other assets
 
-CleanDock's [LICENSE](LICENSE) covers the source code. It treats UI designs, images, graphics, branding and other assets separately and does not
+DesktopUI's [LICENSE](LICENSE) covers the source code. It treats UI designs, images, graphics, branding and other assets separately and does not
 grant rights to reuse them. Because of that:
 
 - Only submit assets you made yourself, or that you clearly have the right to contribute. Say where each one came from and what license it has.

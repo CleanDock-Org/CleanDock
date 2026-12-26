@@ -71,12 +71,7 @@ pub(super) fn update_status_ui(
         if !paint_themed_settings_icon(ui.painter(), rect, p, false) {
             glyph(ui.painter(), rect.center(), Icon::Refresh, p.text);
         }
-        ui.label(
-            RichText::new(catalog::label(catalog::UPDATES, InfoPage::First))
-                .size(19.0)
-                .strong()
-                .color(p.text),
-        );
+        ui.label(RichText::new("DesktopUI").size(19.0).strong().color(p.text));
     });
     ui.add_space(4.0);
     ui.separator();
@@ -99,32 +94,13 @@ pub(super) fn update_status_ui(
         if beta { "Preview / beta" } else { "Stable" },
         false,
     );
-    let can_check = !update.busy() && !REPO.is_empty();
-    let label = if matches!(update, UpdateStatus::Checking) {
-        "Checking…"
-    } else {
-        "Check for Updates"
-    };
-    if ui
-        .add_enabled_ui(can_check, |ui| {
-            ui.add_sized(
-                [ui.available_width().max(1.0), 42.0],
-                Button::new(RichText::new(label).strong().color(Color32::WHITE))
-                    .fill(Color32::from_rgb(48, 98, 173)),
-            )
-        })
-        .inner
-        .clicked()
-    {
-        out.push(Command::CheckUpdates);
-    }
     match update {
-        UpdateStatus::Idle => {}
+        UpdateStatus::Idle => msg(ui, p, "Check for the latest version of DesktopUI."),
         UpdateStatus::Unconfigured => {
             msg(
                 ui,
                 p,
-                "Updates are not configured. Set the GitHub repository when building CleanDock.",
+                "Updates are not configured. Set the GitHub repository when building DesktopUI.",
             );
         }
         UpdateStatus::Checking => {
@@ -142,23 +118,50 @@ pub(super) fn update_status_ui(
             ui.label(RichText::new("You're up to date").strong().color(green));
         }
         UpdateStatus::Available(release) => {
+            let rollback = semver::Version::parse(&release.version)
+                .ok()
+                .zip(semver::Version::parse(env!("CARGO_PKG_VERSION")).ok())
+                .is_some_and(|(target, current)| target < current);
             ui.label(
-                RichText::new(format!("Version {} is available", release.version))
-                    .strong()
-                    .color(p.text),
+                RichText::new(if rollback {
+                    format!("Earlier version {} is available", release.version)
+                } else {
+                    format!("Version {} is available", release.version)
+                })
+                .strong()
+                .color(p.text),
             );
             msg(
                 ui,
                 p,
                 &format!("{:.1} MB · Windows installer", mb(release.setup_size)),
             );
-            if ui.button("Update Now…").clicked() {
+            if ui
+                .add_sized(
+                    [ui.available_width().max(1.0), 42.0],
+                    Button::new(
+                        RichText::new(if rollback {
+                            "Install earlier version…"
+                        } else {
+                            "Update Now…"
+                        })
+                        .strong()
+                        .color(p.on_accent),
+                    )
+                    .fill(p.accent),
+                )
+                .clicked()
+            {
                 out.push(Command::InstallUpdate);
             }
             msg(
                 ui,
                 p,
-                "Your settings and pinned apps are kept when setup finishes.",
+                if rollback {
+                    "Older releases may not understand newer settings. Backups are preserved."
+                } else {
+                    "Your settings and pinned apps are kept when setup finishes."
+                },
             );
         }
         UpdateStatus::Downloading {
@@ -209,6 +212,28 @@ pub(super) fn update_status_ui(
             }
         }
     }
+    ui.add_space(6.0);
+    let can_check = !update.busy() && !REPO.is_empty();
+    let label = if matches!(update, UpdateStatus::Checking) {
+        "Checking…"
+    } else {
+        "Check for Updates"
+    };
+    let primary = !matches!(update, UpdateStatus::Available(_) | UpdateStatus::Failed(_));
+    let button = if primary {
+        Button::new(RichText::new(label).strong().color(p.on_accent)).fill(p.accent)
+    } else {
+        Button::new(label)
+    };
+    if ui
+        .add_enabled_ui(can_check, |ui| {
+            ui.add_sized([ui.available_width().max(1.0), 42.0], button)
+        })
+        .inner
+        .clicked()
+    {
+        out.push(Command::CheckUpdates);
+    }
 }
 
 pub(super) fn updates_ui(
@@ -227,68 +252,51 @@ pub(super) fn updates_ui(
     );
     match page {
         InfoPage::First => {
-            // One card keeps the status, primary action and frequently used
-            // preferences together. Advanced controls retain their own page.
-            Frame::none()
-                .fill(p.tile)
-                .stroke(Stroke::new(1.0_f32, p.border))
-                .rounding(14.0_f32)
-                .inner_margin(16.0_f32)
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
-                    update_status_ui(
-                        ui,
-                        p,
-                        update,
-                        &settings.last_update_check,
-                        settings.beta_updates,
-                        out,
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new("Update preferences")
-                            .size(15.0)
-                            .strong()
-                            .color(p.text),
-                    );
-                    let mut switches = p;
-                    switches.accent = if quick_light(p) {
-                        Color32::from_rgb(22, 121, 69)
-                    } else {
-                        Color32::from_rgb(31, 157, 85)
-                    };
-                    switches.on_accent = Color32::WHITE;
-                    settings_switch(
-                        ui,
-                        switches,
-                        &mut settings.auto_check_updates,
-                        "Automatically check for updates",
-                    );
-                    ui.separator();
-                    settings_switch(
-                        ui,
-                        switches,
-                        &mut settings.update_notifications,
-                        "Notify when an update is available",
-                    );
-                    ui.separator();
-                    if update_navigation_row(
-                        ui,
-                        p,
-                        catalog::label(catalog::UPDATES, InfoPage::Second),
-                    ) {
-                        open_settings_link(ui.ctx(), SettingsTab::Updates, InfoPage::Second);
-                    }
-                    ui.separator();
-                    if update_navigation_row(
-                        ui,
-                        p,
-                        catalog::label(catalog::UPDATES, InfoPage::Fourth),
-                    ) {
-                        open_settings_link(ui.ctx(), SettingsTab::Updates, InfoPage::Fourth);
-                    }
-                });
+            settings_card(ui, p, "", |ui| {
+                update_status_ui(
+                    ui,
+                    p,
+                    update,
+                    &settings.last_update_check,
+                    settings.beta_updates,
+                    out,
+                );
+            });
+            settings_card(ui, p, "What's new", |ui| {
+                ui.label(
+                    RichText::new(format!("Discover DesktopUI {}", env!("CARGO_PKG_VERSION")))
+                        .size(19.0)
+                        .strong()
+                        .color(p.text),
+                );
+                msg(
+                    ui,
+                    p,
+                    "See the latest improvements and changes in your installed version.",
+                );
+                if update_navigation_row(ui, p, "What's new") {
+                    out.push(Command::ShowWhatsNew);
+                }
+            });
+            settings_card(ui, p, "Update preferences", |ui| {
+                settings_switch(
+                    ui,
+                    p,
+                    &mut settings.auto_check_updates,
+                    "Automatically check for updates",
+                );
+                ui.separator();
+                settings_switch(
+                    ui,
+                    p,
+                    &mut settings.update_notifications,
+                    "Notify when an update is available",
+                );
+                ui.separator();
+                if update_navigation_row(ui, p, "Manage update preferences") {
+                    open_settings_link(ui.ctx(), SettingsTab::Updates, InfoPage::Second);
+                }
+            });
         }
         InfoPage::Second => {
             settings_card(ui, p, "Automatic updates", |ui| {
@@ -298,7 +306,7 @@ pub(super) fn updates_ui(
                     &mut settings.auto_check_updates,
                     factory_settings().auto_check_updates,
                     "Automatically check for updates",
-                    "Let CleanDock look for new releases in the background.",
+                    "Let DesktopUI look for new releases in the background.",
                     Some(Icon::Refresh),
                 );
                 resettable_detail_switch(
@@ -351,15 +359,54 @@ pub(super) fn updates_ui(
             );
         }
         InfoPage::Fourth => {
-            changelog_ui::show(ui, p, update);
-            ui.separator();
-            if !REPO.is_empty() {
-                ui.hyperlink_to(
-                    "View GitHub releases",
-                    format!("https://github.com/{REPO}/releases"),
+            settings_card(ui, p, "", |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "What's new in DesktopUI {}",
+                        env!("CARGO_PKG_VERSION")
+                    ))
+                    .size(20.0)
+                    .strong()
+                    .color(p.text),
                 );
-            }
+                changelog_ui::installed_highlights(ui, p);
+            });
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installed_summary_page_does_not_start_updates() {
+        for light in [true, false] {
+            let ctx = Context::default();
+            let mut settings = Settings::default();
+            let mut out = Vec::new();
+            ctx.data_mut(|d| d.insert_temp(Id::new(SettingsTab::Updates.id()), InfoPage::Fourth));
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 560.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        ScrollArea::vertical().show(ui, |ui| {
+                            updates_ui(
+                                ui,
+                                Palette::new(light),
+                                &mut settings,
+                                &UpdateStatus::Current,
+                                &mut out,
+                            );
+                        });
+                    });
+                },
+            );
+            assert!(out.is_empty());
+        }
     }
 }

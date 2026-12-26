@@ -133,7 +133,7 @@ fn register(monitor: RECT, thickness: i32) -> bool {
             return false;
         };
         let instance = HINSTANCE(module.0);
-        let class = w!("CleanDock.TopBarReservation");
+        let class = w!("DesktopUI.TopBarReservation");
         CLASS_ONCE.call_once(|| {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(wndproc),
@@ -146,7 +146,7 @@ fn register(monitor: RECT, thickness: i32) -> bool {
         let Ok(host) = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("CleanDock TopBar work area"),
+            w!("DesktopUI TopBar work area"),
             WS_POPUP,
             monitor.left,
             monitor.top,

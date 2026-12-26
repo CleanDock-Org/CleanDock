@@ -6,10 +6,12 @@ use std::{
 const ARTWORK_MANIFEST: &str = "config/artwork.ini";
 
 const EMBEDDED_ARTWORK: &[&str] = &[
-    "cleandock.ico",
-    "cleandock-startmenu.ico",
-    "CleanDockSettingsIcon-White.ico",
-    "CleanDockSettingsIcon-Dark.ico",
+    "DesktopUI.ico",
+    "DesktopUI-startmenu.ico",
+    "DesktopUI-White.ico",
+    "DesktopUI-SettingsIcon-Dark.ico",
+    "RecycleBin-Empty.ico",
+    "RecycleBin-Full.ico",
     "SettingsGeneral-Light.ico",
     "SettingsGeneral-Dark.ico",
     "SettingsSoftware-Icon.ico",
@@ -20,6 +22,21 @@ const EMBEDDED_ARTWORK: &[&str] = &[
     "CheckForUpdsBlack.ico",
     "DesktopDockWhite.ico",
     "DesktopDockDark.ico",
+    "SettingsControlCenter-Light.ico",
+    "SettingsControlCenter-Dark.ico",
+    "SettingsPrivacySafety-Light.ico",
+    "SettingsPrivacySafety-Dark.ico",
+    "SettingsIssues-Light.ico",
+    "SettingsIssues-Dark.ico",
+];
+
+const OPTIONAL_ARTWORK: &[&str] = &[
+    "SettingsControlCenter-Light.ico",
+    "SettingsControlCenter-Dark.ico",
+    "SettingsPrivacySafety-Light.ico",
+    "SettingsPrivacySafety-Dark.ico",
+    "SettingsIssues-Light.ico",
+    "SettingsIssues-Dark.ico",
 ];
 
 fn valid_artwork_path(path: &str) -> bool {
@@ -155,12 +172,18 @@ fn embed(out: &Path, input: &Path, output: &str, line: usize) -> bool {
 /// Compile the native Direct2D and DirectComposition TopBar.
 fn build_native_topbar() {
     println!("cargo:rerun-if-changed=native/topbar.cpp");
+    println!("cargo:rerun-if-changed=native/audio_watch.cpp");
+    println!("cargo:rerun-if-changed=native/recovery_tray.cpp");
+    println!("cargo:rerun-if-changed=native/confirmation.cpp");
 
     let mut build = cc::Build::new();
 
     build
         .cpp(true)
         .file("native/topbar.cpp")
+        .file("native/audio_watch.cpp")
+        .file("native/recovery_tray.cpp")
+        .file("native/confirmation.cpp")
         .std("c++17")
         .warnings(true)
         .define("UNICODE", None)
@@ -178,7 +201,9 @@ fn build_native_topbar() {
 
     build.compile("cd_native_topbar");
 
-    for lib in ["d3d11", "dxgi", "d2d1", "dcomp", "dwrite", "user32"] {
+    for lib in [
+        "d3d11", "dxgi", "d2d1", "dcomp", "dwrite", "user32", "ole32", "shell32", "gdi32",
+    ] {
         println!("cargo:rustc-link-lib={lib}");
     }
 }
@@ -196,24 +221,42 @@ fn main() {
 
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Missing OUT_DIR"));
 
-    println!("cargo:rerun-if-env-changed=CLEANDOCK_REQUIRE_ICONS");
+    println!("cargo:rerun-if-env-changed=DESKTOPUI_REQUIRE_ICONS");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
 
-    let strict = std::env::var("CLEANDOCK_REQUIRE_ICONS").as_deref() == Ok("1");
+    let strict = std::env::var("DESKTOPUI_REQUIRE_ICONS").as_deref() == Ok("1");
 
     let revision = std::env::var("GITHUB_SHA")
         .ok()
         .filter(|s| s.len() == 40 && s.bytes().all(|c| c.is_ascii_hexdigit()))
         .unwrap_or_else(|| "local build".into());
 
-    println!("cargo:rustc-env=CLEANDOCK_BUILD_REVISION={revision}");
+    println!("cargo:rustc-env=DESKTOPUI_BUILD_REVISION={revision}");
 
     let mut missing = Vec::new();
 
     for &output in EMBEDDED_ARTWORK {
         let (input, line) = assets.get(output).expect("Validated artwork mapping");
 
-        if !embed(&out, input, output, *line) {
+        // Only the new, explicit placeholder entries are allowed to remain
+        // unfilled in a package; custom paths must still contain valid ICOs.
+        let issue_placeholder = match output {
+            "SettingsIssues-Light.ico" => {
+                input.as_path() == Path::new("icons/Settings-Issues-LightMode.ico")
+            }
+            "SettingsIssues-Dark.ico" => {
+                input.as_path() == Path::new("icons/Settings-Issues-DarkMode.ico")
+            }
+            _ => false,
+        };
+        let placeholder = OPTIONAL_ARTWORK.contains(&output)
+            && (issue_placeholder
+                || input == &PathBuf::from(format!("icons/PLACEHOLDER-{output}")))
+            && !input.exists();
+        if placeholder {
+            println!("cargo:rerun-if-changed={}", input.display());
+            std::fs::write(out.join(output), b"").expect("Could not embed fallback glyph");
+        } else if !embed(&out, input, output, *line) {
             missing.push(output);
         }
     }
@@ -232,13 +275,13 @@ fn main() {
     // Preserve Windows application icons and version resources.
     let mut resource = winresource::WindowsResource::new();
 
-    let icon = out.join("cleandock.ico");
+    let icon = out.join("DesktopUI.ico");
 
-    if !missing.contains(&"cleandock.ico") {
+    if !missing.contains(&"DesktopUI.ico") {
         resource.set_icon(icon.to_str().expect("UTF-8 application icon resource path"));
     }
 
     resource
         .compile()
-        .expect("Failed to embed CleanDock resources");
+        .expect("Failed to embed DesktopUI resources");
 }

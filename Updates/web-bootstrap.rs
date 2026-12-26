@@ -69,7 +69,7 @@ fn fail(message: &[u8]) -> ! {
         MessageBoxA(
             0,
             message.as_ptr(),
-            b"CleanDock Web Installer\0".as_ptr(),
+            b"DesktopUI Web Installer\0".as_ptr(),
             0x10,
         );
         ExitProcess(1)

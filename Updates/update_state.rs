@@ -7,7 +7,7 @@ pub struct Release {
     pub version: String,
     /// Git tag as published, e.g. `v1.2.3`.
     pub tag: String,
-    /// Installer asset file name, e.g. `CleanDock-Setup-1.2.3.exe`.
+    /// Installer asset file name, e.g. `DesktopUI-Setup-1.2.3.exe`.
     pub setup_name: String,
     /// Expected installer size in bytes, from the release metadata.
     pub setup_size: u64,
@@ -127,16 +127,16 @@ pub(crate) const fn is_valid_repo(repo: &str) -> bool {
     slashes == 1 && valid_repo_part(b, 0, slash) && valid_repo_part(b, slash + 1, b.len())
 }
 
-pub const REPO: &str = match option_env!("CLEANDOCK_UPDATE_REPO") {
+pub const REPO: &str = match option_env!("DESKTOPUI_UPDATE_REPO") {
     Some(repo) => repo,
-    None => "CleanDock-Org/CleanDock",
+    None => "DesktopUI-Team/DesktopUI",
 };
 
 // An empty value is allowed (it means "Unconfigured"); anything else must be a
 // well-formed `owner/repository`, e.g. not a URL.
 const _: () = assert!(
     REPO.is_empty() || is_valid_repo(REPO),
-    "CLEANDOCK_UPDATE_REPO must be `owner/repository` (not a URL)"
+    "DESKTOPUI_UPDATE_REPO must be `owner/repository` (not a URL)"
 );
 
 #[cfg(test)]
@@ -147,7 +147,7 @@ mod tests {
         Release {
             version: "1.2.3".into(),
             tag: "v1.2.3".into(),
-            setup_name: "CleanDock-Setup-1.2.3.exe".into(),
+            setup_name: "DesktopUI-Setup-1.2.3.exe".into(),
             setup_size: 100,
             digest: None,
             notes: String::new(),
@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn repo_validation_matches_the_downloader() {
-        for good in ["owner/CleanDock", "a/b", "A-b_c.d/e.f-g_h"] {
+        for good in ["owner/DesktopUI", "a/b", "A-b_c.d/e.f-g_h"] {
             assert!(is_valid_repo(good), "{good}");
         }
         for bad in [

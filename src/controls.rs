@@ -1,4 +1,4 @@
-//! CleanDock's compact control center, launcher and preference editor.
+//! DesktopUI's compact control center, launcher and preference editor.
 //!
 //! Everything here is immediate-mode egui. Panels never perform side effects
 //! themselves: they push [`Command`]s into an output list and the caller
@@ -16,8 +16,13 @@ use zeroize::{Zeroize, Zeroizing};
 mod changelog_ui;
 #[path = "ui/desktop_settings.rs"]
 mod desktop_settings;
+#[path = "ui/launcher_grid.rs"]
+mod launcher_grid;
+pub use launcher_grid::{launcher, preload_launcher_wallpaper};
 #[path = "ui/general_settings.rs"]
 mod general_settings;
+#[path = "ui/safety_settings.rs"]
+mod safety_settings;
 #[path = "ui/shortcut_settings.rs"]
 mod shortcut_settings;
 #[path = "../Updates/settings_ui.rs"]
@@ -42,12 +47,12 @@ use update_settings::updates_ui;
 
 pub const WIDTH: f32 = 418.0;
 pub const QUICK_WIDTH: f32 = 366.0;
-pub const QUICK_HEIGHT: f32 = 298.0;
-pub const QUICK_MEDIA_HEIGHT: f32 = 78.0;
+pub const QUICK_HEIGHT: f32 = 443.0;
+pub const QUICK_MEDIA_HEIGHT: f32 = 91.0;
 pub const SETTINGS_HEIGHT: f32 = 484.0;
 pub const DETAIL_HEIGHT: f32 = 484.0;
-pub const LAUNCHER_HEIGHT: f32 = 550.0;
-pub const LAUNCHER_WIDTH: f32 = 500.0;
+pub const LAUNCHER_HEIGHT: f32 = 640.0;
+pub const LAUNCHER_WIDTH: f32 = 900.0;
 
 // Private layout constants shared by every panel.
 pub(crate) const PANEL_RADIUS: f32 = 16.0;
@@ -111,6 +116,9 @@ pub enum SearchKind {
     Files,
 }
 impl SearchKind {
+    fn indexes_files(self, query: &str) -> bool {
+        self == Self::Files && query.trim().chars().count() >= 2
+    }
     pub fn from_preference(value: u8) -> Self {
         match value {
             1 => Self::Apps,
@@ -125,6 +133,12 @@ impl SearchKind {
 #[derive(Default)]
 pub struct PanelInput {
     pub search: String,
+    pub launcher_page: usize,
+    pub launcher_folder: Option<usize>,
+    pub launcher_drag: Option<usize>,
+    pub launcher_scroll_at: Option<std::time::Instant>,
+    pub(crate) catalogue_revision: u64,
+    pub(crate) rank_cache: Option<LauncherRankCache>,
     pub search_kind: SearchKind,
     pub autofocus: bool,
     pub power_menu_open: bool,
@@ -139,6 +153,7 @@ pub struct PanelInput {
 }
 impl PanelInput {
     pub fn clear_sensitive(&mut self) {
+        self.rank_cache = None;
         self.password.zeroize();
         self.power_menu_open = false;
         self.wifi_choice = None;
@@ -178,6 +193,7 @@ pub enum Command {
         args: String,
     },
     LauncherRefresh,
+    LauncherLayout(Vec<crate::settings::LauncherTile>),
     IdentifyDisplays,
     RefreshDisplays,
     RetryUpdate,
@@ -205,8 +221,22 @@ pub enum Command {
     ShowWelcome,
     ShowWhatsNew,
     BackupPreferences,
+    RevokeSessionPermissions,
+    FindRollback,
+    RefreshCompatibility,
     RestoreBackup,
+    RestoreManualBackup,
     RestoreRecoverySnapshot,
+    KeepDesktopPreview,
+    RevertDesktopPreview,
+    UndoPreferenceChange,
+    ClearPreferenceHistory,
+    TogglePresentation,
+    ClearLocalActivity,
+    ToggleIntegrationPause,
+    RepairPinnedShortcuts,
+    ImportTaskbarPins,
+    ClearIconCache,
     ImportProfile,
     OpenStack(PathBuf),
     ClearBadge(String),
@@ -323,9 +353,61 @@ impl Palette {
         }
     }
 
+    /// The Control Center's colours when glass is behind this viewport.
+    fn on_glass(self, ctx: &Context, light: bool) -> Self {
+        let Some(fill) = surface_glass(ctx) else {
+            return self;
+        };
+        let mut p = quick_palette(light);
+        p.panel = fill;
+        p
+    }
+
+    fn is_glass(self) -> bool {
+        self.panel.a() < 250
+    }
+
+    /// Menus and tooltips cover other content, so they stay solid.
+    fn popup(self) -> Color32 {
+        if !self.is_glass() {
+            self.panel
+        } else if quick_light(self) {
+            Color32::from_gray(246)
+        } else {
+            Color32::from_gray(44)
+        }
+    }
+
     /// Apply this palette to every widget drawn through `ui`.
     fn apply(self, ui: &mut Ui) {
         self.apply_visuals(ui.visuals_mut());
+    }
+
+    fn high_contrast(mut self, light: bool) -> Self {
+        self.panel = if light {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        self.tile = self.panel;
+        self.text = if light {
+            Color32::BLACK
+        } else {
+            Color32::WHITE
+        };
+        self.muted = self.text;
+        self.border = self.text;
+        self.accent = if light {
+            Color32::from_rgb(0, 55, 150)
+        } else {
+            Color32::from_rgb(255, 220, 0)
+        };
+        self.on_accent = if light {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        self
     }
 
     fn apply_visuals(self, v: &mut Visuals) {
@@ -343,7 +425,12 @@ impl Palette {
             state.rounding = Rounding::same(9.0);
         }
         v.widgets.active.fg_stroke.color = self.on_accent;
-        v.window_fill = self.panel;
+        if self.is_glass() {
+            // egui fades everything that is turned off halfway to this colour.
+            v.widgets.noninteractive.weak_bg_fill =
+                veil(if quick_light(self) { 40.0 } else { 90.0 });
+        }
+        v.window_fill = self.popup();
         v.extreme_bg_color = self.tile;
     }
 
@@ -363,19 +450,26 @@ impl Palette {
             Visuals::dark()
         };
         self.apply_visuals(&mut v);
-        let track = if light {
+        let glass = self.is_glass();
+        let track = if glass {
+            quick_icon_background(self)
+        } else if light {
             Color32::from_rgb(190, 194, 201)
         } else {
             Color32::from_rgb(74, 79, 88)
         };
-        let hover = if light {
+        let hover = if glass {
+            quick_active(self)
+        } else if light {
             Color32::from_rgb(232, 235, 240)
         } else {
             Color32::from_rgb(43, 47, 55)
         };
         v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, self.text);
         v.widgets.noninteractive.bg_fill = track;
-        v.widgets.noninteractive.weak_bg_fill = track;
+        if !glass {
+            v.widgets.noninteractive.weak_bg_fill = track;
+        }
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, self.border);
         v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, self.text);
         v.widgets.inactive.bg_fill = track;
@@ -422,7 +516,11 @@ impl Palette {
                 PANEL_RADIUS - 1.0,
                 Stroke::new(
                     0.6_f32,
-                    Color32::from_white_alpha(if quick_light(self) { 130 } else { 15 }),
+                    if quick_light(self) {
+                        Color32::from_white_alpha(130)
+                    } else {
+                        veil(18.0)
+                    },
                 ),
             );
         }
@@ -514,6 +612,91 @@ fn focus_ring(painter: &Painter, rect: Rect, rounding: f32, p: Palette) {
 /// A compact, GPU-painted glass material. No wallpaper capture, screen-sized
 /// texture, or software blur. The existing native acrylic surface supplies
 /// true background blur when supported; these layers also work without it.
+/// Trilinear filtering: icons are minified, and plain bilinear sampling skips
+/// source pixels, which showed up as jagged, shimmering edges.
+pub(crate) const ICON_TEXTURE: TextureOptions = TextureOptions {
+    magnification: eframe::egui::TextureFilter::Linear,
+    minification: eframe::egui::TextureFilter::Linear,
+    wrap_mode: eframe::egui::TextureWrapMode::ClampToEdge,
+    mipmap_mode: Some(eframe::egui::TextureFilter::Linear),
+};
+
+/// Size trimmed, premultiplied artwork like every application icon.
+pub(crate) fn fitted_icon(art: &::image::RgbaImage) -> ColorImage {
+    let edge = crate::platform::icons::texture_edge();
+    let image = crate::icon_art::fit(art, edge);
+    ColorImage::from_rgba_premultiplied([edge as usize; 2], image.as_raw())
+}
+
+/// Align a resting icon with whole physical pixels.
+pub(crate) fn snap_icon(p: &Painter, rect: Rect) -> Rect {
+    let ppp = p.ctx().pixels_per_point();
+    let round = |v: f32| (v * ppp).round() / ppp;
+    Rect::from_min_size(
+        pos2(round(rect.left()), round(rect.top())),
+        vec2(round(rect.width()), round(rect.height())),
+    )
+}
+
+/// The rounded tile behind glyph-only controls. It covers the same area as a
+/// filled application icon.
+fn glyph_tile(p: &Painter, rect: Rect, fg: Color32, alpha: f32) -> Rect {
+    let tile = Rect::from_center_size(rect.center(), rect.size() * 0.90);
+    let radius = tile.width() * 0.23;
+    p.rect_filled(tile, radius, fg.gamma_multiply(0.13 * alpha));
+    p.rect_stroke(
+        tile.shrink(0.5),
+        radius,
+        Stroke::new(1.0_f32, fg.gamma_multiply(0.16 * alpha)),
+    );
+    tile
+}
+
+/// Two overlapping windows: Task View.
+pub(crate) fn task_view_icon(p: &Painter, rect: Rect, fg: Color32, alpha: f32) {
+    let tile = glyph_tile(p, rect, fg, alpha);
+    let k = tile.width();
+    let window = vec2(k * 0.40, k * 0.32);
+    let back = Rect::from_center_size(tile.center() + vec2(k * 0.09, -k * 0.09), window);
+    let front = Rect::from_center_size(tile.center() + vec2(-k * 0.09, k * 0.09), window);
+    p.rect_filled(back, k * 0.06, fg.gamma_multiply(0.42 * alpha));
+    p.rect_filled(front, k * 0.06, fg.gamma_multiply(0.95 * alpha));
+}
+
+/// A small board of tiles: Windows Widgets.
+pub(crate) fn widgets_icon(p: &Painter, rect: Rect, fg: Color32, alpha: f32) {
+    let tile = glyph_tile(p, rect, fg, alpha);
+    let k = tile.width();
+    let c = tile.center();
+    for (x, y, w, h, strength) in [
+        (-0.24, -0.24, 0.22, 0.48, 0.95),
+        (0.02, -0.24, 0.22, 0.22, 0.60),
+        (0.02, 0.02, 0.22, 0.22, 0.95),
+    ] {
+        p.rect_filled(
+            Rect::from_min_size(c + vec2(x, y) * k, vec2(w, h) * k),
+            k * 0.05,
+            fg.gamma_multiply(strength * alpha),
+        );
+    }
+}
+
+/// Plain four-pane fallback when no logo artwork can be loaded.
+pub(crate) fn windows_panes(p: &Painter, rect: Rect, color: Color32) {
+    let k = rect.width() * 0.90;
+    let pane = k * 0.475;
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        p.rect_filled(
+            Rect::from_center_size(
+                rect.center() + vec2(x, y) * (k - pane) * 0.5,
+                Vec2::splat(pane),
+            ),
+            k * 0.02,
+            color,
+        );
+    }
+}
+
 pub(crate) fn paced_fraction(
     ctx: &Context,
     id: Id,
@@ -525,7 +708,7 @@ pub(crate) fn paced_fraction(
     let dt = ctx.input(|input| input.stable_dt).clamp(0.001, 0.1);
     let prior = ctx.data_mut(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
     let mut next = if enabled {
-        prior + (target - prior) * (1.0 - (-dt * 24.0).exp())
+        prior + (target - prior) * (1.0 - (-dt * 18.0).exp())
     } else {
         target
     };
@@ -576,6 +759,12 @@ pub(crate) fn glass_pointer_light(
         );
     }
 }
+/// A white film of the given 8-bit strength. `Color32::from_white_alpha` works
+/// in linear light, where small alphas come out several times brighter.
+fn veil(alpha: f32) -> Color32 {
+    Color32::WHITE.gamma_multiply((alpha / 255.0).clamp(0.0, 1.0))
+}
+
 pub(crate) fn glass_surface(
     p: &Painter,
     rect: Rect,
@@ -588,89 +777,64 @@ pub(crate) fn glass_surface(
     if !rect.is_positive() {
         return;
     }
-    let strength = f32::from(highlights.min(100)) / 100.0;
     let volume = f32::from(depth.min(100)) / 100.0;
     let r = rect.shrink(1.0);
     if !r.is_positive() {
         return;
     }
     let round = (radius - 1.0).max(0.0).min(r.width().min(r.height()) * 0.5);
-    // A single convex mesh blends a bright edge into a darker lower edge.
-    // Four short arcs keep the gradient entirely inside the rounded surface.
-    let tint = |pt: Pos2| {
-        let t = if vertical {
-            (pt.x - r.left()) / r.width()
-        } else {
-            (pt.y - r.top()) / r.height()
+    if volume > 0.0 {
+        // A single convex mesh blends a bright edge into a darker lower edge.
+        // Four short arcs keep the gradient entirely inside the rounded surface.
+        let tint = |pt: Pos2| {
+            let t = if vertical {
+                (pt.x - r.left()) / r.width()
+            } else {
+                (pt.y - r.top()) / r.height()
+            };
+            let a = (1.0 - t.clamp(0.0, 1.0)).powi(2) * (if light { 60.0 } else { 48.0 }) * volume;
+            if t < 0.62 {
+                veil(a)
+            } else {
+                Color32::from_black_alpha(((t - 0.62) * 60.0 * volume) as u8)
+            }
         };
-        let a =
-            ((1.0 - t.clamp(0.0, 1.0)).powi(2) * (if light { 80.0 } else { 78.0 }) * volume) as u8;
-        if t < 0.62 {
-            Color32::from_white_alpha(a)
-        } else {
-            Color32::from_black_alpha(((t - 0.62) * 90.0 * volume) as u8)
+        let mut mesh = eframe::egui::epaint::Mesh::default();
+        mesh.colored_vertex(r.center(), tint(r.center()));
+        let corners = [
+            (
+                pos2(r.right() - round, r.top() + round),
+                -std::f32::consts::FRAC_PI_2,
+            ),
+            (pos2(r.right() - round, r.bottom() - round), 0.0),
+            (
+                pos2(r.left() + round, r.bottom() - round),
+                std::f32::consts::FRAC_PI_2,
+            ),
+            (
+                pos2(r.left() + round, r.top() + round),
+                std::f32::consts::PI,
+            ),
+        ];
+        for (center, start) in corners {
+            for step in 0..=6 {
+                let angle = start + std::f32::consts::FRAC_PI_2 * step as f32 / 6.0;
+                let pt = center + vec2(angle.cos(), angle.sin()) * round;
+                mesh.colored_vertex(pt, tint(pt));
+            }
         }
-    };
-    let mut mesh = eframe::egui::epaint::Mesh::default();
-    mesh.colored_vertex(r.center(), tint(r.center()));
-    let corners = [
-        (
-            pos2(r.right() - round, r.top() + round),
-            -std::f32::consts::FRAC_PI_2,
-        ),
-        (pos2(r.right() - round, r.bottom() - round), 0.0),
-        (
-            pos2(r.left() + round, r.bottom() - round),
-            std::f32::consts::FRAC_PI_2,
-        ),
-        (
-            pos2(r.left() + round, r.top() + round),
-            std::f32::consts::PI,
-        ),
-    ];
-    for (center, start) in corners {
-        for step in 0..=6 {
-            let angle = start + std::f32::consts::FRAC_PI_2 * step as f32 / 6.0;
-            let pt = center + vec2(angle.cos(), angle.sin()) * round;
-            mesh.colored_vertex(pt, tint(pt));
+        let count = mesh.vertices.len() as u32;
+        for i in 1..count {
+            mesh.add_triangle(0, i, if i + 1 == count { 1 } else { i + 1 });
         }
+        p.add(Shape::mesh(mesh));
     }
-    let count = mesh.vertices.len() as u32;
-    for i in 1..count {
-        mesh.add_triangle(0, i, if i + 1 == count { 1 } else { i + 1 });
-    }
-    p.add(Shape::mesh(mesh));
-    // Separate fine rim and internal reflection. Avoid thick opaque borders.
-    for (inset, alpha, width) in [
-        (0.7_f32, 195.0_f32, 0.9_f32),
-        (2.2, 95.0, 1.1),
-        (3.8, 32.0, 1.4),
-    ] {
-        let inner = rect.shrink(inset);
-        if inner.is_positive() {
-            p.rect_stroke(
-                inner,
-                (radius - inset).max(0.0),
-                Stroke::new(width, Color32::from_white_alpha((alpha * strength) as u8)),
-            );
-        }
-    }
-    let start = if vertical {
-        pos2(r.left() + 2.5, r.top() + round * 0.75)
-    } else {
-        pos2(r.left() + round * 0.75, r.top() + 2.5)
-    };
-    let end = if vertical {
-        pos2(start.x, r.bottom() - round * 0.75)
-    } else {
-        pos2(r.right() - round * 0.75, start.y)
-    };
-    if (end - start).length() > 1.0 {
-        p.line_segment(
-            [start, end],
-            Stroke::new(1.4_f32, Color32::from_white_alpha((215.0 * strength) as u8)),
-        );
-    }
+    // One light hairline, the Control Center's 25% white at the default strength.
+    p.rect_stroke(
+        rect.shrink(0.5),
+        (radius - 0.5).max(0.0),
+        Stroke::new(1.0_f32, veil(f32::from(highlights.min(100)) * 0.85)),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -699,6 +863,7 @@ enum Icon {
     Lock,
     Restart,
     SignOut,
+    Shield,
 }
 
 /// `steps + 1` points along an arc starting at `start` radians.
@@ -860,6 +1025,27 @@ fn glyph(p: &Painter, c: Pos2, icon: Icon, color: Color32) {
             outline.push(outline[0]);
             p.add(Shape::line(outline, Stroke::new(0.65_f32, color)));
         }
+        Icon::Shield => {
+            p.add(Shape::closed_line(
+                vec![
+                    c + vec2(-8.0, -7.0),
+                    c + vec2(0.0, -10.0),
+                    c + vec2(8.0, -7.0),
+                    c + vec2(7.0, 2.0),
+                    c + vec2(0.0, 9.0),
+                    c + vec2(-7.0, 2.0),
+                ],
+                Stroke::new(1.8_f32, color),
+            ));
+            p.add(Shape::line(
+                vec![
+                    c + vec2(-4.0, 0.0),
+                    c + vec2(-1.0, 3.0),
+                    c + vec2(4.0, -3.0),
+                ],
+                Stroke::new(1.8_f32, color),
+            ));
+        }
         Icon::Gear => {
             p.circle_stroke(c, 6.3, s);
             p.circle_stroke(c, 2.5, s);
@@ -1014,8 +1200,12 @@ struct Tile<'a> {
 }
 
 const TILE_DETAIL_W: f32 = 29.0;
-pub(crate) const QUICK_RADIUS: f32 = 16.0;
-const MODULE_RADIUS: f32 = 12.0;
+/// Distance from the top of a tile to the middle of its icon and labels.
+const TILE_LINE: f32 = 25.5;
+pub(crate) const QUICK_RADIUS: f32 = 20.0;
+const MODULE_RADIUS: f32 = 12.5;
+/// Size of every label in the Control Center except its heading.
+const QUICK_TEXT: f32 = 12.5;
 
 fn quick_light(p: Palette) -> bool {
     p.text.r() < 128
@@ -1025,7 +1215,7 @@ fn quick_hover(p: Palette) -> Color32 {
     if quick_light(p) {
         Color32::from_black_alpha(11)
     } else {
-        Color32::from_white_alpha(12)
+        veil(16.0)
     }
 }
 
@@ -1033,12 +1223,21 @@ fn quick_icon_background(p: Palette) -> Color32 {
     if quick_light(p) {
         Color32::from_black_alpha(17)
     } else {
-        Color32::from_white_alpha(25)
+        veil(34.0)
     }
 }
 
 fn quick_module(painter: &Painter, rect: Rect, p: Palette) {
     painter.rect_filled(rect, MODULE_RADIUS, p.tile);
+}
+
+/// Card colour of a switch that is on.
+fn quick_active(p: Palette) -> Color32 {
+    if quick_light(p) {
+        Color32::from_rgb(80, 80, 80).gamma_multiply(0.24)
+    } else {
+        Color32::from_rgb(217, 217, 217).gamma_multiply(0.24)
+    }
 }
 
 fn tile(ui: &mut Ui, rect: Rect, p: Palette, t: Tile<'_>, out: &mut Vec<Command>) {
@@ -1070,36 +1269,30 @@ fn tile(ui: &mut Ui, rect: Rect, p: Palette, t: Tile<'_>, out: &mut Vec<Command>
         WidgetInfo::labeled(WidgetType::Button, enabled, format!("{name}, {subtitle}"))
     });
     let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        MODULE_RADIUS,
+        if active { quick_active(p) } else { p.tile },
+    );
     if enabled && response.hovered() {
-        painter.rect_filled(main_rect.shrink(3.), 9., quick_hover(p));
+        painter.rect_filled(rect, MODULE_RADIUS, quick_hover(p));
     }
     if response.has_focus() && enabled {
-        focus_ring(painter, main_rect.shrink(2.), 9., p);
+        focus_ring(painter, rect.shrink(1.), MODULE_RADIUS - 1., p);
     }
-    let c = pos2(rect.left() + 22., rect.center().y);
-    let accent = match icon {
-        Icon::Airplane | Icon::Moon => Color32::from_rgb(190, 99, 27),
-        _ => p.accent,
-    };
-    let fill = if active {
-        accent
-    } else {
-        quick_icon_background(p)
-    };
-    painter.circle_filled(c, 15.5, fill);
+    let color = if enabled { p.text } else { p.muted };
     glyph(
         painter,
-        c,
+        pos2(rect.left() + 19., rect.top() + TILE_LINE),
         icon,
-        if active { Color32::WHITE } else { p.text },
+        color,
     );
     let labels = Rect::from_min_max(
-        pos2(rect.left() + 43., rect.top()),
-        pos2(main_rect.right() - 7., rect.bottom()),
+        pos2(rect.left() + 36., rect.top()),
+        pos2(main_rect.right() - 1., rect.top() + 2. * TILE_LINE),
     );
-    let title_size = if rect.width() < 155. { 12.0 } else { 13.0 };
-    fitted(painter, line_rect(labels, -7.), name, title_size, p.text);
-    fitted(painter, line_rect(labels, 8.), subtitle, 10.5, p.muted);
+    fitted(painter, line_rect(labels, -7.5), name, QUICK_TEXT, color);
+    fitted(painter, line_rect(labels, 7.5), subtitle, QUICK_TEXT, color);
     if enabled && response.clicked() {
         out.push(main);
     }
@@ -1112,12 +1305,17 @@ fn tile(ui: &mut Ui, rect: Rect, p: Palette, t: Tile<'_>, out: &mut Vec<Command>
     }
 
     if let Some(cmd) = details {
+        let detail_label = if matches!(&cmd, Command::Uri(target) if *target == uri::AIRPLANE) {
+            "Open Windows Airplane mode settings".to_owned()
+        } else {
+            format!("{name} details")
+        };
         let hit = Rect::from_min_max(pos2(rect.right() - TILE_DETAIL_W, rect.top()), rect.max);
         let response = ui.interact(hit, Id::new(("control-detail", id)), Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::Button, true, format!("{name} details"))
-        });
-        let button = Rect::from_center_size(hit.center(), vec2(23., 27.));
+        response
+            .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, detail_label.clone()));
+        let button =
+            Rect::from_center_size(pos2(hit.center().x, rect.top() + TILE_LINE), vec2(23., 27.));
         if response.hovered() {
             ui.painter().rect_filled(button, 7., quick_hover(p));
         }
@@ -1135,7 +1333,7 @@ fn tile(ui: &mut Ui, rect: Rect, p: Palette, t: Tile<'_>, out: &mut Vec<Command>
         }
         response
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(format!("{name} details"));
+            .on_hover_text(detail_label);
     }
 }
 
@@ -1305,14 +1503,41 @@ struct MediaLayout {
 }
 impl MediaLayout {
     fn new(rect: Rect) -> Option<Self> {
-        Self::with_artwork(rect, 36.)
+        let mut layout = Self::with_artwork(rect, 0.0)?;
+        layout.artwork = None;
+        layout.title = layout.title.map(|mut r| {
+            r.min.x = rect.left() + 12.0;
+            r
+        });
+        layout.artist = layout.artist.map(|mut r| {
+            r.min.x = rect.left() + 12.0;
+            r
+        });
+        Some(layout)
     }
-    fn open_area(&self) -> Option<Rect> {
-        let mut area = self.artwork?;
-        for details in [self.title, self.artist].into_iter().flatten() {
-            area = area.union(details);
+    fn reserve_pip(&mut self, rect: Rect) -> Option<Rect> {
+        let title = self.title.filter(|r| r.width() >= 40.0)?;
+        let area =
+            Rect::from_center_size(pos2(title.left() + 10.0, rect.center().y), vec2(20.0, 20.0));
+        self.title.as_mut().unwrap().min.x += 26.0;
+        if let Some(artist) = self.artist.as_mut() {
+            artist.min.x += 26.0;
         }
         Some(area)
+    }
+    fn open_area(&self) -> Option<Rect> {
+        self.details_area().map_or(self.artwork, |details| {
+            Some(
+                self.artwork
+                    .map_or(details, |artwork| artwork.union(details)),
+            )
+        })
+    }
+    fn details_area(&self) -> Option<Rect> {
+        [self.title, self.artist]
+            .into_iter()
+            .flatten()
+            .reduce(|a, b| a.union(b))
     }
     fn with_artwork(rect: Rect, artwork_limit: f32) -> Option<Self> {
         if rect.width() < 42.0 || rect.height() < 26.0 {
@@ -1486,6 +1711,7 @@ pub(crate) fn media_strip_has_cover(rect: Rect) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaStripAction {
     OpenSource,
+    PictureInPicture,
     Transport(crate::platform::media::Action),
 }
 
@@ -1510,10 +1736,15 @@ fn paint_media_strip(
     popup: bool,
 ) -> Option<MediaStripAction> {
     use crate::platform::media::Action;
-    let layout = if popup {
+    let mut layout = if popup {
         MediaLayout::with_artwork(rect.shrink2(vec2(6., 4.)), 48.)?
     } else {
         MediaLayout::new(rect)?
+    };
+    let pip_area = if !popup && media.pip_browser().is_some() {
+        layout.reserve_pip(rect)
+    } else {
+        None
     };
     let palette = if popup {
         quick_palette(light)
@@ -1525,21 +1756,8 @@ fn paint_media_strip(
     if popup {
         quick_module(painter, rect, palette);
     } else {
-        let radius = (rect.height() * 0.45).min(20.0);
-        painter.rect_filled(
-            rect,
-            radius,
-            if light {
-                Color32::from_rgb(242, 242, 247)
-            } else {
-                Color32::from_rgb(44, 44, 48)
-            },
-        );
-        painter.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(0.7_f32, palette.border.gamma_multiply(0.65)),
-        );
+        let radius = (rect.height() * 0.5).min(10.0);
+        painter.rect_filled(rect, radius, glass_tile(light));
     }
 
     let title = media
@@ -1555,7 +1773,10 @@ fn paint_media_strip(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(media.source_name.as_str());
     if let Some(area) = layout.artwork {
-        painter.rect_filled(area, 7.0, palette.tile);
+        // In the dock the cover or logo stands alone, without a tile behind it.
+        if popup {
+            painter.rect_filled(area, 7.0, palette.tile);
+        }
         if let Some(texture) = artwork {
             let [w, h] = texture.size();
             let scale = (area.width() / w.max(1) as f32).min(area.height() / h.max(1) as f32);
@@ -1609,8 +1830,35 @@ fn paint_media_strip(
     // area inside the player's child UI, excluding all playback controls.
     // The popup keeps its previous behavior; the dock's right-click is
     // handled by DockApp and must never activate the media application.
+    // For a video the picture has its own action, so only the text opens the app.
+    let picture_in_picture = pip_area.is_some_and(|area| {
+        painter.rect_stroke(area.shrink(3.0), 2.0, Stroke::new(1.0, palette.text));
+        painter.rect_filled(
+            Rect::from_min_size(area.center(), vec2(5.0, 4.0)),
+            1.0,
+            palette.text,
+        );
+        let response = child.interact(area, Id::new("dock-media-pip"), Sense::click());
+        response
+            .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Picture-in-picture"));
+        if response.hovered() {
+            child.painter().rect_stroke(
+                area.expand(1.0),
+                7.0,
+                Stroke::new(1.5, palette.text.gamma_multiply(0.55)),
+            );
+        }
+        let clicked = response.clicked();
+        response.on_hover_cursor(CursorIcon::PointingHand);
+        clicked
+    });
+    let open_area = if pip_area.is_some() {
+        layout.details_area()
+    } else {
+        layout.open_area()
+    };
     let open_source = !popup
-        && layout.open_area().is_some_and(|area| {
+        && open_area.is_some_and(|area| {
             let enabled = !media.source_id.is_empty();
             let response = child.interact(
                 area,
@@ -1672,7 +1920,9 @@ fn paint_media_strip(
             "Next track",
         )
     });
-    if open_source {
+    if picture_in_picture {
+        Some(MediaStripAction::PictureInPicture)
+    } else if open_source {
         Some(MediaStripAction::OpenSource)
     } else if previous {
         Some(MediaStripAction::Transport(Action::Previous))
@@ -1698,8 +1948,16 @@ struct QuickLayout {
     sound: bool,
 }
 impl QuickLayout {
-    const PAD: f32 = 12.;
-    const GAP: f32 = 8.;
+    // The design is 590 units wide; these are its distances at QUICK_WIDTH.
+    const LEFT: f32 = 28.;
+    const RIGHT: f32 = 23.;
+    const TOP: f32 = 76.;
+    const BOTTOM: f32 = 41.;
+    const CARD: f32 = 65.;
+    const COLUMN_GAP: f32 = 12.;
+    const ROW_GAP: f32 = 16.;
+    const SECTION_GAP: f32 = 29.;
+    const SLIDER_GAP: f32 = 21.;
     #[cfg(test)]
     fn height_for_width(width: f32) -> f32 {
         Self::with_settings(
@@ -1714,8 +1972,8 @@ impl QuickLayout {
     }
     fn with_settings(rect: Rect, settings: &Settings) -> Self {
         Self {
-            x: rect.left() + Self::PAD,
-            w: (rect.width() - 2. * Self::PAD).max(1.),
+            x: rect.left() + Self::LEFT,
+            w: (rect.width() - Self::LEFT - Self::RIGHT).max(1.),
             y: rect.top(),
             stacked: rect.width() < 330.,
             airplane: settings.cc_airplane,
@@ -1727,103 +1985,153 @@ impl QuickLayout {
     fn quick_actions(&self) -> usize {
         self.airplane as usize + self.night as usize
     }
-    fn slider_top(&self) -> f32 {
-        154. + if self.stacked {
-            self.quick_actions() as f32 * 56.
+    fn tiles_bottom(&self) -> f32 {
+        let rows = 2 + if self.stacked {
+            self.quick_actions()
         } else {
-            0.
+            0
+        };
+        Self::TOP + rows as f32 * (Self::CARD + Self::ROW_GAP) - Self::ROW_GAP
+    }
+    fn slider_top(&self) -> f32 {
+        self.tiles_bottom() + Self::SECTION_GAP
+    }
+    fn cards_bottom(&self) -> f32 {
+        match self.display as usize + self.sound as usize {
+            0 => self.tiles_bottom(),
+            n => self.slider_top() + n as f32 * (Self::CARD + Self::SLIDER_GAP) - Self::SLIDER_GAP,
         }
     }
     fn height(&self) -> f32 {
-        self.slider_top() + 70. * (self.display as usize + self.sound as usize) as f32 + 4.
+        self.cards_bottom() + Self::BOTTOM
     }
     fn header(&self) -> Rect {
-        Rect::from_min_size(pos2(self.x, self.y + 10.), vec2(self.w, 24.))
+        Rect::from_min_size(pos2(self.x, self.y + 22.), vec2(self.w, 28.))
     }
-    fn tile_rect(&self, col: usize, row: usize) -> Rect {
-        let left_w = if self.quick_actions() == 0 {
-            self.w
+    /// `column` 0 holds Wi-Fi and Bluetooth, 1 the two Windows switches.
+    fn tile_rect(&self, index: usize, column: usize) -> Rect {
+        let half = (self.w - Self::COLUMN_GAP) * 0.5;
+        let (x, w, row) = if self.stacked {
+            (self.x, self.w, column * 2 + index)
+        } else if self.quick_actions() == 0 {
+            (self.x, self.w, index)
         } else {
-            (self.w - Self::GAP) * 0.55
+            (
+                self.x + column as f32 * (half + Self::COLUMN_GAP),
+                half,
+                index,
+            )
         };
-        let (x, w, top, height, step) = match (self.stacked, row) {
-            (true, 0) => (self.x, self.w, 42., 52., 52.),
-            (true, _) => (self.x, self.w, 154., 48., 56.),
-            (false, 0) => (self.x, left_w, 42., 52., 52.),
-            (false, _) => (
-                self.x + left_w + Self::GAP,
-                self.w - left_w - Self::GAP,
-                42.,
-                48.,
-                56.,
-            ),
-        };
-        Rect::from_min_size(pos2(x, self.y + top + col as f32 * step), vec2(w, height))
+        let top = Self::TOP + row as f32 * (Self::CARD + Self::ROW_GAP);
+        Rect::from_min_size(pos2(x, self.y + top), vec2(w, Self::CARD))
     }
     fn slider_card(&self, row: usize) -> Rect {
         let slot = if row == 1 && !self.display { 0 } else { row };
-        let top = self.slider_top() + slot as f32 * 70.;
-        Rect::from_min_size(pos2(self.x, self.y + top), vec2(self.w, 62.))
+        let top = self.slider_top() + slot as f32 * (Self::CARD + Self::SLIDER_GAP);
+        Rect::from_min_size(pos2(self.x, self.y + top), vec2(self.w, Self::CARD))
     }
+    /// Hit area of a slider: its bar, plus room for the knob and the pointer.
     fn slider_rect(&self, row: usize) -> Rect {
         let card = self.slider_card(row);
         Rect::from_min_max(
-            pos2(card.left() + 43., card.top() + 29.),
-            pos2(card.right() - 40., card.top() + 56.),
+            pos2(card.left() + 16. - KNOB_OVERHANG, card.top() + 29.),
+            pos2(card.right() - 16. + KNOB_OVERHANG, card.top() + 56.),
         )
     }
     fn leading_button(&self, row: usize) -> Rect {
         let card = self.slider_card(row);
-        Rect::from_center_size(pos2(card.left() + 22., card.top() + 42.5), vec2(29., 29.))
+        Rect::from_center_size(pos2(card.left() + 26., card.top() + 15.5), vec2(26., 26.))
     }
     fn trailing_button(&self, row: usize) -> Rect {
         let card = self.slider_card(row);
-        Rect::from_center_size(pos2(card.right() - 21., card.top() + 42.5), vec2(27., 27.))
+        Rect::from_center_size(pos2(card.right() - 7., card.top() + 15.5), vec2(14., 24.))
     }
     fn media_rect(&self, bounds: Rect) -> Rect {
-        let top = bounds.top() + self.height() - 4.;
-        Rect::from_min_size(pos2(self.x, top), vec2(self.w, QUICK_MEDIA_HEIGHT - 8.))
+        let top = bounds.top() + self.cards_bottom() + Self::SLIDER_GAP;
+        Rect::from_min_size(
+            pos2(self.x, top),
+            vec2(self.w, QUICK_MEDIA_HEIGHT - Self::SLIDER_GAP),
+        )
     }
 }
 
 fn quick_palette(light: bool) -> Palette {
     let mut p = Palette::new(light);
-    // Neutral material, not the previous opaque blue cards. Near-opaque
-    // shell keeps text legible over bright and patterned wallpapers.
+    // Slate glass from the Control Center design, with a white-tinted twin for
+    // light mode. Near-opaque here; `quick_with_preferences` thins it when a
+    // real blur is underneath.
     if light {
-        p.panel = Color32::from_rgba_unmultiplied(244, 247, 252, 250);
-        p.tile = Color32::from_white_alpha(153);
-        p.border = Color32::from_black_alpha(42);
-        p.text = Color32::from_rgb(32, 32, 35);
-        p.muted = Color32::from_rgb(86, 87, 92);
-        p.accent = Color32::from_rgb(22, 111, 219);
+        p.panel = Color32::from_rgb(242, 242, 242).gamma_multiply(0.98);
+        p.tile = veil(118.0);
+        p.border = veil(165.0);
+        p.text = Color32::from_rgb(32, 32, 32);
+        p.muted = Color32::from_gray(58);
+        p.accent = Color32::from_gray(64);
+        p.on_accent = Color32::WHITE;
+        p.danger = Color32::from_rgb(150, 20, 15);
     } else {
-        p.panel = Color32::from_rgba_unmultiplied(26, 32, 42, 250);
-        p.tile = Color32::from_white_alpha(23);
-        p.border = Color32::from_white_alpha(53);
-        p.text = Color32::from_rgb(246, 246, 248);
-        p.muted = Color32::from_rgb(181, 182, 188);
-        p.accent = Color32::from_rgb(35, 124, 237);
+        p.panel = Color32::from_rgb(28, 28, 28).gamma_multiply(0.98);
+        p.tile = Color32::from_gray(217).gamma_multiply(0.18);
+        p.border = veil(64.0);
+        p.text = Color32::WHITE;
+        p.muted = Color32::from_gray(232);
+        p.accent = Color32::from_gray(217);
+        // The accent is light here, so what sits on it has to be dark.
+        p.on_accent = Color32::from_gray(28);
+        p.danger = Color32::from_rgb(255, 196, 190);
     }
-    p.on_accent = Color32::WHITE;
     p
 }
 
+/// The Control Center's card colour, for the grouped areas of the glass dock.
+pub(crate) fn glass_tile(light: bool) -> Color32 {
+    quick_palette(light).tile
+}
+
+/// Running and focused marks on the dock, neutral like the rest of the glass.
+pub(crate) fn dock_mark(light: bool) -> Color32 {
+    quick_palette(light).accent
+}
+
+/// Keep tint in one layer: `glass_fill` over an untinted blur.
+pub(crate) const QUICK_TINT: u8 = 0;
+
+/// The one fill behind every panel and window, following the dock's own opacity
+/// and transparency so all of them look the same.
+pub(crate) fn glass_fill(settings: &Settings, light: bool) -> Color32 {
+    let [r, g, b] = settings
+        .control_center_tint()
+        .unwrap_or_else(|| crate::dock_features::glass_base(light));
+    let alpha =
+        crate::dock_features::glass_alpha(settings.opacity, settings.glass_transparency, true);
+    Color32::from_rgb(r, g, b).gamma_multiply(alpha.round() / 255.0)
+}
+
+/// Tell the surfaces drawn in this viewport which glass is behind them. `None`
+/// means no blur is showing, so they paint their solid background.
+pub(crate) fn set_surface_glass(ctx: &Context, fill: Option<Color32>) {
+    let id = Id::new(("surface-glass", ctx.viewport_id()));
+    ctx.data_mut(|d| d.insert_temp(id, fill));
+}
+
+fn surface_glass(ctx: &Context) -> Option<Color32> {
+    let id = Id::new(("surface-glass", ctx.viewport_id()));
+    ctx.data(|d| d.get_temp::<Option<Color32>>(id)).flatten()
+}
+/// Opacity of the blur under the Control Center. Windows blurs so strongly that
+/// nothing behind stays recognisable and the panel passes for a solid one, so
+/// the rest of this lets the real windows show through.
+pub(crate) const QUICK_BLUR: f32 = 0.95;
+/// Gaussian standard deviation in DIPs; start at Figma's background blur value and visually verify.
+pub(crate) const QUICK_BLUR_SIGMA: f32 = 48.0;
+
 fn paint_quick_shell(painter: &Painter, rect: Rect, p: Palette) {
     painter.rect_filled(rect, QUICK_RADIUS, p.panel);
-    painter.rect_stroke(rect, QUICK_RADIUS, Stroke::new(1.0_f32, p.border));
-    // One quiet edge highlight: no gradient or fake specular streaks.
-    let inset = rect.shrink(1.);
-    if inset.is_positive() {
-        painter.rect_stroke(
-            inset,
-            QUICK_RADIUS - 1.,
-            Stroke::new(
-                0.6_f32,
-                Color32::from_white_alpha(if quick_light(p) { 120 } else { 14 }),
-            ),
-        );
-    }
+    painter.rect_stroke(
+        rect.shrink(0.5),
+        QUICK_RADIUS - 0.5,
+        Stroke::new(1.0_f32, p.border),
+    );
 }
 
 /// Draw Control Center without side effects unless a control is acted on.
@@ -1880,12 +2188,9 @@ pub(crate) fn quick_with_preferences(
     let light = state.light;
     let mut p = quick_palette(light);
     if native_glass {
-        // Reduce tint only when a native acrylic surface is underneath.
-        p.panel = if light {
-            Color32::from_rgba_unmultiplied(240, 246, 255, 155)
-        } else {
-            Color32::from_rgba_unmultiplied(24, 32, 45, 185)
-        };
+        p.panel = glass_fill(preferences, light);
+    } else if let Some([r, g, b]) = preferences.control_center_tint() {
+        p.panel = Color32::from_rgb(r, g, b).gamma_multiply(0.98);
     }
     paint_quick_shell(ui.painter(), rect, p);
     let mut render = |ui: &mut Ui, bounds: Rect| {
@@ -1967,7 +2272,7 @@ fn quick_content(ui: &mut Ui, l: &QuickLayout, state: &State<'_>, out: &mut Vec<
         } else {
             p.text
         };
-        fitted(ui.painter(), title, notice, 11.5, color);
+        fitted(ui.painter(), title, notice, QUICK_TEXT, color);
         let details = match error_suggestion(notice) {
             Some(hint) => format!("{notice}\n\nWhat to try: {hint}"),
             None => notice.to_owned(),
@@ -1976,7 +2281,7 @@ fn quick_content(ui: &mut Ui, l: &QuickLayout, state: &State<'_>, out: &mut Vec<
             .on_hover_text(details);
     } else {
         // A single restrained heading; no redundant status chips.
-        fitted(ui.painter(), title, "Control Center", 14., p.text);
+        fitted(ui.painter(), title, "Control Center", 17.5, p.text);
     }
     if quick_icon_button(
         ui,
@@ -2061,20 +2366,6 @@ fn quick_tiles(
 
     let wifi_rect = l.tile_rect(0, 0);
     let bt_rect = l.tile_rect(1, 0);
-    quick_module(ui.painter(), wifi_rect.union(bt_rect), p);
-    // Fine separator aligned with labels rather than splitting the whole card.
-    let separator = if quick_light(p) {
-        Color32::from_black_alpha(15)
-    } else {
-        Color32::from_white_alpha(19)
-    };
-    ui.painter().line_segment(
-        [
-            pos2(bt_rect.left() + 43., bt_rect.top()),
-            pos2(bt_rect.right() - 12., bt_rect.top()),
-        ],
-        Stroke::new(1.0_f32, separator),
-    );
     for (rect, t) in [
         (
             wifi_rect,
@@ -2130,7 +2421,6 @@ fn quick_tiles(
             continue;
         }
         let rect = l.tile_rect(if col == 1 && !l.airplane { 0 } else { col }, 1);
-        quick_module(ui.painter(), rect, p);
         let pending = state.native_switches.pending;
         let subtitle = if pending == Some(which) {
             "Applying…"
@@ -2138,8 +2428,8 @@ fn quick_tiles(
             // Cached status is last verified, not a live OS query. Clicking
             // always rereads the actual Windows state before toggling.
             match status {
-                Some(true) => "Last seen on",
-                Some(false) => "Last seen off",
+                Some(true) => "On",
+                Some(false) => "Off",
                 None => "Click to toggle",
             }
         };
@@ -2156,22 +2446,28 @@ fn quick_tiles(
                 active: status == Some(true),
                 enabled: pending.is_none(),
                 main,
-                details: None,
+                details: if which == Switch::Airplane {
+                    Some(Command::Uri(settings_uri))
+                } else {
+                    None
+                },
             },
             out,
         );
-        if pending.is_none()
-            && ui.input(|i| {
-                i.pointer.secondary_clicked()
-                    && i.pointer
-                        .interact_pos()
-                        .is_some_and(|pos| rect.contains(pos))
-            })
-        {
+        if ui.input(|i| {
+            i.pointer.secondary_clicked()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|pos| rect.contains(pos))
+        }) {
             out.push(Command::Uri(settings_uri));
         }
     }
 }
+
+const KNOB_RADIUS: f32 = 7.0;
+/// How far the knob may reach past either end of its bar.
+const KNOB_OVERHANG: f32 = 4.0;
 
 /// Pill-shaped track and thumb with the same geometry for pointer and keyboard
 /// input. No native-shell changes: only emit actual user-driven commands.
@@ -2194,9 +2490,8 @@ fn quick_level(
         },
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, enabled, name));
-    let radius = 10.;
-    let x0 = rect.left() + radius;
-    let x1 = (rect.right() - radius).max(x0 + 1.);
+    let x0 = rect.left() + KNOB_RADIUS;
+    let x1 = (rect.right() - KNOB_RADIUS).max(x0 + 1.);
     let current = value.unwrap_or(0).min(100);
     let mut next = current;
     if enabled {
@@ -2229,50 +2524,39 @@ fn quick_level(
     }
     let painter = ui.painter();
     let cy = rect.center().y;
-    let track = Rect::from_min_max(pos2(rect.left(), cy - 8.), pos2(rect.right(), cy + 8.));
-    let rail = if quick_light(p) {
-        Color32::from_black_alpha(32)
+    let track = Rect::from_min_max(
+        pos2(rect.left() + KNOB_OVERHANG, cy - 4.),
+        pos2(rect.right() - KNOB_OVERHANG, cy + 4.),
+    );
+    let (rail, fill) = if quick_light(p) {
+        (Color32::from_black_alpha(60), Color32::from_gray(64))
     } else {
-        Color32::from_black_alpha(61)
+        let bar = Color32::from_gray(217);
+        (bar.gamma_multiply(0.35), bar)
     };
-    painter.rect_filled(track, 8., rail);
+    painter.rect_filled(track, 4., rail);
     if enabled {
         let knob = x0 + (x1 - x0) * (next as f32 / 100.);
-        let fill = if quick_light(p) {
-            Color32::from_rgb(255, 255, 255)
-        } else {
-            Color32::from_rgb(223, 224, 228)
-        };
         let selected = Rect::from_min_max(track.min, pos2(knob, track.bottom()));
         if selected.is_positive() {
-            painter.rect_filled(selected, 8., fill);
+            painter.rect_filled(selected, 4., fill);
         }
         let c = pos2(knob, cy);
-        painter.circle_filled(
-            c + vec2(0., 1.),
-            radius + 0.4,
-            Color32::from_black_alpha(20),
-        );
-        painter.circle_filled(c, radius, Color32::WHITE);
-        painter.circle_stroke(
-            c,
-            radius,
-            Stroke::new(0.65_f32, Color32::from_black_alpha(32)),
-        );
+        painter.circle_filled(c, KNOB_RADIUS, fill);
+        if quick_light(p) {
+            painter.circle_stroke(
+                c,
+                KNOB_RADIUS,
+                Stroke::new(0.8_f32, Color32::from_black_alpha(40)),
+            );
+        }
         if response.has_focus() {
-            focus_ring(painter, rect, 13., p);
+            focus_ring(painter, rect.shrink2(vec2(0., 4.)), 9., p);
         }
         response
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(format!("{name}: {next}%"));
     } else {
-        fitted(
-            painter,
-            rect.shrink2(vec2(8., 0.)),
-            "Unavailable",
-            10.5,
-            p.muted,
-        );
         response.on_hover_text(format!("{name} is unavailable on this device"));
     }
     enabled.then_some(next)
@@ -2319,10 +2603,10 @@ fn quick_sliders(
         let card = l.slider_card(row);
         quick_module(ui.painter(), card, p);
         let title_rect = Rect::from_min_max(
-            pos2(card.left() + 12., card.top() + 6.),
-            pos2(card.right() - 63., card.top() + 25.),
+            pos2(card.left() + 43., card.top() + 6.),
+            pos2(card.right() - 90., card.top() + 25.),
         );
-        fitted(ui.painter(), title_rect, title, 13., p.text);
+        fitted(ui.painter(), title_rect, title, QUICK_TEXT, p.text);
         if row == 0 {
             glyph(
                 ui.painter(),
@@ -2352,16 +2636,15 @@ fn quick_sliders(
             }
         }
         // Values sit in the module's title line, never on the draggable track.
-        if let Some(n) = next {
-            text(
-                ui.painter(),
-                pos2(card.right() - 12., card.top() + 15.5),
-                Align2::RIGHT_CENTER,
-                &format!("{n}%"),
-                11.,
-                p.muted,
-            );
-        }
+        let shown = next.map_or_else(|| "Unavailable".to_owned(), |n| format!("{n}%"));
+        text(
+            ui.painter(),
+            pos2(card.right() - 16., card.top() + 15.5),
+            Align2::RIGHT_CENTER,
+            &shown,
+            QUICK_TEXT,
+            p.text,
+        );
         let output_tip = if row == 1 && !audio.device.trim().is_empty() {
             format!("{tip} · {}", audio.device)
         } else {
@@ -2386,21 +2669,23 @@ fn quick_sliders(
 }
 
 // ---------------------------------------------------------------------------
-// CleanDock settings
+// DesktopUI settings
 // ---------------------------------------------------------------------------
 
-fn required_artwork() -> [(&'static str, &'static [u8]); 14] {
+fn required_artwork() -> [(&'static str, &'static [u8]); 16] {
     [
         (
             "Application",
-            include_bytes!(concat!(env!("OUT_DIR"), "/cleandock.ico")).as_slice(),
+            include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI.ico")).as_slice(),
         ),
         (
             "Start",
-            include_bytes!(concat!(env!("OUT_DIR"), "/cleandock-startmenu.ico")).as_slice(),
+            include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI-startmenu.ico")).as_slice(),
         ),
         ("Settings light", settings_app_artwork(true).1),
         ("Settings dark", settings_app_artwork(false).1),
+        ("Recycle Bin empty", recycle_bin_artwork(false).1),
+        ("Recycle Bin full", recycle_bin_artwork(true).1),
         (
             "General light",
             tab_artwork(SettingsTab::System, Palette::new(true)).1,
@@ -2463,7 +2748,7 @@ pub(crate) fn invalid_embedded_artwork() -> &'static [&'static str] {
 #[cfg(test)]
 #[test]
 fn required_release_artwork_decodes() {
-    if option_env!("CLEANDOCK_REQUIRE_ICONS") == Some("1") {
+    if option_env!("DESKTOPUI_REQUIRE_ICONS") == Some("1") {
         assert!(
             invalid_embedded_artwork().is_empty(),
             "{:?}",
@@ -2536,19 +2821,55 @@ fn tab_artwork(tab: SettingsTab, p: Palette) -> (&'static str, &'static [u8]) {
             }
         }
         SettingsTab::About => {
+            let light =
+                include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Light.ico")).as_slice();
+            let dark =
+                include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")).as_slice();
+            if (quick_light(p) && !light.is_empty()) || dark.is_empty() {
+                ("about-artwork-light", light)
+            } else {
+                ("about-artwork-dark", dark)
+            }
+        }
+        SettingsTab::ControlCenter => {
             if quick_light(p) {
                 (
-                    "about-artwork-light",
-                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Light.ico")),
+                    "controlcenter-artwork-light",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsControlCenter-Light.ico")),
                 )
             } else {
                 (
-                    "about-artwork-dark",
-                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingAbout-Icon.ico")),
+                    "controlcenter-artwork-dark",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsControlCenter-Dark.ico")),
                 )
             }
         }
-        SettingsTab::ControlCenter => ("control-center-glyph", &[]),
+        SettingsTab::Privacy => {
+            if quick_light(p) {
+                (
+                    "privacysafety-artwork-light",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsPrivacySafety-Light.ico")),
+                )
+            } else {
+                (
+                    "privacysafety-artwork-dark",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsPrivacySafety-Dark.ico")),
+                )
+            }
+        }
+        SettingsTab::Issues => {
+            if quick_light(p) {
+                (
+                    "issues-artwork-light",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsIssues-Light.ico")),
+                )
+            } else {
+                (
+                    "issues-artwork-dark",
+                    include_bytes!(concat!(env!("OUT_DIR"), "/SettingsIssues-Dark.ico")),
+                )
+            }
+        }
     }
 }
 
@@ -2705,6 +3026,8 @@ fn open_settings_link<P: Copy + Send + Sync + 'static>(ctx: &Context, tab: Setti
         d.insert_temp(Id::new(tab.id()), page);
         d.insert_temp(Id::new("settings-direct-tab"), Some(tab));
         d.insert_temp(Id::new("settings-search"), String::new());
+        d.insert_temp(Id::new("individual-settings-search"), String::new());
+        d.remove::<String>(Id::new("setting-anchor"));
     });
     ctx.request_repaint();
 }
@@ -2763,8 +3086,43 @@ pub(crate) struct Compatibility {
     pub monitors: usize,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct ReleaseSafetyState {
+    pub preview_seconds: Option<u64>,
+    pub history: Vec<Vec<String>>,
+    pub presentation: bool,
+    pub remote: bool,
+    pub os_reduced_motion: bool,
+    pub constrained_memory: bool,
+    pub idle_displays: usize,
+    pub idle_session: bool,
+    pub health_misses: u64,
+    pub paused: bool,
+    pub texture_bytes: usize,
+    pub settings_pending: bool,
+    pub repair_pending: bool,
+}
+
+pub(crate) fn set_release_safety_state(ctx: &Context, state: ReleaseSafetyState) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("release-safety-state"), state));
+}
+
+fn release_safety_state(ctx: &Context) -> ReleaseSafetyState {
+    ctx.data_mut(|d| {
+        d.get_temp::<ReleaseSafetyState>(Id::new("release-safety-state"))
+            .unwrap_or_default()
+    })
+}
+
+pub(crate) fn clear_diagnostic_log() {
+    diagnostics_log()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
 pub(crate) fn set_compatibility(ctx: &Context, value: Compatibility) {
-    ctx.data_mut(|d| d.insert_temp(Id::new("cleandock-compatibility"), value));
+    ctx.data_mut(|d| d.insert_temp(Id::new("desktopui-compatibility"), value));
 }
 
 #[derive(Clone)]
@@ -2791,7 +3149,7 @@ pub(crate) fn set_display_info(ctx: &Context, monitors: &[crate::platform::monit
             primary: m.primary,
         })
         .collect();
-    ctx.data_mut(|d| d.insert_temp(Id::new("cleandock-display-info"), displays));
+    ctx.data_mut(|d| d.insert_temp(Id::new("desktopui-display-info"), displays));
 }
 /// Eframe submits related viewports together. Use the slowest active dock
 /// display so the shared animation loop cannot run faster than one of them.
@@ -2817,7 +3175,7 @@ fn display_frame_ceiling(displays: &[DisplayInfo], settings: &Settings) -> u32 {
 }
 fn display_info(ctx: &Context) -> Vec<DisplayInfo> {
     ctx.data_mut(|d| {
-        d.get_temp::<Vec<DisplayInfo>>(Id::new("cleandock-display-info"))
+        d.get_temp::<Vec<DisplayInfo>>(Id::new("desktopui-display-info"))
             .unwrap_or_default()
     })
 }
@@ -2825,6 +3183,16 @@ fn display_info(ctx: &Context) -> Vec<DisplayInfo> {
 static DIAGNOSTIC_LOGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static STARTED_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 static WORKERS_READY: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+static STARTUP_STAGES: std::sync::Mutex<Vec<(&'static str, std::time::Duration)>> =
+    std::sync::Mutex::new(Vec::new());
+pub(crate) fn record_startup_stage(name: &'static str) {
+    if let Some(start) = STARTED_AT.get() {
+        let mut stages = STARTUP_STAGES.lock().unwrap_or_else(|e| e.into_inner());
+        if stages.len() < 12 {
+            stages.push((name, start.elapsed()));
+        }
+    }
+}
 static FIRST_FRAME: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
 static CONFLICTS: std::sync::Mutex<ConflictSources> = std::sync::Mutex::new(ConflictSources {
     windows: Vec::new(),
@@ -2966,11 +3334,22 @@ fn startup_summary() -> String {
             .map(|d| format!("{:.0} ms", d.as_secs_f64() * 1000.0))
             .unwrap_or_else(|| "Not recorded".into())
     };
-    format!(
+    let mut report = format!(
         "Startup to worker launch: {}\nStartup to first dock UI frame: {}",
         duration(WORKERS_READY.get()),
         duration(FIRST_FRAME.get())
-    )
+    );
+    let stages = STARTUP_STAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut previous = std::time::Duration::ZERO;
+    for (name, elapsed) in stages.iter() {
+        report.push_str(&format!(
+            "\n{name}: {:.0} ms (stage {:.0} ms)",
+            elapsed.as_secs_f64() * 1000.0,
+            elapsed.saturating_sub(previous).as_secs_f64() * 1000.0
+        ));
+        previous = *elapsed;
+    }
+    report
 }
 
 fn diagnostics_log() -> &'static std::sync::Mutex<std::collections::VecDeque<String>> {
@@ -3026,6 +3405,9 @@ pub(crate) fn record_diagnostic(message: &str) {
         return;
     };
     let mut log = diagnostics_log().lock().unwrap_or_else(|e| e.into_inner());
+    if log.back().is_some_and(|last| last == category) {
+        return;
+    }
     if log.len() >= 20 {
         log.pop_front();
     }
@@ -3066,7 +3448,7 @@ fn compatibility_rows(info: Compatibility) -> [(&'static str, &'static str); 5] 
 
 fn diagnostics_card(ui: &mut Ui, p: Palette) {
     let info = ui.ctx().data_mut(|d| {
-        d.get_temp::<Compatibility>(Id::new("cleandock-compatibility"))
+        d.get_temp::<Compatibility>(Id::new("desktopui-compatibility"))
             .unwrap_or_default()
     });
     settings_card(ui, p, "Compatibility", |ui| {
@@ -3080,7 +3462,7 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
     });
     settings_card(ui, p, "Diagnostics & support", |ui| {
         let mut report = format!(
-            "CleanDock {}\nSafe mode: {}\nDisplays: {}\n",
+            "DesktopUI {}\nSafe mode: {}\nDisplays: {}\n",
             env!("CARGO_PKG_VERSION"),
             info.safe_mode,
             info.monitors
@@ -3115,7 +3497,7 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
         }
         report.push_str(&format!(
             "Build revision: {}\nBuild profile: {}\n{}\n",
-            env!("CLEANDOCK_BUILD_REVISION"),
+            env!("DESKTOPUI_BUILD_REVISION"),
             if cfg!(debug_assertions) {
                 "Debug"
             } else {
@@ -3137,7 +3519,7 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
         ui.add(Label::new(RichText::new("Only allowlisted status categories are included; no usernames, file paths, device identifiers, notification messages or raw errors. Review before sharing. Nothing is uploaded automatically.").small().color(p.muted)).wrap());
         ui.label(startup_summary());
         if info.safe_mode && crate::startup_health::automatic_safe_mode() {
-            msg(ui, p, "Startup recovery is active. If runtime-health.toml is unreadable, close CleanDock and rename that file; do not remove taskbar recovery journals.");
+            msg(ui, p, "Startup recovery is active. If runtime-health.toml is unreadable, close DesktopUI and rename that file; do not remove taskbar recovery journals.");
         }
         if let Some(warning) = conflict_warning() {
             ui.label(RichText::new(warning).color(p.danger));
@@ -3150,10 +3532,10 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
                 ui.output_mut(|o| o.copied_text = report.clone());
             }
             if ui.button("Export diagnostics").clicked() {
-                let path = crate::settings::dir().join("CleanDock-diagnostics.txt");
+                let path = crate::settings::dir().join("DesktopUI-diagnostics.txt");
                 let status = match crate::settings::write_atomic(&path, report.as_bytes()) {
                     Ok(()) => {
-                        "Saved CleanDock-diagnostics.txt in your CleanDock preferences folder."
+                        "Saved DesktopUI-diagnostics.txt in your DesktopUI preferences folder."
                             .to_owned()
                     }
                     Err(_) => {
@@ -3180,25 +3562,47 @@ fn diagnostics_card(ui: &mut Ui, p: Palette) {
     });
 }
 
+/// What the user chose in the welcome window this frame.
+pub(crate) struct WelcomeAction {
+    pub done: bool,
+    pub open_settings: bool,
+    pub import_pins: bool,
+}
+
 pub(crate) fn welcome_window(
     ctx: &Context,
     settings: &Settings,
     light: bool,
     show_next: &mut bool,
-) -> (bool, bool) {
-    let p = Palette::for_settings(light, !settings.classic_settings_ui);
+    importing: bool,
+    import_status: Option<&str>,
+) -> WelcomeAction {
+    let mut p = Palette::for_settings(light, !settings.classic_settings_ui);
+    if !settings.high_contrast_settings {
+        p = p.on_glass(ctx, light);
+    }
     let mut done = false;
     let mut open_settings = false;
+    let mut import_pins = false;
     CentralPanel::default().frame(Frame::none().fill(p.panel).inner_margin(22.0)).show(ctx, |ui| {
         p.apply_settings(ui, light);
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(80.0, 80.0), Sense::hover());
-                settings_app_icon(ui.painter(), r.shrink(5.0), light, settings.icon_shape);
-                ui.label(RichText::new("Welcome to CleanDock").size(28.0).strong().color(p.text));
+                app_logo(ui.painter(), r, light, settings.icon_shape);
+                ui.label(RichText::new("Welcome to DesktopUI").size(28.0).strong().color(p.text));
                 ui.label(RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).color(p.muted));
             });
             ui.add_space(8.0);
+            let id = Id::new("welcome-step");
+            let mut step = ui.ctx().data_mut(|d| d.get_temp::<usize>(id).unwrap_or(0));
+            ui.label(format!("Step {} of 3", step + 1));
+            if step == 0 {
+            settings_card(ui, p, "Bring your pinned apps", |ui| {
+                msg(ui, p, "Copy the apps pinned to your Windows taskbar into the dock. Your taskbar stays as it is.");
+                if ui.add_enabled(!importing, Button::new("Import pinned apps")).clicked() { import_pins = true; }
+                if let Some(status) = import_status { msg(ui, p, status); }
+            });
             settings_card(ui, p, "Make your desktop yours", |ui| {
                 ui.label(RichText::new("Floating mode").strong().color(p.text));
                 msg(ui, p, "Keep the Windows taskbar alongside your dock.");
@@ -3206,38 +3610,60 @@ pub(crate) fn welcome_window(
                 msg(ui, p, "Choose this in Settings when you're ready to replace the Windows taskbar.");
                 msg(ui, p, "Customize your dock, reveal it on hover, and explore Control Center.");
             });
-            settings_switch(ui, p, show_next, "Show welcome screen when I open CleanDock");
+            } else if step == 1 {
+                settings_card(ui, p, "Privacy and system integration", |ui| {
+                    msg(ui, p, "Start with the Windows taskbar intact. Advanced integrations and global shortcuts are optional. DesktopUI asks before changing Windows settings.");
+                    msg(ui, p, "Privacy & Safety contains permission controls, system recovery, and local diagnostics.");
+                });
+            } else {
+                settings_card(ui, p, "You're ready", |ui| {
+                    msg(ui, p, "Customize your dock and choose whether to enable additional features.");
+                    settings_switch(ui, p, show_next, "Show welcome screen when I open DesktopUI");
+                });
+            }
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Continue").clicked() { done = true; }
+                if step > 0 && ui.button("Back").clicked() { step -= 1; }
+                if step < 2 {
+                    if ui.button("Next").clicked() { step += 1; }
+                } else if ui.button("Finish").clicked() { done = true; }
                 if ui.button("Open Settings").clicked() { open_settings = true; }
+                if ui.button("Skip setup").clicked() { done = true; }
             });
+            ui.ctx().data_mut(|d| d.insert_temp(id, step));
         });
     });
-    (done, open_settings)
+    WelcomeAction {
+        done,
+        open_settings,
+        import_pins,
+    }
 }
 
-pub(crate) fn open_release_notes(ctx: &Context) {
+pub(crate) fn open_whats_new_page(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(Id::new(SettingsTab::Updates.id()), InfoPage::Fourth));
 }
 
-pub(crate) fn whats_new_window(ctx: &Context, settings: &Settings, light: bool) -> (bool, bool) {
-    let p = Palette::for_settings(light, !settings.classic_settings_ui);
+pub(crate) fn whats_new_window(ctx: &Context, settings: &Settings, light: bool) -> bool {
+    let mut p = Palette::for_settings(light, !settings.classic_settings_ui);
+    if !settings.high_contrast_settings {
+        p = p.on_glass(ctx, light);
+    }
     ctx.set_visuals(p.settings_visuals(light));
     let mut done = false;
-    let mut notes = false;
     TopBottomPanel::bottom("whats-new-actions")
-        .frame(Frame::none().fill(p.tile).inner_margin(14.0))
+        .frame(
+            Frame::none()
+                .fill(if p.is_glass() { p.panel } else { p.tile })
+                .inner_margin(14.0),
+        )
         .show(ctx, |ui| {
             p.apply_settings(ui, light);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Full release notes").clicked() {
-                    notes = true;
-                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(
                             Button::new(
-                                RichText::new("Continue to CleanDock")
+                                RichText::new("Continue to DesktopUI")
                                     .strong()
                                     .color(p.on_accent),
                             )
@@ -3261,7 +3687,7 @@ pub(crate) fn whats_new_window(ctx: &Context, settings: &Settings, light: bool) 
                         let (rect, _) = ui.allocate_exact_size(vec2(70.0, 70.0), Sense::hover());
                         settings_app_icon(ui.painter(), rect, light, settings.icon_shape);
                         ui.label(
-                            RichText::new("What's new in CleanDock")
+                            RichText::new("What's new in DesktopUI")
                                 .size(25.0)
                                 .strong()
                                 .color(p.text),
@@ -3275,7 +3701,7 @@ pub(crate) fn whats_new_window(ctx: &Context, settings: &Settings, light: bool) 
                     changelog_ui::installed_highlights(ui, p);
                 });
         });
-    (done, notes)
+    done
 }
 
 fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command>) {
@@ -3293,7 +3719,7 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
                     let (rect, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
                     settings_app_icon(ui.painter(), rect, quick_light(p), IconShape::Native);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("CleanDock").size(23.0).strong().color(p.text));
+                        ui.label(RichText::new("DesktopUI").size(23.0).strong().color(p.text));
                         ui.label(
                             RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
                                 .color(p.muted),
@@ -3308,7 +3734,7 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
                     } else {
                         "Release"
                     },
-                    env!("CLEANDOCK_BUILD_REVISION")
+                    env!("DESKTOPUI_BUILD_REVISION")
                 ));
                 ui.label("Windows desktop enhancement");
                 if ui.button("What's new").clicked() {
@@ -3350,12 +3776,16 @@ fn about_tab(ui: &mut Ui, p: Palette, settings: &Settings, out: &mut Vec<Command
                 }
             });
         }
-        InfoPage::Fourth => diagnostics_card(ui, p),
-        InfoPage::Fifth => settings_card(ui, p, "Policies", |ui| {
-            ui.hyperlink_to("Terms of Service", "https://cleandock-web.web.app/Terms");
-            ui.hyperlink_to(
-                "Privacy Policy",
-                "https://cleandock-web.web.app/Privacy-Policy",
+        InfoPage::Fourth => safety_settings::support(ui, p),
+
+        InfoPage::Fifth => settings_card(ui, p, "Privacy & Safety", |ui| {
+            if ui.button("Open Privacy & Safety").clicked() {
+                open_settings_link(ui.ctx(), SettingsTab::Privacy, ());
+            }
+            msg(
+                ui,
+                p,
+                "Legal information and data controls are available in Privacy & Safety.",
             );
             ui.label("Independent project. Not affiliated with Apple or Microsoft.");
         }),
@@ -3400,14 +3830,15 @@ fn control_center_settings(ui: &mut Ui, p: Palette, next: &mut Settings) {
             p,
             &mut next.control_center_blur,
             true,
-            "Frosted glass for Control Center and notifications",
+            "Frosted glass for panels and windows",
         );
     });
 }
 
 fn settings_card(ui: &mut Ui, p: Palette, title: &str, body: impl FnOnce(&mut Ui)) {
     if !title.is_empty() {
-        ui.label(RichText::new(title).size(17.0).strong().color(p.text));
+        let response = ui.label(RichText::new(title).size(17.0).strong().color(p.text));
+        safety_settings::anchor(ui, &response, title);
     }
     Frame::none()
         .fill(p.tile)
@@ -3647,7 +4078,11 @@ fn settings_choice<T: Copy + PartialEq>(
 }
 
 fn settings_motion_enabled(settings: &Settings) -> bool {
-    settings.animations && !settings.reduced_motion && !settings.low_resource_mode
+    settings.animations
+        && !settings.reduced_motion
+        && !settings.low_resource_mode
+        && !(settings.follow_windows_motion
+            && crate::platform::process_metrics::system_reduced_motion())
 }
 
 fn settings_activated(ui: &Ui, response: &Response) -> bool {
@@ -3701,6 +4136,7 @@ fn settings_detail_switch(
     }
     response
         .widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, label));
+    safety_settings::anchor(ui, &response, label);
     if response.hovered() && ui.is_enabled() {
         ui.painter().rect_filled(rect, 9.0, quick_hover(p));
     }
@@ -3733,6 +4169,9 @@ fn settings_detail_switch(
     };
     let active = if *value {
         p.accent
+    } else if p.is_glass() {
+        // The white knob has to show on it whatever is behind the glass.
+        Color32::from_black_alpha(if quick_light(p) { 110 } else { 95 })
     } else if quick_light(p) {
         Color32::from_rgb(107, 119, 137)
     } else {
@@ -3771,6 +4210,34 @@ fn factory_settings() -> &'static Settings {
     DEFAULTS.get_or_init(Settings::default)
 }
 
+/// "Reset" beside a setting, underlined while there is something to reset. It is
+/// not disabled otherwise, because egui would fade the text into the glass.
+fn reset_link(ui: &mut Ui, p: Palette, label: &str, changed: bool) -> bool {
+    let (text, sense) = if changed {
+        (
+            RichText::new("Reset").color(p.text).underline(),
+            Sense::click(),
+        )
+    } else {
+        (RichText::new("Reset").color(p.muted), Sense::hover())
+    };
+    let reset = ui
+        .add(Button::new(text).small().frame(false).sense(sense))
+        .on_hover_text(if changed {
+            format!("Reset {label} only")
+        } else {
+            format!("{label} is already at its default")
+        });
+    reset.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled() && changed,
+            format!("Reset {label}"),
+        )
+    });
+    changed && reset.clicked()
+}
+
 fn resettable_switch(
     ui: &mut Ui,
     p: Palette,
@@ -3791,22 +4258,7 @@ fn resettable_detail_switch(
     icon: Option<Icon>,
 ) -> Response {
     let reset_button = |ui: &mut Ui, value: &mut bool, response: &mut Response| {
-        let reset = ui
-            .add_enabled(
-                *value != default,
-                Button::new(RichText::new("Reset").color(p.accent))
-                    .small()
-                    .frame(false),
-            )
-            .on_hover_text(format!("Reset {label} only"));
-        reset.widget_info(|| {
-            WidgetInfo::labeled(
-                WidgetType::Button,
-                ui.is_enabled() && *value != default,
-                format!("Reset {label}"),
-            )
-        });
-        if reset.clicked() {
+        if reset_link(ui, p, label, *value != default) {
             *value = default;
             response.mark_changed();
         }
@@ -3837,23 +4289,9 @@ fn setting_heading<T: Copy + PartialEq>(
     label: &str,
 ) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(label).strong().color(p.text));
-        let reset = ui
-            .add_enabled(
-                *value != default,
-                Button::new(RichText::new("Reset").color(p.accent))
-                    .small()
-                    .frame(false),
-            )
-            .on_hover_text(format!("Reset {label} only"));
-        reset.widget_info(|| {
-            WidgetInfo::labeled(
-                WidgetType::Button,
-                ui.is_enabled() && *value != default,
-                format!("Reset {label}"),
-            )
-        });
-        if reset.clicked() {
+        let response = ui.label(RichText::new(label).strong().color(p.text));
+        safety_settings::anchor(ui, &response, label);
+        if reset_link(ui, p, label, *value != default) {
             *value = default;
         }
     });
@@ -3925,7 +4363,12 @@ pub(crate) fn settings_window(
     out: &mut Vec<Command>,
 ) {
     let modern = !settings.classic_settings_ui;
-    let p = Palette::for_settings(light, modern);
+    let mut p = Palette::for_settings(light, modern);
+    if settings.high_contrast_settings {
+        p = p.high_contrast(light);
+    } else {
+        p = p.on_glass(ctx, light);
+    }
     if let Some(destination) = take_settings_link(ctx) {
         *tab = destination;
     }
@@ -3938,7 +4381,9 @@ pub(crate) fn settings_window(
         )
     });
     let mut next = settings.clone();
-    let sidebar = if modern {
+    let sidebar = if settings.high_contrast_settings || p.is_glass() {
+        p.panel
+    } else if modern {
         if light {
             Color32::from_rgb(237, 239, 242)
         } else {
@@ -4000,9 +4445,9 @@ pub(crate) fn settings_window(
                 } else {
                     0.0
                 };
-                let radius = 6.5 + amount * 0.75;
-                // No caption glyphs, even on hover. Tooltips name each action.
+                let radius = 7.0 + amount * 0.75;
                 ui.painter().circle_filled(center, radius, color);
+                window_button_glyph(ui.painter(), center, radius, id, maximized);
                 if response.has_focus() {
                     ui.painter().circle_stroke(
                         center,
@@ -4023,7 +4468,7 @@ pub(crate) fn settings_window(
                 ui.painter(),
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "CleanDock Settings",
+                "DesktopUI Settings",
                 13.0,
                 p.muted,
             );
@@ -4068,17 +4513,7 @@ pub(crate) fn settings_window(
             .frame(Frame::none().fill(sidebar).inner_margin(10.0))
             .show(ctx, |ui| {
                 p.apply_settings(ui, light);
-                let mut search = ctx.data_mut(|d| {
-                    d.get_temp::<String>(Id::new("settings-search"))
-                        .unwrap_or_default()
-                });
-                ui.add(
-                    TextEdit::singleline(&mut search)
-                        .desired_width(ui.available_width())
-                        .hint_text("Search settings"),
-                );
-                ctx.data_mut(|d| d.insert_temp(Id::new("settings-search"), search.clone()));
-                let query = search.trim().to_lowercase();
+                let query = String::new();
                 ui.horizontal_wrapped(|ui| {
                     for t in SettingsTab::ALL {
                         if settings_search_route(t, &query)
@@ -4106,18 +4541,7 @@ pub(crate) fn settings_window(
                     ui.label(RichText::new("Settings").size(20.0).strong().color(p.text));
                 });
                 ui.add_space(10.0);
-                let mut search = ctx.data_mut(|d| {
-                    d.get_temp::<String>(Id::new("settings-search"))
-                        .unwrap_or_default()
-                });
-                ui.add(
-                    TextEdit::singleline(&mut search)
-                        .desired_width(ui.available_width())
-                        .hint_text("Search settings"),
-                );
-                ctx.data_mut(|d| d.insert_temp(Id::new("settings-search"), search.clone()));
-                ui.add_space(8.0);
-                let query = search.trim().to_lowercase();
+                let query = String::new();
                 let nav_height = (ui.available_height() - 54.0).max(40.0);
                 ScrollArea::vertical()
                     .id_salt("settings-navigation-scroll")
@@ -4196,6 +4620,8 @@ pub(crate) fn settings_window(
                                 SettingsTab::Updates => Icon::Refresh,
                                 SettingsTab::About => Icon::Gear,
                                 SettingsTab::ControlCenter => Icon::Sliders,
+                                SettingsTab::Privacy => Icon::Shield,
+                                SettingsTab::Issues => Icon::Clipboard,
                             };
                             let center = pos2(rect.left() + 19.0, rect.center().y);
                             let icon_color = match t {
@@ -4266,22 +4692,13 @@ pub(crate) fn settings_window(
     if progress < 1.0 {
         ctx.request_repaint();
     }
-    let compatibility = ctx.data_mut(|d| {
-        d.get_temp::<Compatibility>(Id::new("cleandock-compatibility"))
-            .unwrap_or_default()
-    });
-    if compatibility.safe_mode {
-        TopBottomPanel::bottom("settings-safe-mode")
-            .frame(Frame::none().fill(p.tile).inner_margin(10.0))
-            .show(ctx, |ui| {
-                p.apply_settings(ui, light);
-                ui.label(RichText::new("Safe mode · read-only preferences").strong().color(p.danger));
-                msg(ui, p, "Native taskbar replacement and automatic updates are off. Quit and restart normally to retry. If the problem persists, review Help & Support.");
-            });
-    }
     if let Some(message) = notice {
         TopBottomPanel::bottom("settings-feedback")
-            .frame(Frame::none().fill(p.tile).inner_margin(12.0))
+            .frame(
+                Frame::none()
+                    .fill(if p.is_glass() { p.panel } else { p.tile })
+                    .inner_margin(12.0),
+            )
             .show(ctx, |ui| {
                 p.apply_settings(ui, light);
                 let failed =
@@ -4302,11 +4719,33 @@ pub(crate) fn settings_window(
             p.apply_settings(ui, light);
             ui.spacing_mut().item_spacing = vec2(8.0, 9.0);
             ui.spacing_mut().button_padding = vec2(12.0, 6.0);
+            if let Some(seconds) = release_safety_state(ui.ctx()).preview_seconds {
+                settings_card(ui, p, "Keep this desktop layout?", |ui| {
+                    ui.label(format!("Automatically reverts in {seconds} seconds."));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Keep changes").clicked() {
+                            out.push(Command::KeepDesktopPreview);
+                        }
+                        if ui.button("Revert now").clicked() {
+                            out.push(Command::RevertDesktopPreview);
+                        }
+                        if ui.button("Restore Windows desktop").clicked() {
+                            out.push(Command::Restore);
+                        }
+                    });
+                });
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            safety_settings::search(ui, p, tab);
             ScrollArea::vertical()
                 .id_salt(("settings-window-scroll", *tab))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
+                    if release_safety_state(ui.ctx()).preview_seconds.is_some() {
+                        ui.disable();
+                    }
                     if modern {
                         ui.set_opacity(0.65 + 0.35 * progress);
                     } else {
@@ -4318,6 +4757,8 @@ pub(crate) fn settings_window(
                         SettingsTab::Appearance => appearance_tab(ui, p, &mut next, monitors, out),
                         SettingsTab::Updates => updates_ui(ui, p, &mut next, update, out),
                         SettingsTab::ControlCenter => control_center_settings(ui, p, &mut next),
+                        SettingsTab::Privacy => safety_settings::show(ui, p, &mut next, out),
+                        SettingsTab::Issues => safety_settings::issues(ui, p),
                     }
                 });
         });
@@ -4338,7 +4779,12 @@ pub fn preferences(
     update: &UpdateStatus,
     out: &mut Vec<Command>,
 ) {
-    let p = Palette::for_settings(light, !settings.classic_settings_ui);
+    let mut p = Palette::for_settings(light, !settings.classic_settings_ui);
+    if settings.high_contrast_settings {
+        p = p.high_contrast(light);
+    } else {
+        p = p.on_glass(ui.ctx(), light);
+    }
     p.paint_shell(ui.painter(), rect);
     let mut next = settings.clone();
     let mut child = ui.new_child(
@@ -4361,11 +4807,11 @@ pub fn preferences(
         if ui.button("‹ Back").clicked() {
             out.push(Command::Quick);
         }
-        ui.label(RichText::new("CleanDock settings").size(20.0).color(p.text));
+        ui.label(RichText::new("DesktopUI settings").size(20.0).color(p.text));
     });
     child.add_space(2.0);
 
-    let tab_id = Id::new("cleandock_settings_tab");
+    let tab_id = Id::new("desktopui_settings_tab");
     let mut tab = child
         .ctx()
         .data_mut(|d| d.get_temp::<SettingsTab>(tab_id).unwrap_or_default());
@@ -4396,6 +4842,7 @@ pub fn preferences(
     child.ctx().data_mut(|d| d.insert_temp(tab_id, tab));
     child.add_space(3.0);
 
+    safety_settings::search(&mut child, p, &mut tab);
     let height = (rect.bottom() - child.cursor().top() - 38.0).max(45.0);
     ScrollArea::vertical()
         .id_salt(("preferences-scroll", tab))
@@ -4413,8 +4860,11 @@ pub fn preferences(
                 SettingsTab::Appearance => appearance_tab(ui, p, &mut next, monitors, out),
                 SettingsTab::Updates => updates_ui(ui, p, &mut next, update, out),
                 SettingsTab::ControlCenter => control_center_settings(ui, p, &mut next),
+                SettingsTab::Privacy => safety_settings::show(ui, p, &mut next, out),
+                SettingsTab::Issues => safety_settings::issues(ui, p),
             }
         });
+    child.ctx().data_mut(|d| d.insert_temp(tab_id, tab));
     if next != *settings {
         out.push(Command::Apply(next));
     }
@@ -4430,20 +4880,25 @@ pub fn preferences(
 // Shared panel scaffolding
 // ---------------------------------------------------------------------------
 
-/// Flat shell for the launcher and drill-down panels.
-fn panel(ui: &mut Ui, rect: Rect, light: bool) -> (Ui, Palette) {
-    panel_with_glass(ui, rect, light, false)
+/// Shared shell for the drill-down panels.
+/// Lets a panel be dragged by its background. Call before drawing the panel, so
+/// every control in it stays on top. The Control Center has no scrolling content
+/// and moves from any empty spot; other pages move by their title row.
+pub(crate) fn panel_grab(ui: &mut Ui, rect: Rect, anywhere: bool) -> Response {
+    let title = Rect::from_min_size(rect.min, vec2(rect.width(), PANEL_PAD + 34.0));
+    let area = if anywhere { rect } else { title };
+    // Click and drag: a drag then only starts once the pointer really moves.
+    let grab = ui.interact(area, Id::new("panel-grab"), Sense::click_and_drag());
+    if grab.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    } else if grab.hover_pos().is_some_and(|p| title.contains(p)) {
+        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    }
+    grab
 }
 
-fn panel_with_glass(ui: &mut Ui, rect: Rect, light: bool, native_glass: bool) -> (Ui, Palette) {
-    let mut p = Palette::new(light);
-    if native_glass {
-        p.panel = if light {
-            Color32::from_rgba_unmultiplied(240, 246, 255, 180)
-        } else {
-            Color32::from_rgba_unmultiplied(24, 32, 45, 205)
-        };
-    }
+fn panel(ui: &mut Ui, rect: Rect, light: bool) -> (Ui, Palette) {
+    let p = Palette::new(light).on_glass(ui.ctx(), light);
     p.paint_shell(ui.painter(), rect);
     let mut inner = ui.new_child(
         UiBuilder::new()
@@ -4457,6 +4912,12 @@ fn panel_with_glass(ui: &mut Ui, rect: Rect, light: bool, native_glass: bool) ->
     (inner, p)
 }
 
+/// A page's title. Selectable text would keep the panel from being dragged by it.
+fn panel_title(ui: &mut Ui, p: Palette, title: &str, size: f32) {
+    let text = RichText::new(title).size(size).strong().color(p.text);
+    ui.add(Label::new(text).selectable(false));
+}
+
 fn header(ui: &mut Ui, p: Palette, title: &str, out: &mut Vec<Command>) {
     ui.horizontal(|ui| {
         if ui
@@ -4466,7 +4927,7 @@ fn header(ui: &mut Ui, p: Palette, title: &str, out: &mut Vec<Command>) {
         {
             out.push(Command::Quick);
         }
-        ui.label(RichText::new(title).size(19.0).strong().color(p.text));
+        panel_title(ui, p, title, 19.0);
     });
 }
 
@@ -4483,7 +4944,7 @@ fn error_suggestion(message: &str) -> Option<std::borrow::Cow<'static, str>> {
         "installer smaller",
         "truncated",
     ]) {
-        Some("Do not run the installer. Check for updates again; if the problem persists, report the release to CleanDock support.".into())
+        Some("Do not run the installer. Check for updates again; if the problem persists, report the release to DesktopUI support.".into())
     } else if has(&[
         "404",
         "no public",
@@ -4513,7 +4974,7 @@ fn error_suggestion(message: &str) -> Option<std::borrow::Cow<'static, str>> {
         "failed to save",
         "disk full",
     ]) {
-        Some("Close other CleanDock instances and check available disk space and access to the installation or preferences folder.".into())
+        Some("Close other DesktopUI instances and check available disk space and access to the installation or preferences folder.".into())
     } else if has(&["taskbar", "explorer"]) && has(&["fail", "error", "could not", "unable"]) {
         Some(format!("Switch to Floating mode and use Restore taskbar in {}. Keep recovery files intact.", catalog::location(SettingsTab::System, catalog::GENERAL, GeneralPage::Taskbar)).into())
     } else if has(&["brightness", "bluetooth", "wi-fi", "radio", "audio"])
@@ -4521,7 +4982,7 @@ fn error_suggestion(message: &str) -> Option<std::borrow::Cow<'static, str>> {
     {
         Some("Try the equivalent control in Windows Settings and check your device is connected and supported.".into())
     } else if has(&["setup cancelled", "installer", "installation failed"]) {
-        Some("Close any open CleanDock installer, then check for updates again and follow the setup prompts.".into())
+        Some("Close any open DesktopUI installer, then check for updates again and follow the setup prompts.".into())
     } else if has(&["failed", "couldn't", "could not", "unable", "error"]) {
         Some(format!("Try the action again. If it still fails, use {} and include the error shown above.", catalog::location(SettingsTab::About, catalog::ABOUT, InfoPage::Fourth)).into())
     } else {
@@ -4750,7 +5211,7 @@ fn wifi_choice_card(
         ui.add(
             TextEdit::singleline(&mut *input.password)
                 .password(true)
-                .hint_text("Enter password")
+                .hint_text(RichText::new("Enter password").color(p.muted))
                 .desired_width(ui.available_width()),
         );
     }
@@ -5191,23 +5652,42 @@ pub(crate) fn icon_tile(
 }
 
 fn paint_embedded_icon(p: &Painter, rect: Rect, key: &str, bytes: &[u8]) -> bool {
+    paint_embedded(p, rect, key, bytes, false, 1.0)
+}
+
+/// `fitted` artwork fills its slot exactly like an application icon.
+fn paint_embedded(
+    p: &Painter,
+    rect: Rect,
+    key: &str,
+    bytes: &[u8],
+    fitted: bool,
+    alpha: f32,
+) -> bool {
     // Cache the supplied artwork in egui, including for launcher and update pages.
-    let id = Id::new(("embedded-icon", key));
+    let edge = if fitted {
+        crate::platform::icons::texture_edge()
+    } else {
+        0
+    };
+    let id = Id::new(("embedded-icon", key, edge));
     let ctx = p.ctx();
     let cached = ctx.data_mut(|d| d.get_temp::<Option<TextureHandle>>(id));
     let texture = cached.unwrap_or_else(|| {
         let loaded = ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico)
             .ok()
             .map(|image| {
-                let rgba = image.into_rgba8();
-                ctx.load_texture(
-                    key,
+                let mut rgba = image.into_rgba8();
+                let pixels = if fitted {
+                    crate::icon_art::premultiply(&mut rgba);
+                    fitted_icon(&crate::icon_art::trim(rgba))
+                } else {
                     ColorImage::from_rgba_unmultiplied(
                         [rgba.width() as usize, rgba.height() as usize],
                         rgba.as_raw(),
-                    ),
-                    TextureOptions::LINEAR,
-                )
+                    )
+                };
+                ctx.load_texture(key, pixels, ICON_TEXTURE)
             });
         ctx.data_mut(|d| d.insert_temp(id, loaded.clone()));
         loaded
@@ -5217,23 +5697,62 @@ fn paint_embedded_icon(p: &Painter, rect: Rect, key: &str, bytes: &[u8]) -> bool
             texture.id(),
             rect,
             Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-            Color32::WHITE,
+            Color32::WHITE.gamma_multiply(alpha),
         );
         return true;
     }
     false
 }
 
+fn recycle_bin_artwork(full: bool) -> (&'static str, &'static [u8]) {
+    if full {
+        (
+            "recycle-bin-full",
+            include_bytes!(concat!(env!("OUT_DIR"), "/RecycleBin-Full.ico")),
+        )
+    } else {
+        (
+            "recycle-bin-empty",
+            include_bytes!(concat!(env!("OUT_DIR"), "/RecycleBin-Empty.ico")),
+        )
+    }
+}
+
+/// The dock's Recycle Bin. Its ribs turn blue while the bin holds files.
+/// Returns false when the artwork is missing.
+pub(crate) fn recycle_bin_icon(p: &Painter, rect: Rect, full: bool, alpha: f32) -> bool {
+    let (key, bytes) = recycle_bin_artwork(full);
+    paint_embedded(p, rect, key, bytes, true, alpha)
+}
+
+#[cfg(test)]
+#[test]
+fn dock_artwork_decodes_at_full_size() {
+    for (name, bytes) in required_artwork() {
+        if name == "Start" || name.starts_with("Settings ") || name.starts_with("Recycle Bin") {
+            let art = ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Ico)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((art.width(), art.height()), (256, 256), "{name}");
+            assert_eq!(
+                art.to_rgba8().get_pixel(0, 0)[3],
+                0,
+                "{name} needs a transparent background"
+            );
+        }
+    }
+    assert_ne!(recycle_bin_artwork(true), recycle_bin_artwork(false));
+}
+
 fn settings_app_artwork(light: bool) -> (&'static str, &'static [u8]) {
     if light {
         (
             "settings-artwork-light",
-            include_bytes!(concat!(env!("OUT_DIR"), "/CleanDockSettingsIcon-Dark.ico")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI-SettingsIcon-Dark.ico")),
         )
     } else {
         (
             "settings-artwork-dark",
-            include_bytes!(concat!(env!("OUT_DIR"), "/CleanDockSettingsIcon-White.ico")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI-White.ico")),
         )
     }
 }
@@ -5249,18 +5768,55 @@ fn settings_artwork_follows_theme() {
     );
     assert_eq!(
         light_bytes,
-        include_bytes!(concat!(env!("OUT_DIR"), "/CleanDockSettingsIcon-Dark.ico")).as_slice()
+        include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI-SettingsIcon-Dark.ico")).as_slice()
     );
     assert_eq!(
         dark_bytes,
-        include_bytes!(concat!(env!("OUT_DIR"), "/CleanDockSettingsIcon-White.ico")).as_slice()
+        include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI-White.ico")).as_slice()
     );
 }
 
-/// Theme-specific CleanDock settings artwork, with an original drawn gear as fallback.
+/// The DesktopUI logo, with the settings artwork as fallback.
+fn app_logo(p: &Painter, rect: Rect, light: bool, shape: IconShape) {
+    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/DesktopUI.ico"));
+    if !paint_embedded(p, rect, "desktopui-logo", bytes, true, 1.0) {
+        settings_app_icon(p, rect, light, shape);
+    }
+}
+
+/// The mark on a round window button: a cross, a line, or two corners that
+/// point outwards (enlarge) or inwards (restore).
+fn window_button_glyph(p: &Painter, center: Pos2, radius: f32, id: &str, maximized: bool) {
+    let ink = Color32::from_black_alpha(165);
+    let line = Stroke::new(radius * 0.2, ink);
+    let arm = radius * 0.38;
+    match id {
+        "close" => {
+            p.line_segment([center - vec2(arm, arm), center + vec2(arm, arm)], line);
+            p.line_segment([center - vec2(arm, -arm), center + vec2(arm, -arm)], line);
+        }
+        "minimize" => {
+            let arm = radius * 0.5;
+            p.line_segment([center - vec2(arm, 0.0), center + vec2(arm, 0.0)], line);
+        }
+        _ => {
+            for side in [-1.0_f32, 1.0] {
+                let at = |x: f32, y: f32| center + vec2(x, y) * radius * side;
+                let corner = if maximized {
+                    vec![at(0.08, 0.08), at(0.58, 0.08), at(0.08, 0.58)]
+                } else {
+                    vec![at(0.46, 0.46), at(-0.14, 0.46), at(0.46, -0.14)]
+                };
+                p.add(Shape::convex_polygon(corner, ink, Stroke::NONE));
+            }
+        }
+    }
+}
+
+/// Theme-specific DesktopUI settings artwork, with an original drawn gear as fallback.
 pub fn settings_app_icon(p: &Painter, rect: Rect, light: bool, shape: IconShape) {
     let (key, bytes) = settings_app_artwork(light);
-    if paint_embedded_icon(p, rect, key, bytes) {
+    if paint_embedded(p, rect, key, bytes, true, 1.0) {
         return;
     }
     let size = rect.width().min(rect.height());
@@ -5337,7 +5893,7 @@ fn built_in_settings_row(
         row.make_persistent_id("internal-settings-row"),
         Sense::click(),
     );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "CleanDock Settings"));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "DesktopUI Settings"));
     if response.hovered() {
         row.painter().rect_filled(r, 6.0, p.tile);
     }
@@ -5353,7 +5909,7 @@ fn built_in_settings_row(
     fitted(
         row.painter(),
         line_rect(label, -7.0),
-        "CleanDock Settings",
+        "DesktopUI Settings",
         13.5,
         p.text,
     );
@@ -5427,6 +5983,74 @@ fn rank_apps<'a>(apps: &'a [LauncherEntry], query: &str) -> Vec<&'a LauncherEntr
     matching.into_iter().map(|(_, e)| e).collect()
 }
 
+#[derive(Clone)]
+pub(crate) struct LauncherRankCache {
+    revision: u64,
+    source: usize,
+    len: usize,
+    query: String,
+    kind: SearchKind,
+    rules: Vec<crate::settings::AppRule>,
+    recent: Vec<crate::settings::PinnedApp>,
+    frequent: HashMap<String, u32>,
+    recent_first: bool,
+    frequent_first: bool,
+    grouped: bool,
+    matches: Vec<LauncherEntry>,
+}
+impl LauncherRankCache {
+    fn valid(
+        &self,
+        apps: &[LauncherEntry],
+        query: &str,
+        settings: &Settings,
+        input: &PanelInput,
+    ) -> bool {
+        self.revision == input.catalogue_revision
+            && self.source == apps.as_ptr() as usize
+            && self.len == apps.len()
+            && self.query == query
+            && self.kind == input.search_kind
+            && self.rules == settings.app_rules
+            && self.recent == settings.recent_apps
+            && self.frequent == input.frequent
+            && self.recent_first == settings.launcher_recent_first
+            && self.frequent_first == settings.show_frequent_apps
+            && self.grouped == settings.launcher_group_sources
+    }
+}
+
+// A fixed-height virtual list inside the existing outer scroll area. Spacer
+// rows preserve scroll extent without constructing thousands of widgets.
+fn virtual_launcher_rows(
+    ui: &mut Ui,
+    count: usize,
+    row_h: f32,
+    mut render: impl FnMut(&mut Ui, usize),
+) {
+    let spacing = ui.spacing().item_spacing.y;
+    let step = (row_h + spacing).max(1.0);
+    let top = ui.cursor().top();
+    let clip = ui.clip_rect();
+    let first = (((clip.top() - top) / step).floor() as isize - 1).max(0) as usize;
+    let first = first.min(count);
+    let end = (((clip.bottom() - top) / step).ceil() as isize + 2).max(0) as usize;
+    let end = end.max(first).min(count);
+    let skip = |ui: &mut Ui, n: usize| {
+        if n > 0 {
+            ui.allocate_space(vec2(
+                ui.available_width().max(1.0),
+                (n as f32 * step - spacing).max(0.0),
+            ));
+        }
+    };
+    skip(ui, first);
+    for index in first..end {
+        render(ui, index);
+    }
+    skip(ui, count - end);
+}
+
 /// What pressing Enter in the search box should do.
 fn enter_command(
     show_apps: bool,
@@ -5452,7 +6076,7 @@ fn enter_command(
     let wants_settings = settings_match
         && (matching.is_empty()
             || query.eq_ignore_ascii_case("settings")
-            || query.eq_ignore_ascii_case("cleandock settings"));
+            || query.eq_ignore_ascii_case("desktopui settings"));
     if wants_settings {
         Some(Command::Settings)
     } else if let Some(e) = matching.first() {
@@ -5505,7 +6129,8 @@ fn launcher_pinned(
         .clamp(1.0, 5.0) as usize;
     let width = ((ui.available_width() - (columns - 1) as f32 * 8.0) / columns as f32).max(1.0);
     let count = settings.pinned.len() + 1;
-    for base in (0..count).step_by(columns) {
+    virtual_launcher_rows(ui, count.div_ceil(columns), 70.0, |ui, row_index| {
+        let base = row_index * columns;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             for index in base..(base + columns).min(count) {
@@ -5564,18 +6189,18 @@ fn launcher_pinned(
                     settings_app_icon(painter, image, light, settings.icon_shape);
                     launcher_centered_label(painter, label_rect, "Settings", p);
                     response.widget_info(|| {
-                        WidgetInfo::labeled(WidgetType::Button, true, "CleanDock Settings")
+                        WidgetInfo::labeled(WidgetType::Button, true, "DesktopUI Settings")
                     });
                     if response.clicked() {
                         out.push(Command::Settings);
                     }
                     response
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("CleanDock Settings");
+                        .on_hover_text("DesktopUI Settings");
                 }
             }
         });
-    }
+    });
     ui.add_space(5.0);
 }
 
@@ -5718,41 +6343,55 @@ fn launcher_apps_section(
         .iter()
         .map(|pin| key_of(&pin.path))
         .collect();
-    let mut previous_class = None;
-    for e in v.matching {
-        let pinned = pinned_keys.contains(&key_of(&e.target));
-        if query_empty && pinned {
-            continue;
-        }
-        if query_empty && settings.launcher_group_sources {
-            let class = app_source_class(&e.target);
-            if previous_class != Some(class) {
-                launcher_heading(
-                    ui,
-                    p,
-                    match class {
-                        0 => "Desktop apps",
-                        1 => "Packaged apps",
-                        _ => "Other shortcuts",
-                    },
-                );
-                previous_class = Some(class);
+    let eligible: Vec<_> = v
+        .matching
+        .iter()
+        .copied()
+        .filter(|e| !query_empty || !pinned_keys.contains(&key_of(&e.target)))
+        .collect();
+    let mut draw_group = |ui: &mut Ui, group: &[&LauncherEntry]| {
+        virtual_launcher_rows(ui, group.len(), 42.0, |ui, index| {
+            let e = group[index];
+            let pinned = pinned_keys.contains(&key_of(&e.target));
+            launcher_row(
+                ui,
+                p,
+                &Entry {
+                    name: &e.name,
+                    detail: if pinned { "Pinned" } else { "Application" },
+                    target: &e.target,
+                    args: &e.args,
+                    kind: EntryKind::App { pinned },
+                },
+                icons,
+                settings.icon_shape,
+                out,
+            );
+        });
+    };
+    if query_empty && settings.launcher_group_sources {
+        for class in 0..3 {
+            let group: Vec<_> = eligible
+                .iter()
+                .copied()
+                .filter(|entry| app_source_class(&entry.target) == class)
+                .collect();
+            if group.is_empty() {
+                continue;
             }
+            launcher_heading(
+                ui,
+                p,
+                match class {
+                    0 => "Desktop apps",
+                    1 => "Packaged apps",
+                    _ => "Other shortcuts",
+                },
+            );
+            draw_group(ui, &group);
         }
-        launcher_row(
-            ui,
-            p,
-            &Entry {
-                name: &e.name,
-                detail: if pinned { "Pinned" } else { "Application" },
-                target: &e.target,
-                args: &e.args,
-                kind: EntryKind::App { pinned },
-            },
-            icons,
-            settings.icon_shape,
-            out,
-        );
+    } else {
+        draw_group(ui, &eligible);
     }
 }
 
@@ -5771,12 +6410,18 @@ fn launcher_files_section(
             p,
             "Enter a filename or folder name to search your personal folders.",
         );
-    } else if !v.valid_files || files.busy {
+    } else if v.query.chars().count() < 2 {
+        msg(ui, p, "Enter at least two characters to search files.");
+    } else if !v.valid_files || (files.busy && files.files.is_empty()) {
         scan_status(ui, p, true, None, "Searching personal folders…");
     } else if files.files.is_empty() {
         msg(ui, p, "No matching files in personal folders.");
     } else {
-        for file in &files.files {
+        if files.busy {
+            scan_status(ui, p, true, None, "More matches may appear…");
+        }
+        virtual_launcher_rows(ui, files.files.len(), 42.0, |ui, index| {
+            let file = &files.files[index];
             let parent = file
                 .path
                 .parent()
@@ -5801,7 +6446,7 @@ fn launcher_files_section(
                 IconShape::Native,
                 out,
             );
-        }
+        });
     }
     if v.valid_files && files.limited {
         msg(
@@ -5813,7 +6458,8 @@ fn launcher_files_section(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn launcher(
+#[allow(dead_code)]
+fn legacy_launcher(
     ui: &mut Ui,
     rect: Rect,
     light: bool,
@@ -5850,7 +6496,7 @@ pub fn launcher(
     .clicked()
     {
         out.push(Command::LauncherRefresh);
-        if !input.search.trim().is_empty() {
+        if settings.personal_file_search && input.search_kind.indexes_files(&input.search) {
             out.push(Command::SearchFiles {
                 query: input.search.clone(),
                 refresh: true,
@@ -5858,93 +6504,132 @@ pub fn launcher(
         }
     }
     let response = launcher_search_box(&mut content, p, settings, &mut input.search);
-    if input.autofocus {
+    if input.autofocus && !menu_was_open {
         response.request_focus();
         input.autofocus = false;
-    }
-    if response.changed() {
-        out.push(Command::SearchFiles {
-            query: input.search.clone(),
-            refresh: false,
-        });
     }
     let query = input.search.trim().to_owned();
     let before = input.search_kind;
     launcher_filters(&mut content, p, &mut input.search_kind);
-    if before != input.search_kind && input.search_kind != SearchKind::Apps && !query.is_empty() {
-        out.push(Command::SearchFiles {
-            query: query.clone(),
-            refresh: false,
-        });
+    if !settings.personal_file_search && input.search_kind == SearchKind::Files {
+        input.search_kind = SearchKind::Apps;
+        msg(
+            &mut content,
+            p,
+            "Personal file search is disabled in Privacy & Safety.",
+        );
+    }
+    // Filename indexing is explicit: do not scan personal folders for app
+    // lookups, single letters, or while typing into the ordinary launcher.
+    if response.changed() || before != input.search_kind {
+        if settings.personal_file_search && input.search_kind.indexes_files(&query) {
+            out.push(Command::SearchFiles {
+                query: query.clone(),
+                refresh: false,
+            });
+        } else if before == SearchKind::Files {
+            out.push(Command::SearchFiles {
+                query: String::new(),
+                refresh: false,
+            });
+        }
     }
 
-    let mut matching = rank_apps(apps, &query);
-    if !query.is_empty() {
-        // Aliases are explicit user-provided labels, never commands or paths.
-        let aliases: HashMap<_, _> = settings
-            .app_rules
-            .iter()
-            .filter(|r| !r.launch_alias.is_empty())
-            .map(|r| (key_of(&r.app), r.launch_alias.as_str()))
-            .collect();
-        if !aliases.is_empty() {
-            for app in apps {
-                if aliases
-                    .get(&key_of(&app.target))
-                    .is_some_and(|alias| crate::search_ranking::app_rank(alias, &query).is_some())
-                    && !matching.contains(&app)
-                {
-                    matching.push(app);
+    if !input
+        .rank_cache
+        .as_ref()
+        .is_some_and(|cache| cache.valid(apps, &query, settings, input))
+    {
+        let mut matching = if input.search_kind == SearchKind::Files {
+            Vec::new()
+        } else {
+            rank_apps(apps, &query)
+        };
+        if input.search_kind != SearchKind::Files && !query.is_empty() {
+            // Aliases are explicit user-provided labels, never commands or paths.
+            let aliases: HashMap<_, _> = settings
+                .app_rules
+                .iter()
+                .filter(|r| !r.launch_alias.is_empty())
+                .map(|r| (key_of(&r.app), r.launch_alias.as_str()))
+                .collect();
+            if !aliases.is_empty() {
+                for app in apps {
+                    if aliases.get(&key_of(&app.target)).is_some_and(|alias| {
+                        crate::search_ranking::app_rank(alias, &query).is_some()
+                    }) && !matching.contains(&app)
+                    {
+                        matching.push(app);
+                    }
                 }
             }
         }
-    }
-    let excluded: std::collections::HashSet<_> = settings
-        .app_rules
-        .iter()
-        .filter(|r| r.hide_from_launcher)
-        .map(|r| key_of(&r.app))
-        .collect();
-    if !excluded.is_empty() {
-        matching.retain(|entry| !excluded.contains(&key_of(&entry.target)));
-    }
-    if settings.launcher_recent_first && query.is_empty() {
-        let recent: HashMap<_, _> = settings
-            .recent_apps
+        let excluded: std::collections::HashSet<_> = settings
+            .app_rules
             .iter()
-            .enumerate()
-            .map(|(i, p)| (key_of(&p.path), i))
+            .filter(|r| r.hide_from_launcher)
+            .map(|r| key_of(&r.app))
             .collect();
-        matching.sort_by_key(|app| {
-            recent
-                .get(&key_of(&app.target))
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
-    } else if settings.show_frequent_apps && query.is_empty() {
-        matching.sort_by_key(|app| {
-            std::cmp::Reverse(
-                input
-                    .frequent
+        if !excluded.is_empty() {
+            matching.retain(|entry| !excluded.contains(&key_of(&entry.target)));
+        }
+        if settings.launcher_recent_first && query.is_empty() {
+            let recent: HashMap<_, _> = settings
+                .recent_apps
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (key_of(&p.path), i))
+                .collect();
+            matching.sort_by_key(|app| {
+                recent
                     .get(&key_of(&app.target))
                     .copied()
-                    .unwrap_or(0),
-            )
+                    .unwrap_or(usize::MAX)
+            });
+        } else if settings.show_frequent_apps && query.is_empty() {
+            matching.sort_by_key(|app| {
+                std::cmp::Reverse(
+                    input
+                        .frequent
+                        .get(&key_of(&app.target))
+                        .copied()
+                        .unwrap_or(0),
+                )
+            });
+        }
+
+        if settings.launcher_group_sources && query.is_empty() {
+            matching.sort_by_cached_key(|app| app_source_class(&app.target));
+        }
+        input.rank_cache = Some(LauncherRankCache {
+            revision: input.catalogue_revision,
+            source: apps.as_ptr() as usize,
+            len: apps.len(),
+            query: query.clone(),
+            kind: input.search_kind,
+            rules: settings.app_rules.clone(),
+            recent: settings.recent_apps.clone(),
+            frequent: input.frequent.clone(),
+            recent_first: settings.launcher_recent_first,
+            frequent_first: settings.show_frequent_apps,
+            grouped: settings.launcher_group_sources,
+            matches: matching.into_iter().cloned().collect(),
         });
     }
-
-    if settings.launcher_group_sources && query.is_empty() {
-        matching.sort_by_cached_key(|app| app_source_class(&app.target));
-    }
+    let matching: Vec<_> = input
+        .rank_cache
+        .as_ref()
+        .map(|cache| cache.matches.iter().collect())
+        .unwrap_or_default();
     let view = LauncherView {
         query: &query,
         kind: input.search_kind,
         matching: &matching,
-        settings_match: crate::search_ranking::app_rank("CleanDock Settings", &query).is_some(),
+        settings_match: crate::search_ranking::app_rank("DesktopUI Settings", &query).is_some(),
         valid_files: files.query.trim() == query,
     };
     let show_apps = view.kind != SearchKind::Files;
-    let show_files = view.kind != SearchKind::Apps;
+    let show_files = view.kind == SearchKind::Files;
 
     let mut footer = scroll_body(&mut content, bounds, 46.0, "launcher-scroll-v4", |ui| {
         if let Some(n) = notice {
@@ -6050,7 +6735,10 @@ pub fn launcher(
                 out,
             );
         }
-        if show_files && (!query.is_empty() || view.kind == SearchKind::Files) {
+        if view.kind == SearchKind::All && !query.is_empty() {
+            msg(ui, p, "Select Files to search personal folders.");
+        }
+        if show_files {
             launcher_files_section(ui, p, &view, files, icons, out);
         }
     });
@@ -6228,7 +6916,8 @@ fn launcher_search_box(
             .desired_width(edit_rect.width())
             .font(FontId::proportional(13.5))
             .id(Id::new("launcher-search"))
-            .hint_text("Search apps, files and folders"),
+            .char_limit(256)
+            .hint_text(RichText::new("Search apps").color(p.muted)),
     );
     if response.has_focus() {
         row.painter()
@@ -6463,12 +7152,7 @@ pub fn tray_panel(
 ) {
     let (mut ui, p) = panel(ui, rect, light);
     p.apply_settings(&mut ui, light);
-    ui.label(
-        RichText::new("System tray")
-            .size(21.0)
-            .strong()
-            .color(p.text),
-    );
+    panel_title(&mut ui, p, "System tray", 21.0);
     let bounds = rect.shrink(PANEL_PAD);
     let _ = scroll_body(&mut ui, bounds, 0.0, "dedicated-system-tray", |ui| {
         settings_card(ui, p, "System controls", |ui| {
@@ -6916,9 +7600,12 @@ mod tests {
         );
         click(refresh, &mut frame);
         assert!(!input.power_menu_open);
-        assert!(commands
-            .iter()
-            .all(|cmd| matches!(cmd, Command::RequestIcon(_))));
+        assert!(
+            commands
+                .iter()
+                .all(|cmd| matches!(cmd, Command::RequestIcon(_))),
+            "unexpected commands: {commands:?}"
+        );
     }
 
     #[test]
@@ -7136,12 +7823,12 @@ mod tests {
         };
         draw(vec![], &media, &mut actions);
         assert!(actions.is_empty());
-        let cover = layout.artwork.unwrap().center();
+        assert!(layout.artwork.is_none());
         let title = layout.title.unwrap().center();
         let artist = layout.artist.unwrap().center();
         let open = layout.open_area().unwrap();
-        assert!(open.contains(cover) && open.contains(title) && open.contains(artist));
-        for position in [cover, title, artist, open.center()] {
+        assert!(open.contains(title) && open.contains(artist));
+        for position in [title, artist, open.center()] {
             click(position, |events| draw(events, &media, &mut actions));
             assert_eq!(actions, [MediaStripAction::OpenSource]);
             actions.clear();
@@ -7161,6 +7848,28 @@ mod tests {
                 actions.is_empty(),
                 "right-click must only move the dock player"
             );
+        }
+        // A video in a browser pops out from its icon; the text still opens the app.
+        let video = NowPlaying {
+            source_id: "Chrome".into(),
+            kind: crate::media_kind::Kind::Video,
+            ..media.clone()
+        };
+        let song = NowPlaying {
+            kind: crate::media_kind::Kind::Music,
+            ..video.clone()
+        };
+        let mut video_layout = MediaLayout::new(rect).unwrap();
+        let cover = video_layout.reserve_pip(rect).unwrap().center();
+        for (media, position, expected) in [
+            (&video, cover, MediaStripAction::PictureInPicture),
+            (&video, title, MediaStripAction::OpenSource),
+            (&song, cover, MediaStripAction::OpenSource),
+        ] {
+            draw(vec![], media, &mut actions); // lay out before clicking
+            click(position, |events| draw(events, media, &mut actions));
+            assert_eq!(actions, [expected]);
+            actions.clear();
         }
         click(layout.previous.unwrap().center(), |events| {
             draw(events, &media, &mut actions)
@@ -7199,7 +7908,7 @@ mod tests {
         actions.clear();
         media.source_id.clear();
         draw(vec![], &media, &mut actions);
-        click(cover, |events| draw(events, &media, &mut actions));
+        click(title, |events| draw(events, &media, &mut actions));
         assert!(
             actions.is_empty(),
             "unknown source must not emit an open action"
@@ -7213,7 +7922,7 @@ mod tests {
                 let reserved = media_slot_width(room, 115.0, height);
                 let rect = Rect::from_min_size(Pos2::ZERO, vec2(reserved - 8.0, height));
                 let layout = MediaLayout::new(rect).unwrap();
-                assert_eq!(media_strip_has_cover(rect), rect.width() >= 120.0);
+                assert!(!media_strip_has_cover(rect));
                 if let Some(open) = layout.open_area() {
                     assert!(rect.contains_rect(open));
                     for control in [layout.previous, Some(layout.play_pause), layout.next]
@@ -7312,6 +8021,126 @@ mod tests {
     }
 
     #[test]
+    fn glass_panel_keeps_design_alpha_and_unavailable_levels_emit_nothing() {
+        for light in [false, true] {
+            for native in [false, true] {
+                let ctx = Context::default();
+                let rect = Rect::from_min_size(pos2(10., 10.), vec2(QUICK_WIDTH, QUICK_HEIGHT));
+                let layout = QuickLayout::new(rect);
+                let mut commands = Vec::new();
+                let mut frame = |events| {
+                    let output = ctx.run(
+                        RawInput {
+                            screen_rect: Some(rect.expand(10.)),
+                            events,
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            CentralPanel::default()
+                                .frame(Frame::none())
+                                .show(ctx, |ui| {
+                                    quick_with_media(
+                                        ui,
+                                        rect,
+                                        State {
+                                            power: &PowerState::default(),
+                                            audio: &AudioState::default(),
+                                            net: &NetState::default(),
+                                            radios: &RadioSnapshot::default(),
+                                            native_switches: Default::default(),
+                                            brightness: None,
+                                            health: None,
+                                            notice: None,
+                                            light,
+                                        },
+                                        native,
+                                        false,
+                                        None,
+                                        None,
+                                        &mut commands,
+                                    );
+                                });
+                        },
+                    );
+                    let shell = output
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            Shape::Rect(r) if r.rect == rect && r.fill != Color32::TRANSPARENT => {
+                                Some(r)
+                            }
+                            _ => None,
+                        })
+                        .expect("Control Center shell");
+                    assert_eq!(shell.fill.a(), if native { 89 } else { 250 });
+                    assert_eq!(shell.rounding, Rounding::same(QUICK_RADIUS));
+                };
+                frame(vec![]);
+                for row in [0, 1] {
+                    click(layout.slider_rect(row).center(), &mut frame);
+                }
+                click(layout.leading_button(1).center(), &mut frame);
+                assert!(
+                    commands.is_empty(),
+                    "Unavailable controls emitted {commands:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bluetooth_and_sound_controls_emit_real_commands() {
+        let ctx = Context::default();
+        let mut commands = vec![];
+        simulate_quick(&ctx, vec![], &mut commands, false);
+        let layout = QuickLayout::new(Rect::from_min_size(
+            pos2(10., 10.),
+            vec2(QUICK_WIDTH, QUICK_HEIGHT),
+        ));
+        click(
+            layout.tile_rect(1, 0).left_center() + vec2(40., 0.),
+            |events| simulate_quick(&ctx, events, &mut commands, false),
+        );
+        assert!(matches!(commands.as_slice(), [Command::Bluetooth(false)]));
+        commands.clear();
+        click(layout.leading_button(1).center(), |events| {
+            simulate_quick(&ctx, events, &mut commands, false)
+        });
+        assert!(matches!(commands.as_slice(), [Command::Mute]));
+        for (row, page) in [(0, Page::Display), (1, Page::Sound)] {
+            commands.clear();
+            click(layout.trailing_button(row).center(), |events| {
+                simulate_quick(&ctx, events, &mut commands, false)
+            });
+            assert!(matches!(commands.as_slice(), [Command::View(found)] if *found == page));
+        }
+    }
+
+    #[test]
+    fn control_center_keeps_the_proportions_of_its_design() {
+        // Positions in the 590 by 711 design, scaled to the panel's width.
+        let scale = QUICK_WIDTH / 590.0;
+        let l = QuickLayout::new(Rect::from_min_size(
+            Pos2::ZERO,
+            vec2(QUICK_WIDTH, QUICK_HEIGHT),
+        ));
+        assert_eq!(l.height(), QUICK_HEIGHT);
+        for (found, design) in [
+            (l.tile_rect(0, 0), [45., 122., 289., 226.]),
+            (l.tile_rect(0, 1), [309., 122., 553., 226.]),
+            (l.tile_rect(1, 0), [45., 252., 289., 356.]),
+            (l.tile_rect(1, 1), [309., 252., 553., 356.]),
+            (l.slider_card(0), [45., 403., 553., 507.]),
+            (l.slider_card(1), [45., 541., 553., 645.]),
+        ] {
+            let found = [found.left(), found.top(), found.right(), found.bottom()];
+            for (a, b) in found.into_iter().zip(design) {
+                assert!((a - b * scale).abs() < 2.0, "{a} instead of {}", b * scale);
+            }
+        }
+    }
+
+    #[test]
     fn custom_quick_controls_compact_without_overlapping() {
         for w in [280.0, 366.0] {
             let settings = Settings {
@@ -7376,6 +8205,20 @@ mod tests {
     }
 
     #[test]
+    fn airplane_settings_arrow_is_explicit() {
+        let rect = Rect::from_min_size(pos2(10., 10.), vec2(QUICK_WIDTH, QUICK_HEIGHT));
+        let lay = QuickLayout::new(rect);
+        let ctx = Context::default();
+        let mut commands = vec![];
+        simulate_quick(&ctx, vec![], &mut commands, false);
+        click(
+            lay.tile_rect(0, 1).right_center() - vec2(TILE_DETAIL_W / 2.0, 0.0),
+            |events| simulate_quick(&ctx, events, &mut commands, false),
+        );
+        assert!(matches!(commands.as_slice(), [Command::Uri(value)] if *value == uri::AIRPLANE));
+    }
+
+    #[test]
     fn compact_control_center_layout_has_no_overlapping_modules_or_hit_targets() {
         for width in [200., 260., 329., 330., QUICK_WIDTH, 418.] {
             let base_height = QuickLayout::height_for_width(width);
@@ -7435,7 +8278,9 @@ mod tests {
         commands.clear();
         for (row, expected) in [(0, 20u8), (1, 80u8)] {
             let slider = l.slider_rect(row);
-            let x = slider.left() + 10. + (slider.width() - 20.) * expected as f32 / 100.;
+            let x = slider.left()
+                + KNOB_RADIUS
+                + (slider.width() - 2. * KNOB_RADIUS) * expected as f32 / 100.;
             let at = pos2(x, slider.center().y);
             let ctx = Context::default();
             simulate_quick(&ctx, vec![], &mut commands, true);
@@ -7627,7 +8472,7 @@ mod tests {
     fn every_settings_tab_renders_without_saving() {
         for tab in SettingsTab::ALL {
             let ctx = Context::default();
-            ctx.data_mut(|d| d.insert_temp(Id::new("cleandock_settings_tab"), tab));
+            ctx.data_mut(|d| d.insert_temp(Id::new("desktopui_settings_tab"), tab));
             let rect = Rect::from_min_size(pos2(10., 10.), vec2(WIDTH, SETTINGS_HEIGHT));
             let mut commands = vec![];
             for _ in 0..2 {
@@ -7823,7 +8668,7 @@ mod tests {
         let release = crate::update_state::Release {
             version: "9.0.0".into(),
             tag: "v9.0.0".into(),
-            setup_name: "CleanDock-Setup-9.0.0.exe".into(),
+            setup_name: "DesktopUI-Setup-9.0.0.exe".into(),
             setup_size: 100,
             digest: None,
             notes: "Example release notes".into(),
@@ -8118,7 +8963,7 @@ mod tests {
         let (app, files) = enter_fixture();
         let c = enter_command(true, true, "Settings", true, &[&app], &files, true);
         assert!(matches!(c, Some(Command::Settings)));
-        let c = enter_command(true, true, "cleandock settings", true, &[], &files, true);
+        let c = enter_command(true, true, "desktopui settings", true, &[], &files, true);
         assert!(matches!(c, Some(Command::Settings)));
         // A partial settings match must not hijack a real app match.
         let c = enter_command(true, true, "set", true, &[&app], &files, true);
@@ -8711,12 +9556,11 @@ pub fn notification_panel(
     icons: &HashMap<String, TextureHandle>,
     history: &[NotificationActivity],
     quiet: bool,
-    native_glass: bool,
     animate: bool,
     update: Option<&UpdateStatus>,
     out: &mut Vec<Command>,
 ) {
-    let (mut ui, p) = panel_with_glass(ui, rect, light, native_glass);
+    let (mut ui, p) = panel(ui, rect, light);
     ui.spacing_mut().item_spacing = vec2(8.0, 9.0);
     ui.horizontal(|ui| {
         let (icon, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
@@ -8724,12 +9568,7 @@ pub fn notification_panel(
             .rect_filled(icon, 10.0, p.accent.gamma_multiply(0.15));
         notification_bell(ui.painter(), icon.center(), p.accent, 0.9);
         ui.vertical(|ui| {
-            ui.label(
-                RichText::new("Notifications")
-                    .size(20.0)
-                    .strong()
-                    .color(p.text),
-            );
+            panel_title(ui, p, "Notifications", 20.0);
             if !rows.is_empty() {
                 ui.label(
                     RichText::new(format!(
@@ -8796,7 +9635,7 @@ pub fn notification_panel(
                         if !paint_themed_settings_icon(ui.painter(), r.shrink(4.0), p, false) {
                             glyph(ui.painter(), r.center(), Icon::Refresh, p.accent);
                         }
-                        ui.label(RichText::new("CleanDock").strong().color(p.text));
+                        ui.label(RichText::new("DesktopUI").strong().color(p.text));
                     });
                     match update {
                         Some(UpdateStatus::Available(release)) => {
@@ -9063,7 +9902,7 @@ fn notifications_render_without_dispatching_actions() {
     let release = crate::update_state::Release {
         version: "9.0.0".into(),
         tag: "v9.0.0".into(),
-        setup_name: "CleanDock-Setup-9.0.0.exe".into(),
+        setup_name: "DesktopUI-Setup-9.0.0.exe".into(),
         setup_size: 100,
         digest: None,
         notes: String::new(),
@@ -9115,7 +9954,6 @@ fn notifications_render_without_dispatching_actions() {
                                 &history,
                                 false,
                                 false,
-                                false,
                                 Some(&status),
                                 &mut actions,
                             );
@@ -9124,6 +9962,76 @@ fn notifications_render_without_dispatching_actions() {
             );
             assert!(actions.is_empty());
             assert!(!result.shapes.is_empty());
+        }
+    }
+}
+
+/// Text stays readable on the glass whatever is behind it, in both themes.
+#[cfg(test)]
+#[test]
+fn glass_text_is_readable_over_any_window() {
+    fn luminance(rgb: [f32; 3]) -> f32 {
+        let linear = rgb.map(|v| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+    // egui colours are premultiplied, so this is how they land on the screen.
+    let over = |c: Color32, under: [f32; 3]| {
+        let [r, g, b, a] = c.to_array().map(|v| f32::from(v) / 255.0);
+        [r, g, b]
+            .into_iter()
+            .zip(under)
+            .map(|(top, below)| top + below * (1.0 - a))
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap()
+    };
+    let contrast = |c: Color32, under: [f32; 3]| {
+        let (a, b) = (luminance(over(c, under)), luminance(under));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    };
+    for light in [false, true] {
+        let mut p = quick_palette(light);
+        p.panel = glass_fill(&Settings::default(), light);
+        assert!(p.is_glass());
+        let off = p.settings_visuals(light).gray_out(p.text);
+        // The small panels start from egui's own colours instead.
+        let mut panel_visuals = if light {
+            Visuals::light()
+        } else {
+            Visuals::dark()
+        };
+        p.apply_visuals(&mut panel_visuals);
+        assert_eq!(panel_visuals.gray_out(p.text), off);
+        for step in 0..=20 {
+            let window = step as f32 / 20.0;
+            let blurred = crate::dock_features::glass_backdrop(window, light);
+            // The blur is slightly transparent and lets a little through unchanged.
+            let behind = QUICK_BLUR * blurred + (1.0 - QUICK_BLUR) * window;
+            let panel = over(p.panel, [behind; 3]);
+            for (what, ground) in [
+                ("panel", panel),
+                ("card", over(p.tile, panel)),
+                ("active card", over(quick_active(p), panel)),
+            ] {
+                for (name, color, least) in [
+                    ("text", p.text, 4.0),
+                    ("muted", p.muted, 3.2),
+                    ("danger", p.danger, 2.6),
+                    ("turned off", off, 1.6),
+                ] {
+                    let c = contrast(color, ground);
+                    assert!(
+                        c >= least,
+                        "light {light}, window {window}: {name} on {what} is {c:.2}"
+                    );
+                }
+            }
         }
     }
 }
@@ -9197,4 +10105,13 @@ fn diagnostic_categories_do_not_include_raw_paths_or_secrets() {
     assert_eq!(category, "Update or installation issue");
     assert!(!category.contains("Example"));
     assert_eq!(diagnostic_category("Successfully saved"), None);
+}
+
+#[cfg(test)]
+#[test]
+fn launcher_queries_only_index_files_when_explicitly_selected() {
+    assert!(!SearchKind::All.indexes_files("documents"));
+    assert!(!SearchKind::Apps.indexes_files("documents"));
+    assert!(!SearchKind::Files.indexes_files("a"));
+    assert!(SearchKind::Files.indexes_files("ab"));
 }

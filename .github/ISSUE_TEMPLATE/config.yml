@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: CleanDock website
+  - name: DesktopUI website
     url: https://desktopui.1chenyip.dev
-    about: Learn about CleanDock and download official releases.
+    about: Learn about the project and download official releases.
   - name: Existing issues
-    url: https://github.com/CleanDock-Team/CleanDock/issues
+    url: https://github.com/DesktopUI-Team/DesktopUI/issues
     about: Search for duplicate reports or existing discussions before opening an issue.

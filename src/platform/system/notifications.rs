@@ -62,6 +62,9 @@ pub enum Update {
     Toasts(Vec<Toast>),
     Access(String),
     EmergencyRestore,
+    RecoverySettings,
+    TogglePause,
+    TrayQuit,
 }
 
 pub enum Command {
@@ -269,6 +272,10 @@ extern "system" {
 }
 
 static EMERGENCY_ENABLED: AtomicBool = AtomicBool::new(true);
+static EMERGENCY_STATUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub(crate) fn emergency_status() -> u8 {
+    EMERGENCY_STATUS.load(Ordering::Acquire)
+}
 static RESUME_PENDING: AtomicBool = AtomicBool::new(false);
 static SHELL_CHANGED: AtomicBool = AtomicBool::new(false);
 static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
@@ -303,20 +310,52 @@ struct ShellState {
     registered: Cell<bool>,
     emergency_registered: Cell<bool>,
     emergency_attempted: Cell<bool>,
+    tray_registered: Cell<bool>,
+    tray_attempt: Cell<Instant>,
     tx: SyncSender<Update>,
     ctx: eframe::egui::Context,
 }
 
+extern "C" {
+    fn cd_tray_add(hwnd: HWND) -> i32;
+    fn cd_tray_remove(hwnd: HWND);
+}
+const RECOVERY_TRAY: u32 = WM_APP + 88;
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let ptr = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut ShellState;
     if !ptr.is_null() {
         let state = &*ptr;
+        if m == RECOVERY_TRAY
+            && w.0 == 1
+            && (l.0 as u32 == WM_RBUTTONUP || l.0 as u32 == WM_LBUTTONUP)
+        {
+            let items = [
+                ("Privacy && Safety".to_owned(), Update::RecoverySettings),
+                (
+                    "Pause / resume integrations".to_owned(),
+                    Update::TogglePause,
+                ),
+                (
+                    "Restore Windows Desktop".to_owned(),
+                    Update::EmergencyRestore,
+                ),
+                ("Exit DesktopUI".to_owned(), Update::TrayQuit),
+            ];
+            if let Some(action) = super::menu::popup(h, &items) {
+                publish(&state.tx, &state.ctx, action);
+            }
+            return LRESULT(0);
+        }
         if m == WM_DISPLAYCHANGE {
             DISPLAY_CHANGED.store(true, Ordering::Release);
             state.ctx.request_repaint();
         }
         // WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC (0x12, WinUser.h).
         // Keep a separate atomic latch so a full notification queue cannot lose resume.
+        if m == WM_POWERBROADCAST && w.0 == 0x0A {
+            // PBT_APMPOWERSTATUSCHANGE: worker reads state off the UI thread.
+            super::power::refresh();
+        }
         if m == WM_POWERBROADCAST && w.0 == 0x12 {
             RESUME_PENDING.store(true, Ordering::Release);
             state.ctx.request_repaint();
@@ -353,10 +392,16 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             return LRESULT(0);
         }
         if (state.taskbar_created != 0 && m == state.taskbar_created) || m == WM_TIMER {
+            if m == state.taskbar_created
+                || (!state.tray_registered.get()
+                    && state.tray_attempt.get().elapsed() >= Duration::from_secs(30))
+            {
+                state.tray_attempt.set(Instant::now());
+                state.tray_registered.set(cd_tray_add(h) != 0);
+            }
             let enabled = EMERGENCY_ENABLED.load(Ordering::Relaxed);
-            if enabled && !state.emergency_registered.get() {
-                // Retry on later ticks if another app held the key at first; tell the user once.
-                let first_attempt = !state.emergency_attempted.replace(true);
+            if enabled && !state.emergency_attempted.get() {
+                state.emergency_attempted.set(true);
                 let ok = register_restore_hotkey(
                     h,
                     RESTORE_HOTKEY,
@@ -365,7 +410,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 )
                 .as_bool();
                 state.emergency_registered.set(ok);
-                if !ok && first_attempt {
+                EMERGENCY_STATUS.store(if ok { 1 } else { 2 }, Ordering::Release);
+                if !ok {
                     publish(
                         &state.tx,
                         &state.ctx,
@@ -379,6 +425,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                     let _ = unregister_restore_hotkey(h, RESTORE_HOTKEY);
                 }
                 state.emergency_attempted.set(false);
+                EMERGENCY_STATUS.store(0, Ordering::Release);
             }
             let shell = super::taskbar::shell_handle();
             let changed = (state.taskbar_created != 0 && m == state.taskbar_created)
@@ -389,6 +436,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                     let _ = deregister_shell_listener(h);
                 }
                 state.registered.set(register_shell_listener(h).as_bool());
+                state.tray_registered.set(cd_tray_add(h) != 0);
                 if changed {
                     SHELL_CHANGED.store(true, Ordering::Release);
                     state.ctx.request_repaint();
@@ -406,7 +454,7 @@ fn shell_thread(tx: SyncSender<Update>, ctx: eframe::egui::Context) {
             return;
         };
         let instance = HINSTANCE(module.0);
-        let class = w!("CleanDock.NotificationAttention");
+        let class = w!("DesktopUI.NotificationAttention");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance,
@@ -419,7 +467,7 @@ fn shell_thread(tx: SyncSender<Update>, ctx: eframe::egui::Context) {
         let Ok(h) = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("CleanDock notification listener"),
+            w!("DesktopUI notification listener"),
             WS_POPUP,
             0,
             0,
@@ -439,6 +487,8 @@ fn shell_thread(tx: SyncSender<Update>, ctx: eframe::egui::Context) {
             registered: Cell::new(false),
             emergency_registered: Cell::new(false),
             emergency_attempted: Cell::new(false),
+            tray_registered: Cell::new(false),
+            tray_attempt: Cell::new(Instant::now()),
             tx,
             ctx,
         });
@@ -456,6 +506,7 @@ fn shell_thread(tx: SyncSender<Update>, ctx: eframe::egui::Context) {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        cd_tray_remove(h);
         let _ = KillTimer(h, 1);
         if state.emergency_registered.get() {
             let _ = unregister_restore_hotkey(h, RESTORE_HOTKEY);
@@ -600,10 +651,10 @@ pub fn spawn(ctx: eframe::egui::Context, enabled: bool) -> (Sender<Command>, Rec
     let shell_ctx = ctx.clone();
     let shell_tx = tx.clone();
     let _ = std::thread::Builder::new()
-        .name("cleandock-shell-attention".into())
+        .name("desktopui-shell-attention".into())
         .spawn(move || shell_thread(shell_tx, shell_ctx));
     let _ = std::thread::Builder::new()
-        .name("cleandock-toast-counts".into())
+        .name("desktopui-toast-counts".into())
         .spawn(move || toast_thread(cmd_rx, tx, ctx, enabled));
     (commands, rx)
 }

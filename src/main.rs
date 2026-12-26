@@ -1,20 +1,26 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #[cfg(not(windows))]
-compile_error!("CleanDock targets Windows only (build with --target x86_64-pc-windows-msvc).");
+compile_error!("DesktopUI targets Windows only (build with --target x86_64-pc-windows-msvc).");
 
 mod app;
 mod bus;
 mod controls;
 mod dock_features;
 mod geometry;
+mod icon_art;
+mod media_kind;
+mod performance;
 mod platform;
+mod preview_canvas;
 #[path = "platform/system/protected_storage.rs"]
 mod protected_storage;
 mod search_ranking;
 mod settings;
 #[path = "ui/settings_catalog.rs"]
 mod settings_catalog;
+mod settings_writer;
 mod shortcuts;
+mod site_icons;
 mod startup_health;
 mod taskbar_visibility_state;
 mod types;
@@ -23,6 +29,7 @@ mod update_state;
 #[path = "../Updates/updater.rs"]
 mod updater;
 mod win_key_state;
+mod write_budget;
 
 use bus::{Bus, Event};
 use eframe::egui;
@@ -56,24 +63,6 @@ fn shutdown() -> anyhow::Result<()> {
     platform::taskbar::restore_with_retry(3)
 }
 
-/// `path` relative to `base`, comparing components case-insensitively like Windows does.
-fn relative_to_ignore_case(
-    path: &std::path::Path,
-    base: &std::path::Path,
-) -> Option<std::path::PathBuf> {
-    let mut path = path.components();
-    for expected in base.components() {
-        let actual = path.next()?;
-        if !actual
-            .as_os_str()
-            .eq_ignore_ascii_case(expected.as_os_str())
-        {
-            return None;
-        }
-    }
-    Some(path.as_path().to_path_buf())
-}
-
 /// Validate a dedicated per-user setup destination before replacing files.
 fn validate_install_directory(path: &std::path::Path) -> anyhow::Result<()> {
     use anyhow::Context as _;
@@ -81,17 +70,24 @@ fn validate_install_directory(path: &std::path::Path) -> anyhow::Result<()> {
     let default = dirs::data_local_dir()
         .context("Could not locate Local AppData")?
         .join("Programs")
-        .join("CleanDock");
-    let is_default = crate::types::key_of(path) == crate::types::key_of(&default);
+        .join("DesktopUI");
+    let legacy_default = default.with_file_name("CleanDock");
+    let legacy_dir = path
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("CleanDock"));
+    let is_default = crate::types::key_of(path) == crate::types::key_of(&default)
+        || crate::types::key_of(path) == crate::types::key_of(&legacy_default);
     anyhow::ensure!(
-        path.file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("CleanDock")),
-        "Install only into a dedicated folder named CleanDock."
+        legacy_dir
+            || path
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("DesktopUI")),
+        "Install only into a dedicated folder named DesktopUI."
     );
-    let relative = relative_to_ignore_case(path, &home);
+    let relative = path.strip_prefix(&home).ok();
     anyhow::ensure!(
         is_default
-            || relative.as_ref().is_some_and(|r| {
+            || relative.is_some_and(|r| {
                 !r.as_os_str().is_empty()
                     && !r
                         .components()
@@ -115,6 +111,10 @@ fn validate_install_directory(path: &std::path::Path) -> anyhow::Result<()> {
             }
         }
     }
+    anyhow::ensure!(
+        !legacy_dir || existing_install,
+        "Use the DesktopUI folder for new installations."
+    );
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
@@ -126,7 +126,7 @@ fn validate_install_directory(path: &std::path::Path) -> anyhow::Result<()> {
                     && n.bytes().all(|b| b.is_ascii_digit())
                     && matches!(ext, "exe" | "dat" | "msg")
             });
-        anyhow::ensure!(existing_install && (uninstaller || matches!(name.as_str(),"cleandock.exe"|"cleandock.ico"|"cleandock.old.exe")),
+        anyhow::ensure!(existing_install && (uninstaller || matches!(name.as_str(),"desktopui.exe"|"desktopui.ico"|"desktopui.old.exe"|"cleandock.exe"|"cleandock.ico"|"cleandock.old.exe")),
             "Install folder is not empty or contains unexpected files. Choose an empty dedicated folder.");
         let (_guard, _file) = protected_storage::open_read(&entry.path())?;
     }
@@ -134,12 +134,19 @@ fn validate_install_directory(path: &std::path::Path) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--read-only-shell-worker") {
+        let pid = args
+            .get(2)
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or_else(|| anyhow::anyhow!("Invalid worker parent"))?;
+        return platform::shell_worker::serve(pid);
+    }
     controls::start_measurement();
     tracing_subscriber::fmt::init();
-    let args: Vec<String> = std::env::args().collect();
     let has_flag = |name: &str| args.iter().skip(1).any(|a| a == name);
 
-    // Used by the uninstaller so a removed CleanDock never leaves the Windows taskbar hidden.
+    // Used by the uninstaller so a removed DesktopUI never leaves the Windows taskbar hidden.
     if args.get(1).map(String::as_str) == Some("--watch-taskbar") {
         let pid = args
             .get(2)
@@ -147,6 +154,16 @@ fn main() -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("--watch-taskbar requires a numeric process id"))?;
         platform::taskbar::watch_parent(pid);
         return Ok(());
+    }
+    if has_flag("--startup-enabled") {
+        return if platform::autostart::startup_preference()? {
+            Ok(())
+        } else {
+            anyhow::bail!("Start at sign-in is disabled.")
+        };
+    }
+    if has_flag("--refresh-startup") {
+        return platform::autostart::migrate();
     }
     if has_flag("--enable-startup") {
         return platform::autostart::set(true);
@@ -173,7 +190,7 @@ fn main() -> anyhow::Result<()> {
         if acquire_instance(30) {
             return platform::taskbar::restore_with_retry(3);
         }
-        anyhow::bail!("Close CleanDock before restoring the Windows taskbar");
+        anyhow::bail!("Close DesktopUI before restoring the Windows taskbar");
     }
     if has_flag("--wait-for-instance") {
         // The installer launches us shortly before its process exits.
@@ -191,23 +208,21 @@ fn main() -> anyhow::Result<()> {
     } else if platform::setup_active() || !acquire_instance(10) {
         // A healthy dock already owns the desktop. A short retry also covers
         // the previous instance's watchdog completing taskbar restoration.
-        tracing::info!("Another CleanDock instance owns the desktop");
+        tracing::info!("Another DesktopUI instance owns the desktop");
         return Ok(());
     }
     // Maintenance registration failures are not failed UI startups.
     platform::maintenance::register()?;
     let automatic_safe_mode = startup_health::begin(Settings::path().exists());
     let logon_start = has_flag("--startup");
-    let deferred_recovery = logon_start && platform::taskbar::shell_handle().is_none();
-    let recovery = if deferred_recovery {
-        Ok(())
-    } else {
-        platform::taskbar::restore_with_retry(if platform::taskbar::recovery_pending() {
-            3
+    // Explorer can publish its taskbar HWND before finishing initialization.
+    // Attempt recovery once if possible; the dock retries after Explorer is ready.
+    let recovery =
+        if platform::taskbar::recovery_pending() && platform::taskbar::shell_handle().is_some() {
+            platform::taskbar::recover()
         } else {
-            1
-        })
-    }; // undo previous crash
+            Ok(())
+        };
     if let Err(e) = &recovery {
         tracing::warn!("Taskbar recovery incomplete: {e}");
     }
@@ -219,17 +234,18 @@ fn main() -> anyhow::Result<()> {
         // A worker may have panicked while holding a recovery lock. Do not
         // synchronously acquire that same lock in the panic hook.
         let _ = std::thread::Builder::new()
-            .name("cleandock-panic-restore".into())
+            .name("desktopui-panic-restore".into())
             .spawn(|| {
                 platform::appbar::unregister();
                 if let Err(error) = platform::taskbar::restore_with_retry(3) {
                     tracing::warn!("Panic taskbar recovery incomplete: {error}");
                 }
             });
-        tracing::error!("CleanDock panic: {info}");
-        eprintln!("CleanDock panic: {info}");
+        tracing::error!("DesktopUI panic: {info}");
+        eprintln!("DesktopUI panic: {info}");
     }));
 
+    controls::record_startup_stage("Desktop recovery and initialization");
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -239,43 +255,50 @@ fn main() -> anyhow::Result<()> {
     // Receivers must exist before any worker can publish its initial state.
     let rx = bus.subscribe();
 
-    let requested_safe_mode = has_flag("--safe-mode") || automatic_safe_mode || recovery.is_err();
+    let requested_safe_mode = has_flag("--safe-mode") || automatic_safe_mode;
     let (mut settings, load_outcome) = if requested_safe_mode {
         (Settings::load_read_only(), settings::LoadOutcome::Loaded)
     } else {
         Settings::load_detailed()
     };
     let first_profile = matches!(&load_outcome, settings::LoadOutcome::Missing);
+    if first_profile {
+        settings.top_bar_enabled = false;
+        settings.shortcuts.enabled = false;
+        settings.window_placement_actions = false;
+        settings.show_notification_badges = false;
+        settings.launcher_default_filter = 1;
+    }
     let load_message = load_outcome.user_message();
     if let Some(message) = &load_message {
         tracing::warn!("{message}");
     }
-    let mut safe_mode = requested_safe_mode || load_outcome.requires_read_only();
+    let safe_mode = requested_safe_mode || load_outcome.requires_read_only();
     controls::set_diagnostic_logging(settings.diagnostic_logging);
     if safe_mode {
         tracing::warn!(
             explicit = has_flag("--safe-mode"),
             startup_health = automatic_safe_mode,
-            taskbar_recovery = recovery.is_err(),
             protected_preferences = load_outcome.requires_read_only(),
             "Safe mode reason"
         );
         settings.apply_safe_mode();
     }
+    controls::record_startup_stage("Configuration loaded");
     platform::set_resource_mode(settings.low_resource_mode, false);
     // Saving can flush to disk; defer it off the logon critical path.
     // Existing files are written by the app on changes and clean exit.
-    if !logon_start && !safe_mode {
+    if first_profile && !safe_mode && !logon_start {
         persist(&settings);
     }
     let _ = std::thread::Builder::new()
-        .name("cleandock-temp-sweep".into())
+        .name("desktopui-temp-sweep".into())
         .spawn(updater::sweep_stale_installers);
     // Start the catalogue and system workers while Explorer initializes.
     // No fixed post-logon delay, nor any administrator-only startup action.
     let migration_tx = bus.sender();
     let _ = std::thread::Builder::new()
-        .name("cleandock-startup-migration".into())
+        .name("desktopui-startup-migration".into())
         .spawn(move || {
             if safe_mode { return; }
             if let Err(e) = platform::autostart::migrate() {
@@ -290,18 +313,21 @@ fn main() -> anyhow::Result<()> {
         let _ = tx.send(Event::Notice(message));
     }
     if safe_mode {
-        let _ = tx.send(Event::Notice("Recovery: Safe mode is active. Preferences are read-only and taskbar replacement is disabled.".into()));
+        let _ = tx.send(Event::Notice(
+            "Preferences protected for this session. See Privacy & Safety for recovery options."
+                .into(),
+        ));
     }
     // Validate embedded artwork off the rendering thread. Missing art uses the
     // existing local fallback rather than breaking the dock or downloading icons.
     let art_tx = tx.clone();
-    let _ = std::thread::Builder::new().name("cleandock-artwork-check".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("desktopui-artwork-check".into()).spawn(move || {
         let missing = controls::invalid_embedded_artwork();
         if !missing.is_empty() {
             let guidance = if cfg!(debug_assertions) {
                 "Set the artwork paths in config/artwork.ini and rebuild."
             } else {
-                "Reinstall a verified CleanDock release, or check the artwork mappings when building locally."
+                "Reinstall a verified DesktopUI release, or check the artwork mappings when building locally."
             };
             let _ = art_tx.send(Event::Notice(format!(
                 "Built-in artwork: {}. Fallback icons are active. {guidance}",
@@ -312,10 +338,11 @@ fn main() -> anyhow::Result<()> {
     if let Err(e) = &recovery {
         if platform::taskbar::shell_handle().is_some() {
             let _ = tx.send(Event::Notice(format!(
-                "Taskbar recovery incomplete: {e}. Close CleanDock and run --restore-taskbar if needed."
+                "Windows taskbar recovery is pending: {e}. DesktopUI will retry when Explorer is ready."
             )));
         }
     }
+    controls::record_startup_stage("Pre-worker setup");
     platform::taskbar_visibility::spawn(tx.clone());
     platform::winwatch::spawn(tx.clone());
     platform::power::spawn(tx.clone());
@@ -324,32 +351,29 @@ fn main() -> anyhow::Result<()> {
     platform::clickaway::spawn(tx.clone());
     platform::win_key::set_shortcuts(settings.shortcuts);
     platform::win_key::spawn(tx.clone());
+    controls::record_startup_stage("Shell and input workers dispatched");
     let audio_tx = platform::audio::spawn(tx.clone());
     let radio_tx = platform::radios::spawn(tx.clone());
     let brightness_tx = platform::brightness::spawn(tx.clone());
     let icon_tx = platform::icons::spawn(tx.clone());
+    let site_icon_tx = site_icons::spawn(tx.clone());
     let wifi_tx = platform::wifi::spawn(tx.clone());
     let bluetooth_tx = platform::bluetooth::spawn(tx.clone());
     let launcher_tx = platform::launcher::spawn(tx.clone());
     let file_search_tx = platform::file_search::spawn(tx.clone());
 
-    // Open the dock promptly. Replacement and Floating recovery are retried
-    // by the existing UI recovery paths once Explorer is available.
-    if logon_start {
-        if deferred_recovery && platform::taskbar::shell_handle().is_some() {
-            if let Err(e) = platform::taskbar::recover() {
-                safe_mode = true;
-                settings.apply_safe_mode();
-                let _ = tx.send(Event::Notice(format!(
-                    "Taskbar recovery incomplete: {e}. Safe mode is active."
-                )));
-            }
-        }
-    }
+    // Open the dock promptly; the replacement/recovery path waits for
+    // Explorer rather than forcing the entire profile into safe mode.
+    controls::record_startup_stage("Device and search workers dispatched");
     controls::record_workers_ready();
     let opts = eframe::NativeOptions {
         // Keep presentation synchronized with the compositor.
         vsync: true,
+        hardware_acceleration: eframe::HardwareAcceleration::Preferred,
+        renderer: eframe::Renderer::Glow,
+        multisampling: 0,
+        depth_buffer: 0,
+        stencil_buffer: 0,
         viewport: egui::ViewportBuilder::default()
             .with_decorations(false)
             .with_transparent(true)
@@ -361,7 +385,7 @@ fn main() -> anyhow::Result<()> {
     };
     let manual_launch = !logon_start && (!has_flag("--wait-for-instance") || first_profile);
     let result = eframe::run_native(
-        "CleanDock",
+        "DesktopUI",
         opts,
         Box::new(move |cc| {
             let a = app::DockApp::new(
@@ -373,6 +397,7 @@ fn main() -> anyhow::Result<()> {
                 safe_mode,
                 manual_launch,
                 icon_tx,
+                site_icon_tx,
                 audio_tx,
                 radio_tx,
                 brightness_tx,
@@ -399,22 +424,4 @@ fn main() -> anyhow::Result<()> {
     }
     drop(rt);
     result.and(restored)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::relative_to_ignore_case;
-    use std::path::Path;
-
-    #[test]
-    fn profile_prefix_ignores_case() {
-        let rel = relative_to_ignore_case(
-            Path::new(r"c:\users\Name\Tools\CleanDock"),
-            Path::new(r"C:\Users\name"),
-        );
-        assert_eq!(rel.as_deref(), Some(Path::new(r"Tools\CleanDock")));
-        assert!(
-            relative_to_ignore_case(Path::new(r"D:\Tools"), Path::new(r"C:\Users\name")).is_none()
-        );
-    }
 }

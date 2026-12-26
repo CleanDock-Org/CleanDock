@@ -17,25 +17,31 @@ fn hw(h: isize) -> HWND {
     HWND(h as *mut c_void)
 }
 
+static CONFIRM_LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn set_confirmation_theme(light: bool) {
+    CONFIRM_LIGHT.store(light, std::sync::atomic::Ordering::Relaxed);
+}
+
+extern "C" {
+    fn cd_confirm_action(hwnd: HWND, title: *const u16, message: *const u16, light: i32) -> i32;
+}
+
 /// Deliberate user confirmation for operations that can disrupt unsaved work.
+/// A failure to create the dialog is a denial, never implicit approval.
 pub fn confirm_user_action(hwnd: HWND, title: &str, message: &str) -> bool {
+    let _health_modal = crate::platform::health_monitor::modal();
     let title = wide(title);
     let message = wide(message);
-    unsafe {
-        MessageBoxW(
-            hwnd,
-            PCWSTR(message.as_ptr()),
-            PCWSTR(title.as_ptr()),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND,
-        ) == IDYES
-    }
+    let light = CONFIRM_LIGHT.load(std::sync::atomic::Ordering::Relaxed);
+    // Both strings remain valid for the synchronous, owner-modal dialog.
+    unsafe { cd_confirm_action(hwnd, title.as_ptr(), message.as_ptr(), i32::from(light)) == 1 }
 }
 
 pub fn launch_elevated(path: &Path, args: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("exe")),
-        "Only local executables can be elevated through CleanDock."
+        "Only local executables can be elevated through DesktopUI."
     );
     let (_guard, _executable) = crate::protected_storage::open_read(path)?;
     let p = wide(path);
@@ -150,6 +156,33 @@ pub fn minimize_window(window: &crate::types::AppWindow) {
     } else {
         super::winwatch::refresh();
     }
+}
+/// Run `change` without Windows' own minimize/restore effect, because the dock
+/// shows its own. The effect is switched back on straight after.
+fn without_window_effect(hwnd: isize, change: impl FnOnce()) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    let set = |off: bool| {
+        let off = BOOL::from(off);
+        // SAFETY: the attribute is a BOOL that lives for the whole call; a dead
+        // window only makes the call fail, which leaves the normal effect.
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                hw(hwnd),
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&off as *const BOOL).cast(),
+                std::mem::size_of::<BOOL>() as u32,
+            )
+        };
+    };
+    set(true);
+    change();
+    set(false);
+}
+pub fn minimize_window_plainly(window: &crate::types::AppWindow) {
+    without_window_effect(window.hwnd, || minimize_window(window));
+}
+pub fn activate_window_plainly(window: &crate::types::AppWindow) {
+    without_window_effect(window.hwnd, || activate_window(window));
 }
 pub fn close_window(window: &crate::types::AppWindow) {
     if window_matches(window) {
@@ -269,7 +302,7 @@ pub fn set_app_startup(target: &Path, enable: bool) -> anyhow::Result<()> {
         };
         let _startup_guard = storage::directory(&startup, false)?;
         let name = format!(
-            "CleanDock-App-{:x}.lnk",
+            "DesktopUI-App-{:x}.lnk",
             Sha256::digest(crate::types::key_of(target).as_bytes())
         );
         let path = startup.join(name);
