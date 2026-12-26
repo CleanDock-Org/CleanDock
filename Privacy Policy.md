@@ -63,4 +63,4 @@ To make a privacy request, send a direct message to the DesktopUI maintainer thr
 
 This Policy will be updated if DesktopUI's data practices change. The latest version and effective date will be published in the official repository. Where legally required, additional notice or consent will be provided before new data processing begins.
 
-The DesktopUI Privacy Policy is available on our [official website](https://cleandock-web.web.app/Privacy-Policy) and can also be accessed directly in this repository.
+The DesktopUI Privacy Policy is available on our [official website](https://desktopui.1chenyip.dev/Privacy-Policy) and can also be accessed directly in this repository.
